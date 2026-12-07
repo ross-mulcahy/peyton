@@ -83,3 +83,12 @@ test('earlier command failure reports native and browser checks as not run',asyn
  const result=await runVerification({project:{path:root,testProfile:{...profile,native:{executable:'source.txt'},browser:{webRoot:'.',steps:[{action:'visible',selector:'body'}]}}},outputDirectory:join(root,'artifacts'),signal:new AbortController().signal,onEvent:()=>{},commandImpl:async()=>{calls++;return{passed:false,exitCode:1,log:'Synthetic assertion failed',error:''};}});
  assert.equal(calls,1);assert.equal(result.report.coverage,'command-tests');assert.ok(result.report.limitations.some(s=>s.includes('Native smoke was not run')));assert.ok(result.report.limitations.some(s=>s.includes('Browser interactions were not run')));assert.match(result.report.checks[0].error,/command-1.log/);assert.equal(result.report.checks.some(c=>c.kind==='native-smoke'),false);
 });
+test('native evidence retains exact-build report and bounded output-local screenshots, rejecting escapes',async t=>{
+ const root=await directory(t);await writeFile(join(root,'outside.json'),'Not an output artifact');
+ const result=await runVerification({project:{path:root,testProfile:{version:1,native:{executable:'source.txt'}}},outputDirectory:join(root,'artifacts'),signal:new AbortController().signal,onEvent:()=>{},commandImpl:async(_argv,{output})=>{
+  await writeFile(join(output,'timezone.json'),'Synthetic rendered values');await writeFile(join(output,'timezone.png'),'Synthetic image fixture');await symlink(join(root,'outside.json'),join(output,'escape.json'));
+  await writeFile(join(output,'report.json'),JSON.stringify({format:'peyton-native-smoke',passed:true,build:'42',version:'1.2.3',coverage:'Mounted view bindings; no host settings changed',checks:[{name:'Same window changed dates',passed:true}],attachments:[{file:'timezone.json'},{file:'timezone.png'},{file:'../outside.json'},{file:'escape.json'}]}));return{passed:true,exitCode:0,log:'Synthetic native evidence'};
+ }});
+ assert.equal(result.report.passed,true);assert.equal(result.report.checks[0].nativeBuild,'42');assert.match(result.report.checks[0].nativeCoverage,/no host settings/);
+ assert.ok(result.artifacts.some(a=>a.filename==='native-report.json'));assert.ok(result.artifacts.some(a=>a.filename==='native-timezone.png'));assert.ok(result.artifacts.some(a=>a.filename==='native-timezone.json'));assert.ok(!result.artifacts.some(a=>/outside|escape/.test(a.filename)));assert.equal(result.artifactWarnings.filter(w=>/rejected/.test(w)).length,2);
+});
