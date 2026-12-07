@@ -1,0 +1,26 @@
+# Peyton release builds
+
+Use `package.json` as the source of truth for the semantic release version:
+
+- Increment PATCH for delivered bug fixes (for example, `0.2.0` → `0.2.1`).
+- Increment MINOR for delivered features or meaningful new capabilities (for example, `0.2.1` → `0.3.0`), resetting PATCH to zero.
+- While below `1.0.0`, breaking changes require a MINOR bump and documented migration or compatibility notes. Once stable at `1.0.0`, breaking changes require a MAJOR bump, resetting MINOR and PATCH to zero.
+- Choose one version bump for a release containing multiple changes, based on the most significant change. Documentation-only changes and unchanged restarts do not require a semantic version bump.
+- Keep the build counter independent and monotonically increasing across semantic releases; never reset it or derive PATCH from it. Version changes are build inputs, so releasing a new version allocates a new build through the existing script. Display both, for example `v0.2.0 · Build 4`.
+
+For each delivered update that changes runtime source (`server.mjs`, `lib/`, `public/`, `scripts/`, or `package.json`):
+
+- Run `npm run check` and the tests appropriate to the change.
+- After a package version bump, generate matching metadata with `npm run build:update` before integration tests: app startup deliberately rejects a manifest whose version differs from `package.json`. Recheck metadata after final verification; unchanged source retains the same build.
+- After final source changes, run `npm run build:update`. It increments the build number only when the release source changes, records the source fingerprint and date, and preserves build history. Do not edit the manifests manually.
+- `npm start` also verifies build metadata through its prestart hook. An unchanged restart keeps the same build number.
+- Preserve the separate package release version; update it intentionally for a semantic release, not for each restart.
+- When the running app must restart, check that it is idle first and preserve existing workspace data. Report the resulting version/build when delivering the update.
+
+## Native app packaging
+
+- Deliver desktop changes using `npm run desktop:package` after checks and final build metadata. Desktop source is under `scripts/desktop/` and is included in the release fingerprint.
+- When delivering through the native app, rebuild the bundle for every runtime update, not only Swift changes: the running packaged service reads its bundled copy, not the source checkout. Verify both the live `/api/build` and the app's `CFBundleShortVersionString`/`CFBundleVersion` match the delivered release.
+- Keep all workspace databases, credentials, backups and artifacts outside `.app`/ZIP bundles. Preserve the existing configured data folder; never initialize an empty replacement when an expected database is missing.
+- Verify bundled runtime integrity, `codesign --verify --deep --strict`, and native smoke tests against an isolated fixture before switching the real app. Back up the real workspace before a desktop transition and compare persisted history afterward.
+- Check the current service is idle before stopping it. Do not start a second writer or kill a service with mismatched workspace identity. Keep browser/CLI launch compatibility.

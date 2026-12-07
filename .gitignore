@@ -1,0 +1,25 @@
+node_modules/
+.env
+data/
+.DS_Store
+coverage/
+dist/
+.cache/
+
+# Local configuration, credentials and generated state
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.peyton-backup.json
+*.pem
+*.key
+*.p12
+*.pfx
+connections.private.json
+.build-update.lock
+build-info.json.tmp
+build-history.json.tmp
+.promptfoo/
