@@ -24,3 +24,10 @@ For each delivered update that changes runtime source (`server.mjs`, `lib/`, `pu
 - Keep all workspace databases, credentials, backups and artifacts outside `.app`/ZIP bundles. Preserve the existing configured data folder; never initialize an empty replacement when an expected database is missing.
 - Verify bundled runtime integrity, `codesign --verify --deep --strict`, and native smoke tests against an isolated fixture before switching the real app. Back up the real workspace before a desktop transition and compare persisted history afterward.
 - Check the current service is idle before stopping it. Do not start a second writer or kill a service with mismatched workspace identity. Keep browser/CLI launch compatibility.
+
+## Local Git and prompt changes
+
+- Keep source, tests, bundled skills and synthetic evaluations in local Git. Never stage workspace data, credentials, local configuration or packaged applications. Inspect the staged diff and commit each reviewable change with its validation. Publishing or configuring a remote is separate work.
+- Skills used by Peyton live under `skills/`, are included in build fingerprints and the native bundle, and are selected by `lib/worker-skills.mjs`. Each run receives its primary phase skill plus reporting, with hashes recorded in run history. Do not copy every skill into each prompt or load arbitrary global skills into workers.
+- Before releasing a prompt, skill or workflow change, run `npm run validate` (syntax, application tests and offline Promptfoo evaluations). Offline fixture success verifies prompt/contract regressions, not live model compliance or end-to-end account behavior. Use only synthetic fixtures in `evals/`.
+- Run `npm run eval:offline` after final source or evaluation changes. Packaging requires a passing report matching the current source and evaluation fingerprints. Reports stay under `.cache/evals/` and are excluded from Git. Offline evaluation never selects a model provider or makes AI calls. Live evaluations require a separate explicitly configured, budgeted workflow.

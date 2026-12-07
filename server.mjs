@@ -1,3 +1,4 @@
+import {selectedSkills,skillPolicyVersion} from './lib/worker-skills.mjs';
 import {usageReport} from './lib/ai-usage.mjs';
 import {efficiencyVersion,workflowState,repeatedBlocker} from './lib/ai-efficiency.mjs';
 import { grantPermission, assertProjectPermission, permissionContext, permissionAdministrationQuestion, activePermissions } from './lib/project-permissions.mjs';
@@ -152,7 +153,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   const normalizePhases = values => phases(values).map(phase => ({ ...phase, assignment: assignment(phase.assignment) }));
   const knowledgeFor = (project, ticket, query = '') => buildProjectKnowledge({ project, ticket, query, tickets: store.all('tickets'), runs: store.all('runs') });
   const promptFor = (run, project, ticket, phase) => buildPrompt({ type: run.type, project, ticket, phase, brief: run.brief, allowEdits: run.allowEdits, projectKnowledge: (run.context?.projectKnowledge ?? knowledgeFor(project, ticket, run.brief)).context,
-    history: ticket ? store.all('runs').filter(r => r.ticketId === ticket.id && ['execute','verification'].includes(r.type) && r.result).slice(-4).map(r => ({ id:r.id, phase: r.phaseName, revision: r.revision, result: r.result, ...(r.report ? { verification: { passed:r.report.passed, coverage:r.report.coverage, checks:r.report.checks, limitations:r.report.limitations, source:r.report.source?.sha256, targets:r.report.targets?.sha256 } } : {}) })) : [],
+    history: ticket ? store.all('runs').filter(r => r.ticketId === ticket.id && ['execute','verification'].includes(r.type) && r.result).slice(-4).map(r => ({ id:r.id, status:r.status, phase: r.phaseName, revision: r.revision, result: r.result, ...(r.report ? { verification: { passed:r.report.passed, coverage:r.report.coverage, checks:r.report.checks, limitations:r.report.limitations, source:r.report.source?.sha256, targets:r.report.targets?.sha256 } } : {}) })) : [],
     dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const t = store.get('tickets', key); return { id: key, title: t.title, status: t.status, acceptance: t.acceptance, phases: t.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: t.notes }; }) : [] });
   async function quoteRun(input) {
     const ticket = input.type === 'scope' ? null : store.get('tickets', input.ticketId);
@@ -269,7 +270,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
     };
     if (recommendation) run.routing = { ...recommendation, reviewedAt: now(), choice: recommendation.selection && recommendation.selection.provider === run.provider && recommendation.selection.model === run.model && (run.provider !== 'codex' || recommendation.selection.effort === run.effort) ? 'recommendation' : 'manual_override' };
     const prompt = promptFor(run, project, ticket, phase);
-    run.efficiency={version:efficiencyVersion,promptBytes:Buffer.byteLength(prompt),...(type==='execute'?{evidence:executionEvidence,stateFingerprint:workflowState(ticket,project,executionEvidence)}:{})};
+    run.efficiency={version:efficiencyVersion,skillPolicyVersion,skills:selectedSkills({type,phase,ticket,history:ticket?store.all('runs').filter(r=>r.ticketId===ticket.id&&['execute','verification'].includes(r.type)&&r.result).slice(-4):[]}).map(({id,sha256})=>({id,sha256})),promptBytes:Buffer.byteLength(prompt),...(type==='execute'?{evidence:executionEvidence,stateFingerprint:workflowState(ticket,project,executionEvidence)}:{})};
     run.billing = billing.prepare(run, prompt, input, ticket);
     const controller = new AbortController();
     active.set(run.id, controller);

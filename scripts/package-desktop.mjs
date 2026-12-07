@@ -1,3 +1,4 @@
+import {requirePassingEvaluations} from './prompt-eval-state.mjs';
 import { readFile, writeFile, mkdir, cp, rm, rename, chmod, access } from 'node:fs/promises';
 import { execFile as execCallback } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -17,6 +18,7 @@ async function cachedDownload(url, path) {
 export async function packageDesktop({ dataDir = join(root, 'data') } = {}) {
   if (process.platform !== 'darwin' || !['arm64', 'x64'].includes(process.arch)) throw Error('Package the native app on the target Mac architecture.');
   const release = await updateBuild(root);
+  await requirePassingEvaluations(root,release);
   const cache = join(root, '.cache', 'desktop'); await mkdir(cache, { recursive: true });
   const platform = `node-v${nodeVersion}-darwin-${process.arch}`;
   const archive = `${platform}.tar.gz`;
@@ -35,7 +37,7 @@ export async function packageDesktop({ dataDir = join(root, 'data') } = {}) {
   const stage = join(dist, '.Peyton-staging.app'); await rm(stage, { recursive: true, force: true });
   const contents = join(stage, 'Contents'), resources = join(contents, 'Resources'), app = join(resources, 'app');
   await mkdir(join(contents, 'MacOS'), { recursive: true }); await mkdir(app, { recursive: true });
-  for (const path of ['server.mjs', 'lib', 'public', 'scripts', 'package.json', 'package-lock.json', 'build-info.json', 'build-history.json', 'README.md']) await cp(join(root, path), join(app, path), { recursive: true });
+  for (const path of ['server.mjs', 'lib', 'public', 'scripts', 'skills', 'package.json', 'package-lock.json', 'build-info.json', 'build-history.json', 'README.md']) await cp(join(root, path), join(app, path), { recursive: true });
   await cp(join(root,'node_modules','playwright-core'),join(app,'node_modules','playwright-core'),{recursive:true});
   await mkdir(join(resources, 'node', 'bin'), { recursive: true });
   await cp(join(extracted, 'bin/node'), join(resources, 'node/bin/node')); await chmod(join(resources, 'node/bin/node'), 0o755);
