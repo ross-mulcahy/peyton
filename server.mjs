@@ -1,3 +1,4 @@
+import { createContext7, documentationPlan } from './lib/context7.mjs';
 import {createLiveBenchmark} from './lib/live-benchmark.mjs';
 import {selectedSkills,skillPolicyVersion} from './lib/worker-skills.mjs';
 import {usageReport} from './lib/ai-usage.mjs';
@@ -35,7 +36,7 @@ import { assignment, projectContext, validateDependencies, assertUnblocked, bloc
 const root = dirname(fileURLToPath(import.meta.url));
 if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 
-export function createApp({ dataDir = join(root, 'data'), workers = { codex: runCodex, deepseek: runDeepSeek }, checkCodex = codexStatus, getModels = listCodexModels, connectionOptions, cloudOptions, verificationOptions = {}, benchmarkOptions = {} } = {}) {
+export function createApp({ dataDir = join(root, 'data'), workers = { codex: runCodex, deepseek: runDeepSeek }, checkCodex = codexStatus, getModels = listCodexModels, connectionOptions, cloudOptions, verificationOptions = {}, benchmarkOptions = {}, context7Options = {} } = {}) {
   const buildInfo = readBuildInfo(root);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lockPath = join(dataDir, '.server.lock');
@@ -74,6 +75,8 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   const csrf = randomBytes(32).toString('hex');
   const active = new Map();
   const settings = createConnections(dataDir, connectionOptions);
+  let context7;
+  settings.then(connection => { context7 = createContext7(store, { ...context7Options, config: connection.context7Config }); }).catch(() => {});
   settings.catch(() => {}); // Requests surface an initialization error without leaking credentials.
   const billing = createBilling(store);
   let queue;
@@ -102,10 +105,10 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   const assertProvider = (workspace, provider) => {
     if (!allowedProviders(workspace).includes(provider)) throw fail(`${provider === 'codex' ? 'Codex' : 'DeepSeek'} is not allowed in ${workspace === 'work' ? 'Work' : 'Personal'}. Update provider permissions in Connections or choose an allowed provider.`, 403);
   };
-  const benchmarks=createLiveBenchmark({store,dataDir,buildInfo,active,isBusy:()=>active.size>0||maintenance||reviewPumping||closing,allowedProviders,rates:billing.rates,models,credentials:async()=>(await settings).privateConfig(),codexAvailable:async()=>(await checkCodex()).available,...benchmarkOptions,onFinished:report=>notifyUpdate({key:report.id,workspace:report.workspace,kind:'attention',title:'Live benchmark '+report.status,message:'Open Spending controls to review benchmark quality, usage and costs.'})});
-  const trash = createTrash({ store, isBusy: () => active.size > 0 || maintenance });
+  const benchmarks=createLiveBenchmark({store,dataDir,buildInfo,active,isBusy:()=>active.size>0||context7?.busy||maintenance||reviewPumping||closing,allowedProviders,rates:billing.rates,models,credentials:async()=>(await settings).privateConfig(),codexAvailable:async()=>(await checkCodex()).available,...benchmarkOptions,onFinished:report=>notifyUpdate({key:report.id,workspace:report.workspace,kind:'attention',title:'Live benchmark '+report.status,message:'Open Spending controls to review benchmark quality, usage and costs.'})});
+  const trash = createTrash({ store, isBusy: () => active.size > 0 || Boolean(context7?.busy) || maintenance });
   const snapshot = () => ({ projects: store.all('projects'), tickets: store.all('tickets'), runs: store.all('runs'), captures: store.all('captures'), trash: trash.list(), providerPolicies: providerPolicies(), queue: queue?.list() ?? [], queueSettings: queue?.preferences() ?? { paused: false }, notifications: store.all('notifications'), billingRates: billing.rates(), benchmarks:Object.fromEntries(['work','personal'].map(space=>[space,benchmarks.list(space)])), aiUsage:Object.fromEntries(['work','personal'].map(workspace=>[workspace,usageReport({runs:store.all('runs',{includeDeleted:true}),tickets:store.all('tickets',{includeDeleted:true}),workspace})])), spending: Object.fromEntries(store.all('tickets').map(ticket => [ticket.id, billing.usage(ticket.id)])) });
-  const hasActive = () => active.size > 0;
+  const hasActive = () => active.size > 0 || Boolean(context7?.busy);
   const findRun = ticketId => store.all('runs').find(r => r.ticketId === ticketId && r.status === 'running');
   const projectPath = async input => {
     const value = text(input ?? '', 'Project folder', 2000);
@@ -118,7 +121,8 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   };
   const connections = async () => {
     if (!connection || Date.now() - connectionAt > 15000) { connection = await checkCodex(); connectionAt = Date.now(); }
-    return { codex: connection, deepseek: (await settings).publicStatus() };
+    await settings;
+    return { codex: connection, deepseek: (await settings).publicStatus(), context7: context7.status() };
   };
   const recommend = async (ticket, project) => {
     const providers = [...allowedProviders(ticket.workspace)];
@@ -154,7 +158,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   };
   const normalizePhases = values => phases(values).map(phase => ({ ...phase, assignment: assignment(phase.assignment) }));
   const knowledgeFor = (project, ticket, query = '') => buildProjectKnowledge({ project, ticket, query, tickets: store.all('tickets'), runs: store.all('runs') });
-  const promptFor = (run, project, ticket, phase) => buildPrompt({ type: run.type, project, ticket, phase, brief: run.brief, allowEdits: run.allowEdits, projectKnowledge: (run.context?.projectKnowledge ?? knowledgeFor(project, ticket, run.brief)).context,
+  const promptFor = (run, project, ticket, phase) => buildPrompt({ type: run.type, project, ticket, phase, brief: run.brief, allowEdits: run.allowEdits, documentation: run.context?.documentation ?? context7?.cached(project.workspace, project.documentation) ?? [], projectKnowledge: (run.context?.projectKnowledge ?? knowledgeFor(project, ticket, run.brief)).context,
     history: ticket ? store.all('runs').filter(r => r.ticketId === ticket.id && ['execute','verification'].includes(r.type) && r.result).slice(-4).map(r => ({ id:r.id, status:r.status, phase: r.phaseName, revision: r.revision, result: r.result, ...(r.report ? { verification: { passed:r.report.passed, coverage:r.report.coverage, checks:r.report.checks, limitations:r.report.limitations, source:r.report.source?.sha256, targets:r.report.targets?.sha256 } } : {}) })) : [],
     dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const t = store.get('tickets', key); return { id: key, title: t.title, status: t.status, acceptance: t.acceptance, phases: t.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: t.notes }; }) : [] });
   async function quoteRun(input) {
@@ -270,7 +274,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       events: [], result: null, error: '', imported: false,
       decisionReviewId: decisionReview?.id ?? null,
       retryOf: input.retryOf || null, queueId: input.queueId || null,
-      context: { projectPermissions: permissionContext(project,type), ...(projectOperation ? { projectOperation } : {}), project: structuredClone(project), projectKnowledge: knowledgeFor(project, ticket, type === 'scope' ? input.brief : ''), ticket: ticket ? structuredClone(ticket) : null, dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const prerequisite = store.get('tickets', key); return { id: key, title: prerequisite.title, status: prerequisite.status, acceptance: prerequisite.acceptance, phases: prerequisite.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: prerequisite.notes }; }) : [] }
+      context: { documentation: context7?.cached(project.workspace, project.documentation) ?? [], projectPermissions: permissionContext(project,type), ...(projectOperation ? { projectOperation } : {}), project: structuredClone(project), projectKnowledge: knowledgeFor(project, ticket, type === 'scope' ? input.brief : ''), ticket: ticket ? structuredClone(ticket) : null, dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const prerequisite = store.get('tickets', key); return { id: key, title: prerequisite.title, status: prerequisite.status, acceptance: prerequisite.acceptance, phases: prerequisite.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: prerequisite.notes }; }) : [] }
     };
     if (recommendation) run.routing = { ...recommendation, reviewedAt: now(), choice: recommendation.selection && recommendation.selection.provider === run.provider && recommendation.selection.model === run.model && (run.provider !== 'codex' || recommendation.selection.effort === run.effort) ? 'recommendation' : 'manual_override' };
     const prompt = promptFor(run, project, ticket, phase);
@@ -712,6 +716,25 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       store.atomic(() => { for (const workspace of ['work', 'personal']) store.put('workspace_policies', { id: workspace, providers: policies[workspace] }); });
       return { providerPolicies: policies };
     }
+    if (method === 'POST' && path === '/api/connections/context7') {
+      await settings;
+      if (hasActive() || context7.busy) throw fail('Finish active work before changing Context7 settings.', 409);
+      await (await settings).saveContext7(body); return context7.status();
+    }
+    if (method === 'POST' && path === '/api/context7/policies') {
+      await settings;
+      if (hasActive()) throw fail('Finish active work before changing Context7 permissions.', 409);
+      return context7.savePolicies(body);
+    }
+    if (method === 'POST' && path === '/api/context7/clear') { await settings; return context7.clear(); }
+    const docsMatch = path.match(/^\/api\/projects\/([^/]+)\/documentation$/);
+    if (method === 'POST' && docsMatch) {
+      await settings;
+      if (hasActive()) throw fail('Finish active work before fetching project documentation.', 409);
+      const project = store.get('projects', docsMatch[1]);
+      const documents = await context7.lookup(project.workspace, project.documentation);
+      return { documents, message: `${documents.length} documentation excerpt(s) ready for future runs. ${documents.filter(d => d.cache === 'miss').length} external request(s).` };
+    }
     if (method === 'POST' && path === '/api/connections/deepseek') return (await settings).save(body);
     if (method === 'POST' && path === '/api/connections/deepseek/check') return (await settings).check();
     if (method === 'POST' && path === '/api/connections/codex/check') { connectionAt = 0; connection = null; return (await connections()).codex; }
@@ -731,7 +754,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
     if (method === 'GET' && backupMatch) return backups.read(backupMatch[1]);
     if (method === 'POST' && path === '/api/projects') {
       const path = await projectPath(body.path);
-      return store.put('projects', { id: id(), name: text(body.name, 'Project name', 100, true), workspace: choice(body.workspace, ['work', 'personal'], 'workspace'), brief: text(body.brief ?? '', 'Project brief'), context: projectContext(body.context), decisions: [], path, folderAccess: folderGrant(null, path, body.folderAccess), testProfile: testProfile(body.testProfile), createdAt: now(), updatedAt: now() });
+      return store.put('projects', { id: id(), name: text(body.name, 'Project name', 100, true), workspace: choice(body.workspace, ['work', 'personal'], 'workspace'), brief: text(body.brief ?? '', 'Project brief'), context: projectContext(body.context), decisions: [], path, folderAccess: folderGrant(null, path, body.folderAccess), testProfile: testProfile(body.testProfile), documentation: documentationPlan(body.documentation), createdAt: now(), updatedAt: now() });
     }
     let match = path.match(/^\/api\/projects\/([^/]+)$/);
     if (method === 'PATCH' && match) {
@@ -739,6 +762,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       if (hasActive()) throw fail('Wait for the active run before editing project context.', 409);
       const updated = { ...project, name: text(body.name, 'Project name', 100, true), brief: text(body.brief ?? project.brief, 'Project brief'), context: projectContext(body.context ?? project.context), path: await projectPath(body.path ?? project.path), updatedAt: now() };
       updated.folderAccess = folderGrant(project, updated.path, body.folderAccess);
+      updated.documentation = body.documentation === undefined ? project.documentation ?? [] : documentationPlan(body.documentation);
       updated.testProfile = body.testProfile === undefined ? project.testProfile : testProfile(body.testProfile);
       if (body.expectedUpdatedAt && body.expectedUpdatedAt !== (project.updatedAt ?? project.createdAt)) throw fail('Project context changed. Reload before saving.', 409);
       if (hasActive()) throw fail('Wait for the active run before editing project context.', 409);

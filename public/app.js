@@ -427,7 +427,7 @@ document.addEventListener('submit', async event => {
     if (await workflowUI.handleSubmit(form, values, dialog, button)) return;
     if (await settingsUI.handleSubmit(form, values, dialog)) return;
     if (form.id === 'project-form') {
-      const project = await api(dialog.key ? `/api/projects/${dialog.key}` : '/api/projects', { ...values, testProfile: values.testProfileJSON?.trim() ? JSON.parse(values.testProfileJSON) : null, context: planningUI.contextValues(values), expectedUpdatedAt: dialog.expectedUpdatedAt, workspace: state.workspace }, dialog.key ? 'PATCH' : 'POST');
+      const project = await api(dialog.key ? `/api/projects/${dialog.key}` : '/api/projects', { ...values, documentation: planningUI.documentationValues(values), testProfile: values.testProfileJSON?.trim() ? JSON.parse(values.testProfileJSON) : null, context: planningUI.contextValues(values), expectedUpdatedAt: dialog.expectedUpdatedAt, workspace: state.workspace }, dialog.key ? 'PATCH' : 'POST');
       state.projectId = project.id; state.view = 'board'; await refresh(); modal.close(); notify(dialog.key ? 'Project context saved.' : 'Project created. Add a ticket or scope an idea.');
     } else if (form.id === 'ticket-form') {
       const names = values.phases.split('\n').map(s => s.trim()).filter(Boolean);
