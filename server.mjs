@@ -7,7 +7,7 @@ import { liveWaiting, bundleIdentity, armLiveConfirmation, assertLiveConfirmed }
 import http from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createDiagnostics, diagnosticRoute, diagnosticReason } from './lib/diagnostics.mjs';
-import { testProfile, runVerification, currentVerification, evidenceFingerprint } from './lib/verification.mjs';
+import { previewTestProfile, browserSetup, testProfile, runVerification, currentVerification, evidenceFingerprint } from './lib/verification.mjs';
 import { folderGrant, effectiveFileAccess } from './lib/folder-access.mjs';
 import { phaseRecommendation, routingPolicyVersion, acceptedRunEvidence } from './lib/recommendations.mjs';
 import { buildProjectKnowledge } from './lib/project-knowledge.mjs';
@@ -175,6 +175,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
     if (ticket.liveConfirmation && ['awaiting_confirmation','artifact_unavailable','confirmed'].includes(ticket.liveConfirmation.status)) throw fail('This ticket is waiting for exact-build live confirmation, not more automated tests.',409);
     const profile = testProfile(project.testProfile);
     if (!profile?.enabled || !project.path) throw fail('Configure an enabled test profile and project folder first.');
+    if(profile.ticketIds?.length&&!profile.ticketIds.includes(ticket.id))throw fail('This test plan is scoped to different tickets. Configure checks for this ticket before running verification.',409);
     const directory = await projectPath(project.path);
     const permission = effectiveFileAccess({ type: 'execute', provider: 'codex', project, input: { accessMode: 'inherit' }, directory });
     if (!permission.allowEdits) throw fail('Enable persistent read/write access for test outputs in this project folder.', 409);
@@ -420,6 +421,9 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
     if(method==='POST'&&path==='/api/benchmarks') {if(maintenance)throw fail('Workspace maintenance is active.',409);return benchmarks.start(body);}
     const benchmarkCancel=path.match(/^\/api\/benchmarks\/(benchmark:[a-f0-9-]+)\/cancel$/);
     if(method==='POST'&&benchmarkCancel)return benchmarks.cancel(benchmarkCancel[1]);
+    if(method==='GET'&&path==='/api/verification/browser-setup')return browserSetup();
+    const testPreview=path.match(/^\/api\/projects\/([^/]+)\/test-profile\/preview$/);
+    if(method==='POST'&&testPreview)return previewTestProfile(store.get('projects',testPreview[1]));
     if(method==='GET' && path==='/api/diagnostics')return diagnostics.status();
     if(method==='GET' && path==='/api/diagnostics/download')return diagnostics.download();
     if (maintenance && method !== 'GET') throw fail('A workspace backup or restore is in progress. Try again shortly.', 409);

@@ -1,0 +1,25 @@
+export function interestProfile(webRoot='.'){
+ return{version:1,enabled:true,autoVerify:true,completePhaseOnPass:false,sources:['index.html','style.css','app.js'],browser:{webRoot,viewports:[{name:'desktop',width:1100,height:800},{name:'mobile',width:390,height:844}],mocks:[{path:'/api/interest',method:'POST',responses:[{status:201,json:{saved:true}},{status:409,json:{duplicate:true}},{status:503,json:{unavailable:true}}]}],steps:[
+ {name:'Preview is labelled synthetic',action:'visible',role:'heading',accessibleName:'Interest registration · synthetic preview'},
+ {name:'Initial preview',action:'screenshot'},
+ {name:'Enter invalid email',action:'fill',label:'Email address *',value:'invalid'},
+ {name:'Submit invalid email by keyboard',action:'press',label:'Email address *',value:'Enter'},
+ {name:'Invalid email feedback',action:'text',role:'alert',value:'Enter a valid email address.'},
+ {name:'Invalid field receives focus',action:'focused',label:'Email address *'},
+ {name:'Enter synthetic address',action:'fill',label:'Email address *',value:'first@example.test'},
+ {name:'Tab to submit',action:'press',label:'Email address *',value:'Tab'},
+ {name:'Submit button receives keyboard focus',action:'focused',role:'button',accessibleName:'Register test interest'},
+ {name:'Submit valid email using keyboard',action:'press',role:'button',accessibleName:'Register test interest',value:'Enter'},
+ {name:'Success feedback',action:'text',role:'status',value:'free and non-binding'},
+ {name:'Test signup count',action:'text',testId:'counts',value:'Test signups: 1'},
+ {name:'Test signup can be retrieved',action:'text',testId:'signups',value:'first@example.test'},
+ {name:'Registration success',action:'screenshot'},
+ {name:'Submit duplicate email',action:'click',role:'button',accessibleName:'Register test interest'},
+ {name:'Duplicate feedback',action:'text',role:'status',value:'already registered'},
+ {name:'Duplicate did not increase count',action:'text',testId:'counts',value:'Test signups: 1'},
+ {name:'Enter second synthetic email',action:'fill',label:'Email address *',value:'second@example.test'},
+ {name:'Submit during simulated service failure',action:'click',role:'button',accessibleName:'Register test interest'},
+ {name:'Failure feedback',action:'text',role:'status',value:'could not be saved'},
+ {name:'Failure did not create signup',action:'count',selector:'[data-testid=signups] li',count:1},
+ {name:'Form recovers after failure',action:'enabled',role:'button',accessibleName:'Register test interest'}]}};
+}
