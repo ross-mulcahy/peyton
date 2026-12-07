@@ -122,6 +122,7 @@ export function createTicketControls({ state, $, escape, api, openDialog, refres
     const summary = document.createElement('section'); summary.id='ticket-status-summary'; summary.className='ticket-status-summary'; summary.setAttribute('role','status'); summary.setAttribute('aria-atomic','true'); const facts=ticketStatusSummary(ticket,state.data); summary.innerHTML=statusMarkup(facts); state.dialog.statusSummarySignature=JSON.stringify(facts);
     const live=document.createElement('section');live.id='ticket-live-confirmation';live.className='ticket-status-summary';live.innerHTML=liveMarkup(ticket);live.hidden=!live.innerHTML;body.append(summary,live,status, layout);state.dialog.liveSignature=JSON.stringify(ticket.liveConfirmation);
     main.append(readText('Description', ticket.requirements), readText('Acceptance criteria', ticket.acceptance));
+    const screenshots=$('.ticket-screenshots');if(screenshots)main.append(screenshots);
     if (ticket.baseline) editor.remove();
     else wrapSection('editor', editor, main, ticket, signals, 'Edit ticket details');
     progress.querySelector('.progress-heading h2')?.remove();

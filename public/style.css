@@ -394,3 +394,12 @@
 .usage-table thead th { background: #f2f5f3; position: sticky; inset-block-start: 0; }
 .usage-table tbody th { min-inline-size: 14rem; font-weight: 500; }
 .usage-table:focus-visible { outline: 2px solid #267454; outline-offset: 3px; }
+
+.screenshot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:1rem; margin-block:1rem; }
+.screenshot-grid figure { margin:0; min-inline-size:0; border:1px solid var(--border,#d6dfd9); padding:.75rem; border-radius:.5rem; }
+.screenshot-grid img { inline-size:100%; block-size:160px; object-fit:contain; background:#f4f6f4; }
+.screenshot-grid figcaption { overflow-wrap:anywhere; }
+.screenshot-drop { border:2px dashed #87978b; border-radius:.5rem; padding:1rem; min-inline-size:0; }
+.screenshot-preview { display:block; max-inline-size:100%; max-block-size:260px; object-fit:contain; margin-block:.75rem; }
+.ticket-screenshots { min-inline-size:0; }
+.screenshot-history { display:flex; flex-wrap:wrap; gap:.75rem; }

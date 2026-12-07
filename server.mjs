@@ -1,3 +1,4 @@
+import {saveScreenshot,readScreenshot,selectedScreenshots} from './lib/ticket-images.mjs';
 import { projectSourceCommit } from './lib/project-git.mjs';
 import { createContext7, documentationPlan } from './lib/context7.mjs';
 import {createLiveBenchmark} from './lib/live-benchmark.mjs';
@@ -159,7 +160,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   };
   const normalizePhases = values => phases(values).map(phase => ({ ...phase, assignment: assignment(phase.assignment) }));
   const knowledgeFor = (project, ticket, query = '') => buildProjectKnowledge({ project, ticket, query, tickets: store.all('tickets'), runs: store.all('runs') });
-  const promptFor = (run, project, ticket, phase) => buildPrompt({ type: run.type, project, ticket, phase, brief: run.brief, allowEdits: run.allowEdits, projectGit: run.context?.projectGit, documentation: run.context?.documentation ?? context7?.cached(project.workspace, project.documentation) ?? [], projectKnowledge: (run.context?.projectKnowledge ?? knowledgeFor(project, ticket, run.brief)).context,
+  const promptFor = (run, project, ticket, phase) => buildPrompt({ type: run.type, project, ticket, phase, brief: run.brief, allowEdits: run.allowEdits, projectGit: run.context?.projectGit, screenshots: run.context?.ticketScreenshots ?? selectedScreenshots(ticket), imageMode: run.provider==='codex'?'images':'captions-only', documentation: run.context?.documentation ?? context7?.cached(project.workspace, project.documentation) ?? [], projectKnowledge: (run.context?.projectKnowledge ?? knowledgeFor(project, ticket, run.brief)).context,
     history: ticket ? store.all('runs').filter(r => r.ticketId === ticket.id && ['execute','verification'].includes(r.type) && r.result).slice(-4).map(r => ({ id:r.id, status:r.status, phase: r.phaseName, revision: r.revision, result: r.result, ...(r.report ? { verification: { passed:r.report.passed, coverage:r.report.coverage, checks:r.report.checks, limitations:r.report.limitations, source:r.report.source?.sha256, targets:r.report.targets?.sha256 } } : {}) })) : [],
     dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const t = store.get('tickets', key); return { id: key, title: t.title, status: t.status, acceptance: t.acceptance, phases: t.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: t.notes }; }) : [] });
   async function quoteRun(input) {
@@ -286,7 +287,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       events: [], result: null, error: '', imported: false,
       decisionReviewId: decisionReview?.id ?? null,
       retryOf: input.retryOf || null, queueId: input.queueId || null,
-      context: { documentation: context7?.cached(project.workspace, project.documentation) ?? [], projectPermissions: permissionContext(project,type), ...(projectOperation ? { projectOperation } : {}), project: structuredClone(project), projectKnowledge: knowledgeFor(project, ticket, type === 'scope' ? input.brief : ''), ticket: ticket ? structuredClone(ticket) : null, dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const prerequisite = store.get('tickets', key); return { id: key, title: prerequisite.title, status: prerequisite.status, acceptance: prerequisite.acceptance, phases: prerequisite.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: prerequisite.notes }; }) : [] }
+      context: { ticketScreenshots: selectedScreenshots(ticket), documentation: context7?.cached(project.workspace, project.documentation) ?? [], projectPermissions: permissionContext(project,type), ...(projectOperation ? { projectOperation } : {}), project: structuredClone(project), projectKnowledge: knowledgeFor(project, ticket, type === 'scope' ? input.brief : ''), ticket: ticket ? structuredClone(ticket) : null, dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const prerequisite = store.get('tickets', key); return { id: key, title: prerequisite.title, status: prerequisite.status, acceptance: prerequisite.acceptance, phases: prerequisite.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: prerequisite.notes }; }) : [] }
     };
     if (recommendation) run.routing = { ...recommendation, reviewedAt: now(), choice: recommendation.selection && recommendation.selection.provider === run.provider && recommendation.selection.model === run.model && (run.provider !== 'codex' || recommendation.selection.effort === run.effort) ? 'recommendation' : 'manual_override' };
     let prompt = promptFor(run, project, ticket, phase);
@@ -320,7 +321,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
           catch { store.put('runs', { ...store.get('runs', run.id), artifacts: [], artifactWarnings: ['Could not record a before-run file baseline.'] }); }
         }
         let result, workerError;
-        try { result = validateResult(await workers[provider]({ run, prompt, directory, credentials, artifactDir: outputDirectory, signal: controller.signal,
+        try { result = validateResult(await workers[provider]({ run, prompt, directory, credentials, images: provider==='codex'?await Promise.all((run.context.ticketScreenshots??[]).map(meta=>readScreenshot(dataDir,ticket.id,meta).then(image=>image.path))):[], artifactDir: outputDirectory, signal: controller.signal,
           onEvent: event => {
             if (controller.signal.aborted) return;
             const current = store.get('runs', run.id);
@@ -544,6 +545,17 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
         return project;
       });
     }
+    const screenshotMatch=path.match(/^\/api\/tickets\/([^/]+)\/screenshots(?:\/([^/]+))?$/);
+    if(screenshotMatch){
+      const ticket=store.get('tickets',screenshotMatch[1]),meta=ticket.screenshots?.find(s=>s.id===screenshotMatch[2]);
+      if(method==='POST'&&!screenshotMatch[2])return saveScreenshot(store,dataDir,ticket.id,body);
+      if(method==='GET'&&meta)return(await readScreenshot(dataDir,ticket.id,meta)).bytes;
+      if(method==='DELETE'&&meta){
+        if(meta.removedAt)throw fail('This screenshot is already removed.',409);
+        meta.removedAt=now();ticket.updatedAt=new Date(Math.max(Date.now(),Date.parse(ticket.updatedAt||ticket.createdAt)+1)).toISOString();store.put('tickets',ticket);return ticket;
+      }
+      throw fail('Screenshot not found.',404);
+    }
     const artifactMatch = path.match(/^\/api\/runs\/([^/]+)\/artifacts\/([^/]+)(\/download)?$/);
     if (method === 'GET' && artifactMatch) {
       const { artifact, bytes } = await readArtifact(dataDir, store.get('runs', artifactMatch[1]), artifactMatch[2]);
@@ -728,9 +740,9 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
         for (const phase of ticket.phases.slice(index)) { phase.status = 'pending'; phase.evidence = ''; }
           if(ticket.liveConfirmation) ticket.liveConfirmation.status='awaiting_build';
         ticket.status = 'ready'; ticket.condition = 'changes_requested';
-        ticket.notes.push({ id: id(), text: feedback, source: 'review', phaseName: ticket.phases[index].name, createdAt: now() });
+        ticket.notes.push({ id: id(), text: feedback, source: 'review', screenshotIds: selectedScreenshots(ticket).map(s=>s.id), phaseName: ticket.phases[index].name, createdAt: now() });
       }
-      ticket.reviews = [...(ticket.reviews ?? []), { id: id(), decision, feedback, phaseId, revision: ticket.revision, runIds: store.all('runs').filter(run => run.ticketId === ticket.id && run.revision === ticket.revision).map(run => run.id), at: now() }];
+      ticket.reviews = [...(ticket.reviews ?? []), { id: id(), decision, feedback, screenshotIds: selectedScreenshots(ticket).map(s=>s.id), phaseId, revision: ticket.revision, runIds: store.all('runs').filter(run => run.ticketId === ticket.id && run.revision === ticket.revision).map(run => run.id), at: now() }];
       ticket.updatedAt = new Date(Math.max(Date.now(),Date.parse(ticket.updatedAt||ticket.createdAt)+1)).toISOString();
       store.put('tickets', ticket);
       if(decision==='request_changes')ticket.reviews.at(-1).restartQueueId=queue.restartAfterReview(ticket.id,ticket.reviews.at(-1).id).id;
@@ -1080,7 +1092,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       const path = new URL(req.url, `http://${host}`).pathname;
       if (!path.startsWith('/api/')) {
         if (req.method !== 'GET') throw fail('Method not allowed.', 405);
-        const files = { '/benchmarks.js':['benchmarks.js','text/javascript; charset=utf-8'], '/usage.js':['usage.js','text/javascript; charset=utf-8'], '/draft-review.js': ['draft-review.js', 'text/javascript; charset=utf-8'], '/ui-state.js': ['ui-state.js', 'text/javascript; charset=utf-8'], '/ticket-controls.js': ['ticket-controls.js', 'text/javascript; charset=utf-8'], '/capture-scope.js': ['capture-scope.js', 'text/javascript; charset=utf-8'], '/automation.js': ['automation.js', 'text/javascript; charset=utf-8'], '/progress.js': ['progress.js', 'text/javascript; charset=utf-8'], '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/trash.js': ['trash.js', 'text/javascript; charset=utf-8'], '/icloud.js': ['icloud.js', 'text/javascript; charset=utf-8'], '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'], '/planning.js': ['planning.js', 'text/javascript; charset=utf-8'], '/workflows.js': ['workflows.js', 'text/javascript; charset=utf-8'], '/run-status.js': ['run-status.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
+        const files = { '/screenshots.js':['screenshots.js','text/javascript; charset=utf-8'], '/benchmarks.js':['benchmarks.js','text/javascript; charset=utf-8'], '/usage.js':['usage.js','text/javascript; charset=utf-8'], '/draft-review.js': ['draft-review.js', 'text/javascript; charset=utf-8'], '/ui-state.js': ['ui-state.js', 'text/javascript; charset=utf-8'], '/ticket-controls.js': ['ticket-controls.js', 'text/javascript; charset=utf-8'], '/capture-scope.js': ['capture-scope.js', 'text/javascript; charset=utf-8'], '/automation.js': ['automation.js', 'text/javascript; charset=utf-8'], '/progress.js': ['progress.js', 'text/javascript; charset=utf-8'], '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/trash.js': ['trash.js', 'text/javascript; charset=utf-8'], '/icloud.js': ['icloud.js', 'text/javascript; charset=utf-8'], '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'], '/planning.js': ['planning.js', 'text/javascript; charset=utf-8'], '/workflows.js': ['workflows.js', 'text/javascript; charset=utf-8'], '/run-status.js': ['run-status.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
         if (!files[path]) throw fail('File not found.', 404);
         return send(200, await readFile(join(root, 'public', files[path][0])), files[path][1]);
       }
@@ -1089,7 +1101,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
         if (req.headers['x-peyton-token'] !== csrf) throw fail('Reload Peyton and try again.', 403);
         if (!req.headers['content-type']?.startsWith('application/json')) throw fail('JSON body required.', 415);
         const chunks = []; let size = 0;
-        const limit = path === '/api/backups/preview' ? 32 * 1024 * 1024 : 250000;
+        const limit = path === '/api/backups/preview' ? 128 * 1024 * 1024 : /^\/api\/tickets\/[a-f0-9-]+\/screenshots$/.test(path) ? 3*1024*1024 : 250000;
         for await (const chunk of req) { size += chunk.length; if (size > limit) throw fail('Request is too large.', 413); chunks.push(chunk); }
         try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { throw fail('Invalid JSON.'); }
         if (!body || Array.isArray(body) || typeof body !== 'object') throw fail('JSON object required.');
@@ -1108,7 +1120,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       if (outputDownload) res.setHeader('Content-Disposition', `attachment; filename="peyton-${outputDownload[1]}.txt"`);
       const writing = !['GET', 'HEAD'].includes(req.method);
       if (writing) writesInFlight++;
-      try { send(200, await api(req.method, path, body),path==='/api/diagnostics/download'?'application/x-ndjson; charset=utf-8':'application/json; charset=utf-8'); } finally { if (writing) { writesInFlight--; kickDecisionReviews(); queue.kick(); } }
+      try { send(200, await api(req.method, path, body),path==='/api/diagnostics/download'?'application/x-ndjson; charset=utf-8':req.method==='GET'&&/^\/api\/tickets\/[^/]+\/screenshots\/[^/]+$/.test(path)?'image/png':'application/json; charset=utf-8'); } finally { if (writing) { writesInFlight--; kickDecisionReviews(); queue.kick(); } }
     } catch (error) { send(error.status ?? 500, { error: error.status ? error.message : 'Something went wrong. Check the local server terminal.' }); if (!error.status) console.error(error); }
   }));
   server.once('listening', () => { cloud.start(); kickDecisionReviews(); });

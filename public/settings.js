@@ -53,7 +53,7 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
   }
 
   function restorePicker() {
-    openDialog('restore-backup', '', 'Review a backup before restoring', `<form id="backup-preview-form" action="/api/backups/preview" method="post"><div class="field"><label for="backup-file">Peyton backup file *</label><input id="backup-file" type="file" name="file" accept=".json,application/json" required aria-describedby="backup-help"><p class="hint" id="backup-help">Choose a full .peyton-backup.json file, up to 24 MiB. Its checksum and record relationships will be checked before you can restore it.</p></div><p class="hint">Selecting and reviewing a file does not change your workspace.</p><button class="button primary" type="submit">Review backup</button></form>`, 'RESTORE · STEP 1 OF 2');
+    openDialog('restore-backup', '', 'Review a backup before restoring', `<form id="backup-preview-form" action="/api/backups/preview" method="post"><div class="field"><label for="backup-file">Peyton backup file *</label><input id="backup-file" type="file" name="file" accept=".json,application/json" required aria-describedby="backup-help"><p class="hint" id="backup-help">Choose a full .peyton-backup.json file, up to 96 MiB. Its checksum and record relationships will be checked before you can restore it.</p></div><p class="hint">Selecting and reviewing a file does not change your workspace.</p><button class="button primary" type="submit">Review backup</button></form>`, 'RESTORE · STEP 1 OF 2');
   }
 
   function restoreReview(preview) {
@@ -102,7 +102,7 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       form.reset(); await refresh(); walkthrough('deepseek', 3);
     } else if (form.id === 'backup-preview-form') {
       const file = form.querySelector('input[type="file"]').files[0];
-      if (!file || file.size > 24 * 1024 * 1024) throw new Error('Choose a backup file up to 24 MiB.');
+      if (!file || file.size > 96 * 1024 * 1024) throw new Error('Choose a backup file up to 96 MiB.');
       let backup;
       try { backup = JSON.parse(await file.text()); } catch { throw new Error('This file is not valid JSON. Choose a full Peyton backup.'); }
       const preview = await api('/api/backups/preview', { backup });
