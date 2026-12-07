@@ -1,3 +1,4 @@
+import {createLiveBenchmark} from './lib/live-benchmark.mjs';
 import {selectedSkills,skillPolicyVersion} from './lib/worker-skills.mjs';
 import {usageReport} from './lib/ai-usage.mjs';
 import {efficiencyVersion,workflowState,repeatedBlocker} from './lib/ai-efficiency.mjs';
@@ -34,7 +35,7 @@ import { assignment, projectContext, validateDependencies, assertUnblocked, bloc
 const root = dirname(fileURLToPath(import.meta.url));
 if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 
-export function createApp({ dataDir = join(root, 'data'), workers = { codex: runCodex, deepseek: runDeepSeek }, checkCodex = codexStatus, getModels = listCodexModels, connectionOptions, cloudOptions, verificationOptions = {} } = {}) {
+export function createApp({ dataDir = join(root, 'data'), workers = { codex: runCodex, deepseek: runDeepSeek }, checkCodex = codexStatus, getModels = listCodexModels, connectionOptions, cloudOptions, verificationOptions = {}, benchmarkOptions = {} } = {}) {
   const buildInfo = readBuildInfo(root);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lockPath = join(dataDir, '.server.lock');
@@ -101,8 +102,9 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   const assertProvider = (workspace, provider) => {
     if (!allowedProviders(workspace).includes(provider)) throw fail(`${provider === 'codex' ? 'Codex' : 'DeepSeek'} is not allowed in ${workspace === 'work' ? 'Work' : 'Personal'}. Update provider permissions in Connections or choose an allowed provider.`, 403);
   };
+  const benchmarks=createLiveBenchmark({store,dataDir,buildInfo,active,isBusy:()=>active.size>0||maintenance||reviewPumping||closing,allowedProviders,rates:billing.rates,models,credentials:async()=>(await settings).privateConfig(),codexAvailable:async()=>(await checkCodex()).available,...benchmarkOptions,onFinished:report=>notifyUpdate({key:report.id,workspace:report.workspace,kind:'attention',title:'Live benchmark '+report.status,message:'Open Spending controls to review benchmark quality, usage and costs.'})});
   const trash = createTrash({ store, isBusy: () => active.size > 0 || maintenance });
-  const snapshot = () => ({ projects: store.all('projects'), tickets: store.all('tickets'), runs: store.all('runs'), captures: store.all('captures'), trash: trash.list(), providerPolicies: providerPolicies(), queue: queue?.list() ?? [], queueSettings: queue?.preferences() ?? { paused: false }, notifications: store.all('notifications'), billingRates: billing.rates(), aiUsage:Object.fromEntries(['work','personal'].map(workspace=>[workspace,usageReport({runs:store.all('runs',{includeDeleted:true}),tickets:store.all('tickets',{includeDeleted:true}),workspace})])), spending: Object.fromEntries(store.all('tickets').map(ticket => [ticket.id, billing.usage(ticket.id)])) });
+  const snapshot = () => ({ projects: store.all('projects'), tickets: store.all('tickets'), runs: store.all('runs'), captures: store.all('captures'), trash: trash.list(), providerPolicies: providerPolicies(), queue: queue?.list() ?? [], queueSettings: queue?.preferences() ?? { paused: false }, notifications: store.all('notifications'), billingRates: billing.rates(), benchmarks:Object.fromEntries(['work','personal'].map(space=>[space,benchmarks.list(space)])), aiUsage:Object.fromEntries(['work','personal'].map(workspace=>[workspace,usageReport({runs:store.all('runs',{includeDeleted:true}),tickets:store.all('tickets',{includeDeleted:true}),workspace})])), spending: Object.fromEntries(store.all('tickets').map(ticket => [ticket.id, billing.usage(ticket.id)])) });
   const hasActive = () => active.size > 0;
   const findRun = ticketId => store.all('runs').find(r => r.ticketId === ticketId && r.status === 'running');
   const projectPath = async input => {
@@ -409,6 +411,11 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   async function api(method, path, body) {
     const usageMatch=path.match(/^\/api\/usage\/(work|personal)(?:\/([^/]+))?$/);
     if(method==='GET'&&usageMatch){if(usageMatch[2]&&store.get('projects',usageMatch[2]).workspace!==usageMatch[1])throw fail('Project belongs to another Space.',403);return usageReport({runs:store.all('runs',{includeDeleted:true}),tickets:store.all('tickets',{includeDeleted:true}),workspace:usageMatch[1],projectId:usageMatch[2]});}
+    if(method==='GET'&&path==='/api/benchmarks/options'){let catalog=[];try{catalog=await models();}catch{}return{models:catalog};}
+    if(method==='POST'&&path==='/api/benchmarks/quote')return benchmarks.quote(body);
+    if(method==='POST'&&path==='/api/benchmarks') {if(maintenance)throw fail('Workspace maintenance is active.',409);return benchmarks.start(body);}
+    const benchmarkCancel=path.match(/^\/api\/benchmarks\/(benchmark:[a-f0-9-]+)\/cancel$/);
+    if(method==='POST'&&benchmarkCancel)return benchmarks.cancel(benchmarkCancel[1]);
     if(method==='GET' && path==='/api/diagnostics')return diagnostics.status();
     if(method==='GET' && path==='/api/diagnostics/download')return diagnostics.download();
     if (maintenance && method !== 'GET') throw fail('A workspace backup or restore is in progress. Try again shortly.', 409);
@@ -989,7 +996,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       const path = new URL(req.url, `http://${host}`).pathname;
       if (!path.startsWith('/api/')) {
         if (req.method !== 'GET') throw fail('Method not allowed.', 405);
-        const files = { '/usage.js':['usage.js','text/javascript; charset=utf-8'], '/draft-review.js': ['draft-review.js', 'text/javascript; charset=utf-8'], '/ui-state.js': ['ui-state.js', 'text/javascript; charset=utf-8'], '/ticket-controls.js': ['ticket-controls.js', 'text/javascript; charset=utf-8'], '/capture-scope.js': ['capture-scope.js', 'text/javascript; charset=utf-8'], '/automation.js': ['automation.js', 'text/javascript; charset=utf-8'], '/progress.js': ['progress.js', 'text/javascript; charset=utf-8'], '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/trash.js': ['trash.js', 'text/javascript; charset=utf-8'], '/icloud.js': ['icloud.js', 'text/javascript; charset=utf-8'], '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'], '/planning.js': ['planning.js', 'text/javascript; charset=utf-8'], '/workflows.js': ['workflows.js', 'text/javascript; charset=utf-8'], '/run-status.js': ['run-status.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
+        const files = { '/benchmarks.js':['benchmarks.js','text/javascript; charset=utf-8'], '/usage.js':['usage.js','text/javascript; charset=utf-8'], '/draft-review.js': ['draft-review.js', 'text/javascript; charset=utf-8'], '/ui-state.js': ['ui-state.js', 'text/javascript; charset=utf-8'], '/ticket-controls.js': ['ticket-controls.js', 'text/javascript; charset=utf-8'], '/capture-scope.js': ['capture-scope.js', 'text/javascript; charset=utf-8'], '/automation.js': ['automation.js', 'text/javascript; charset=utf-8'], '/progress.js': ['progress.js', 'text/javascript; charset=utf-8'], '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/trash.js': ['trash.js', 'text/javascript; charset=utf-8'], '/icloud.js': ['icloud.js', 'text/javascript; charset=utf-8'], '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'], '/planning.js': ['planning.js', 'text/javascript; charset=utf-8'], '/workflows.js': ['workflows.js', 'text/javascript; charset=utf-8'], '/run-status.js': ['run-status.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
         if (!files[path]) throw fail('File not found.', 404);
         return send(200, await readFile(join(root, 'public', files[path][0])), files[path][1]);
       }

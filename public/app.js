@@ -1,3 +1,4 @@
+import {createBenchmarkUI} from './benchmarks.js';
 import { recentProjects, rememberProject, recentIds, runOutcome, ticketQueueAttention, ticketNeedsAttention } from '/ui-state.js';
 import { createTicketControls, unresolved } from '/ticket-controls.js';
 import { currentProject, pendingIdea, scopedCaptures } from '/capture-scope.js';
@@ -32,6 +33,7 @@ const workflowUI = createWorkflowUI({ state, $, escape, api, openDialog, refresh
 const draftReviewUI = createDraftReviewUI({ state, $, api, escape, providerName });
 const planningUI = createPlanningUI({ state, $, escape, api, openDialog, refresh, notify, ticketDialog, projectDialog, providerName, code });
 const automationUI = createAutomationUI({ state, $, escape, api, openDialog, refresh, notify, ticketDialog, runDialog, renderApp, modal, fileAccessFields });
+const benchmarkUI=createBenchmarkUI({state,api,openDialog,escape,refresh,notify,modal});
 const ticketControls = createTicketControls({ state, $, escape, api, openDialog, refresh, notify, ticketDialog, runDialog, automationUI });
 const projectOf = ticket => state.data.projects.find(project => project.id === ticket.projectId);
 const projectsHere = () => state.data.projects.filter(project => project.workspace === state.workspace);
@@ -351,6 +353,7 @@ document.addEventListener('click', async event => {
   const { action, id: key } = button.dataset;
   try {
     if (await ticketControls.handleAction(action, key)) return;
+    if (await benchmarkUI.handleAction(action,key)) return;
     if (await automationUI.handleAction(action, key, button)) return;
     if (await trashUI.handleAction(action, key, button)) return;
     if (await icloudUI.handleAction(action, key, button)) return;
@@ -416,6 +419,7 @@ document.addEventListener('submit', async event => {
   if ($('#dialog-error')) $('#dialog-error').hidden = true;
   try {
     if (await ticketControls.handleSubmit(form, values, dialog)) return;
+    if (await benchmarkUI.handleSubmit(form,values)) return;
     if (await automationUI.handleSubmit(form, values, dialog)) return;
     if (await trashUI.handleSubmit(form, values, dialog)) return;
     if (await icloudUI.handleSubmit(form, values, dialog)) return;
@@ -491,7 +495,7 @@ async function poll() {
     const dialogTable = { ticket: 'tickets', manual: 'tickets', 'ticket-plan': 'tickets', 'deliverable-review': 'tickets', project: 'projects', run: 'runs', 'model-retry': 'runs', 'convert-capture': 'captures', 'create-project-from-idea': 'captures', 'decision-approval': 'tickets', 'project-knowledge': 'tickets' }[state.dialog?.kind];
     if (modal.open && dialogTable && state.dialog.key && !state.data[dialogTable].some(item => item.id === state.dialog.key)) { modal.close(); notify('This item was moved to Trash. Restore it there to continue.'); }
     workflowUI.onPoll();
-    const signature = JSON.stringify([state.data.queue, state.data.queueSettings, state.data.notifications, state.data.spending, state.data.billingRates, state.data.trash, state.data.icloud, state.data.backups, state.data.projects, state.data.captures, state.data.tickets.map(t => [t.id, t.updatedAt]), state.data.providerPolicies, state.data.runs.map(r => [r.id, r.status, r.events.length, r.events.at(-1)?.at])]);
+    const signature = JSON.stringify([state.data.benchmarks,state.data.queue, state.data.queueSettings, state.data.notifications, state.data.spending, state.data.billingRates, state.data.trash, state.data.icloud, state.data.backups, state.data.projects, state.data.captures, state.data.tickets.map(t => [t.id, t.updatedAt]), state.data.providerPolicies, state.data.runs.map(r => [r.id, r.status, r.events.length, r.events.at(-1)?.at])]);
     if (signature !== state.lastRunSignature) {
       const focused = document.activeElement;
       // Avoid replacing page controls while the user is typing or navigating with a keyboard.
