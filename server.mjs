@@ -1,3 +1,4 @@
+import { projectSourceCommit } from './lib/project-git.mjs';
 import { createContext7, documentationPlan } from './lib/context7.mjs';
 import {createLiveBenchmark} from './lib/live-benchmark.mjs';
 import {selectedSkills,skillPolicyVersion} from './lib/worker-skills.mjs';
@@ -8,7 +9,7 @@ import { liveWaiting, bundleIdentity, armLiveConfirmation, assertLiveConfirmed }
 import http from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createDiagnostics, diagnosticRoute, diagnosticReason } from './lib/diagnostics.mjs';
-import { previewTestProfile, browserSetup, testProfile, runVerification, currentVerification, evidenceFingerprint } from './lib/verification.mjs';
+import { previewTestProfile, browserSetup, capabilityRecoveryKey, testProfile, runVerification, currentVerification, evidenceFingerprint } from './lib/verification.mjs';
 import { folderGrant, effectiveFileAccess } from './lib/folder-access.mjs';
 import { phaseRecommendation, routingPolicyVersion, acceptedRunEvidence } from './lib/recommendations.mjs';
 import { buildProjectKnowledge } from './lib/project-knowledge.mjs';
@@ -24,7 +25,7 @@ import { ticketBaseline, reviewUnresolved } from './lib/ticket-state.mjs';
 import { recordChange, decisionSignature, validateDecision, prepareDecision } from './lib/decision-review.mjs';
 import { isProjectIdea } from './lib/captures.mjs';
 import { createBilling, amount } from './lib/billing.mjs';
-import { createQueue } from './lib/queue.mjs';
+import { createQueue, planSignature } from './lib/queue.mjs';
 import { createConnections } from './lib/connections.mjs';
 import { createTrash } from './lib/trash.mjs';
 import { createICloud, captureTemplate } from './lib/icloud.mjs';
@@ -158,7 +159,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   };
   const normalizePhases = values => phases(values).map(phase => ({ ...phase, assignment: assignment(phase.assignment) }));
   const knowledgeFor = (project, ticket, query = '') => buildProjectKnowledge({ project, ticket, query, tickets: store.all('tickets'), runs: store.all('runs') });
-  const promptFor = (run, project, ticket, phase) => buildPrompt({ type: run.type, project, ticket, phase, brief: run.brief, allowEdits: run.allowEdits, documentation: run.context?.documentation ?? context7?.cached(project.workspace, project.documentation) ?? [], projectKnowledge: (run.context?.projectKnowledge ?? knowledgeFor(project, ticket, run.brief)).context,
+  const promptFor = (run, project, ticket, phase) => buildPrompt({ type: run.type, project, ticket, phase, brief: run.brief, allowEdits: run.allowEdits, projectGit: run.context?.projectGit, documentation: run.context?.documentation ?? context7?.cached(project.workspace, project.documentation) ?? [], projectKnowledge: (run.context?.projectKnowledge ?? knowledgeFor(project, ticket, run.brief)).context,
     history: ticket ? store.all('runs').filter(r => r.ticketId === ticket.id && ['execute','verification'].includes(r.type) && r.result).slice(-4).map(r => ({ id:r.id, status:r.status, phase: r.phaseName, revision: r.revision, result: r.result, ...(r.report ? { verification: { passed:r.report.passed, coverage:r.report.coverage, checks:r.report.checks, limitations:r.report.limitations, source:r.report.source?.sha256, targets:r.report.targets?.sha256 } } : {}) })) : [],
     dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const t = store.get('tickets', key); return { id: key, title: t.title, status: t.status, acceptance: t.acceptance, phases: t.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: t.notes }; }) : [] });
   async function quoteRun(input) {
@@ -187,10 +188,12 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
     if (hasActive() || maintenance || JSON.stringify(project) !== JSON.stringify(store.get('projects',project.id)) || JSON.stringify(ticket) !== JSON.stringify(store.get('tickets',ticket.id))) throw fail('Workspace changed while preparing tests. Refresh and retry.',409);
     const queued = queue.current(ticket.id);
     if (queued && queued.id !== input.queueId) throw fail('This ticket is queued. Use its queue controls.',409);
-    if (input.queueId) { const job=store.get('queue',input.queueId);if(job.updatedAt!==input.queueVersion||!['queued','blocked'].includes(job.status))throw fail('Queue changed.',409); }
+    if (input.queueId) { const job=store.get('queue',input.queueId);if(job.updatedAt!==input.queueVersion||!(['queued','blocked'].includes(job.status)||input.recoveryOf&&job.status==='paused'))throw fail('Queue changed.',409); }
     const phase=ticket.phases.find(p=>p.status!=='completed');
-    const run={id:id(),type:'verification',provider:'local',projectId:project.id,ticketId:ticket.id,phaseId:phase?.id??null,phaseName:'Automated project checks',revision:ticket.revision,model:'',effort:'none',allowEdits:true,fileAccess:permission,status:'running',startedAt:now(),endedAt:null,events:[],result:null,error:'',brief:'',imported:false,queueId:input.queueId??null,context:{project:structuredClone(project),ticket:structuredClone(ticket)}};
-    const controller=new AbortController();active.set(run.id,controller);store.atomic(()=>{store.put('runs',run);if(!ticket.baseline)store.put('tickets',{...ticket,baseline:ticketBaseline(ticket,run.startedAt,run.id),updatedAt:now()})});
+    if(input.recoveryOf && (ticket.executionBlocker?.runId!==input.recoveryOf||ticket.executionBlocker.kind!=='capability_unavailable'||ticket.executionBlocker.owner!=='peyton'||!input.recoveryKey||input.recoveryKey!==await capabilityRecoveryKey(project,ticket)||ticket.questions.some(q=>!q.answer)||reviewUnresolved(ticket)))throw fail('The blocked phase changed before app-owned recovery.',409);
+    const run={...(input.recoveryOf?{recoveryOf:input.recoveryOf,recoveryKey:input.recoveryKey}:{}),id:id(),type:'verification',provider:'local',projectId:project.id,ticketId:ticket.id,phaseId:phase?.id??null,phaseName:'Automated project checks',revision:ticket.revision,model:'',effort:'none',allowEdits:true,fileAccess:permission,status:'running',startedAt:now(),endedAt:null,events:[],result:null,error:'',brief:'',imported:false,queueId:input.queueId??null,context:{project:structuredClone(project),ticket:structuredClone(ticket)}};
+    if(hasActive()||JSON.stringify(store.get('projects',project.id))!==JSON.stringify(project)||JSON.stringify(store.get('tickets',ticket.id))!==JSON.stringify(ticket)||input.queueId&&store.get('queue',input.queueId).updatedAt!==input.queueVersion||input.recoveryOf&&ticket.capabilityRecoveryAttempts?.some(a=>a.key===input.recoveryKey))throw fail('The blocked phase changed or recovery was already attempted.',409);
+    const controller=new AbortController();active.set(run.id,controller);store.atomic(()=>{store.put('runs',run);if(input.recoveryOf||!ticket.baseline)store.put('tickets',{...ticket,baseline:ticket.baseline??ticketBaseline(ticket,run.startedAt,run.id),...(input.recoveryOf?{capabilityRecoveryAttempts:[...(ticket.capabilityRecoveryAttempts??[]).slice(-7),{key:input.recoveryKey,runId:run.id,sourceRunId:input.recoveryOf,status:'running',at:now()}]}:{}),updatedAt:now()})});
     const timer=setTimeout(()=>controller.abort('Verification time limit reached'),600000);timer.unref();
     const finish=async()=>{
       try {
@@ -199,6 +202,15 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
         const summary=report.passed?`Automated checks passed (${report.checks.length}). ${report.limitations.join(' ')}`:`Automated checks failed. ${report.checks.filter(c=>!c.passed).map(c=>c.error||c.name).join('; ')}`;
         store.put('runs',{...store.get('runs',run.id),...evidence,status:controller.signal.aborted?'cancelled':report.passed?'succeeded':'failed',endedAt:now(),error:report.passed?'':summary,result:{outcome:report.passed?'completed':'needs_input',summary,deliverables:['Saved verification report, bounded logs and available screenshots/traces.'],questions:[]}});
         const current=store.get('tickets',ticket.id);
+        if(input.recoveryOf){
+          const attempt=current.capabilityRecoveryAttempts?.find(a=>a.runId===run.id);
+          if(attempt)attempt.status=report.passed?'passed':'failed';
+          if(report.passed&&current.executionBlocker?.runId===input.recoveryOf&&current.revision===ticket.revision&&input.recoveryKey===await capabilityRecoveryKey(project,current)&&!current.questions.some(q=>!q.answer)&&!reviewUnresolved(current)){
+            const previous=current.executionBlocker;delete current.executionBlocker;current.condition='';current.status='ready';
+            store.put('runs',{...store.get('runs',run.id),capabilityRecovery:{previousBlocker:previous,resolvedAt:now(),phaseCompleted:false,action:'Return passing app-owned evidence to the assigned worker'}});
+          }
+          current.updatedAt=now();store.put('tickets',current);
+        }
         if(report.passed&&!current.liveConfirmation&&profile.completePhaseOnPass&&phase&&phase.assignment?.provider!=='manual'&&/^(?:(?:automated |local )?(?:verify|verification|tests?|testing|qa))$/i.test(phase.name)&&current.revision===ticket.revision&&!current.questions.some(q=>!q.answer)&&!reviewUnresolved(current)&&!blockers(current,store.all('tickets')).length) {
           current.baseline??=ticketBaseline(ticket,run.startedAt,run.id);current.phases.find(p=>p.id===phase.id).status='completed';current.phases.find(p=>p.id===phase.id).evidence=summary;current.status=current.phases.every(p=>p.status==='completed')?'review':'ready';current.condition='';armLiveConfirmation(current,project,run.id);current.updatedAt=now();store.put('tickets',current);
         }
@@ -277,7 +289,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       context: { documentation: context7?.cached(project.workspace, project.documentation) ?? [], projectPermissions: permissionContext(project,type), ...(projectOperation ? { projectOperation } : {}), project: structuredClone(project), projectKnowledge: knowledgeFor(project, ticket, type === 'scope' ? input.brief : ''), ticket: ticket ? structuredClone(ticket) : null, dependencies: ticket ? (ticket.dependencies ?? []).map(key => { const prerequisite = store.get('tickets', key); return { id: key, title: prerequisite.title, status: prerequisite.status, acceptance: prerequisite.acceptance, phases: prerequisite.phases.map(p => ({ name: p.name, evidence: p.evidence })), notes: prerequisite.notes }; }) : [] }
     };
     if (recommendation) run.routing = { ...recommendation, reviewedAt: now(), choice: recommendation.selection && recommendation.selection.provider === run.provider && recommendation.selection.model === run.model && (run.provider !== 'codex' || recommendation.selection.effort === run.effort) ? 'recommendation' : 'manual_override' };
-    const prompt = promptFor(run, project, ticket, phase);
+    let prompt = promptFor(run, project, ticket, phase);
     run.efficiency={version:efficiencyVersion,skillPolicyVersion,skills:selectedSkills({type,phase,ticket,history:ticket?store.all('runs').filter(r=>r.ticketId===ticket.id&&['execute','verification'].includes(r.type)&&r.result).slice(-4):[]}).map(({id,sha256})=>({id,sha256})),promptBytes:Buffer.byteLength(prompt),...(type==='execute'?{evidence:executionEvidence,stateFingerprint:workflowState(ticket,project,executionEvidence)}:{})};
     run.billing = billing.prepare(run, prompt, input, ticket);
     const controller = new AbortController();
@@ -298,6 +310,11 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       try {
         const outputDirectory = join(dataDir, 'runs', run.id);
         let baseline = null;
+        if(allowEdits&&provider==='codex'&&project.path){
+          const receipt=await projectSourceCommit(project,{runId:run.id,stage:'before'});
+          run.context.projectGit=receipt;prompt=promptFor(run,project,ticket,phase);
+          store.put('runs',{...store.get('runs',run.id),context:run.context,efficiency:{...run.efficiency,promptBytes:Buffer.byteLength(prompt)}});
+        }
         if (allowEdits && provider === 'codex') {
           try { baseline = await beginArtifacts(directory); }
           catch { store.put('runs', { ...store.get('runs', run.id), artifacts: [], artifactWarnings: ['Could not record a before-run file baseline.'] }); }
@@ -316,6 +333,10 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
         if (baseline && !controller.signal.aborted) {
           try { store.put('runs', { ...store.get('runs', run.id), ...await finishArtifacts(baseline, store.get('runs', run.id).events, outputDirectory, controller.signal) }); }
           catch { store.put('runs', { ...store.get('runs', run.id), artifacts: [], artifactWarnings: ['Some output snapshots could not be saved. Inspect the project files before accepting work.'] }); }
+        }
+        if(!controller.signal.aborted&&allowEdits&&provider==='codex'&&project.path){
+          const receipt=await projectSourceCommit(project,{runId:run.id,stage:'after'});
+          store.put('runs',{...store.get('runs',run.id),projectGit:receipt});
         }
         if (workerError) throw workerError;
         if (controller.signal.aborted) throw new Error(String(controller.signal.reason ?? 'Run cancelled.'));
@@ -392,6 +413,16 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
     if (closing || reviewPumping || hasActive() || maintenance || writesInFlight) return;
     reviewPumping = true;
     try {
+      if(!queue.preferences().paused){
+        for(const job of queue.list().filter(j=>j.status==='paused'&&j.mode==='continue'&&!j.pauseRequested&&(/^(?:Blocked on Peyton:|Peyton restarted\.)/.test(j.reason??'')))){
+          const ticket=store.get('tickets',job.ticketId),project=store.get('projects',ticket.projectId),blocker=ticket.executionBlocker;
+          if(ticket.status==='done'||!blocker||blocker.phaseId!==ticket.phases.find(p=>p.status!=='completed')?.id||blocker.revision!==ticket.revision||ticket.phases.find(p=>p.status!=='completed')?.assignment?.provider==='manual'||blocker.kind!=='capability_unavailable'||blocker.owner!=='peyton'||ticket.questions.some(q=>!q.answer)||reviewUnresolved(ticket)||ticket.liveConfirmation&&['awaiting_confirmation','artifact_unavailable','confirmed'].includes(ticket.liveConfirmation.status)||job.accessMode==='read-only'||job.signature!==planSignature(ticket,project)||blockers(ticket,store.all('tickets')).length)continue;
+          const key=await capabilityRecoveryKey(project,ticket).catch(()=>null);
+          if(!key||ticket.capabilityRecoveryAttempts?.some(a=>a.key===key))continue;
+          const run=await startVerification({ticketId:ticket.id,queueId:job.id,queueVersion:job.updatedAt,recoveryOf:blocker.runId,recoveryKey:key});
+          store.put('queue',{...store.get('queue',job.id),status:'running',reason:'Peyton is running isolated native checks to recover this phase.',activeRunId:run.id,runIds:[...job.runIds,run.id],updatedAt:now()});return;
+        }
+      }
       for (const ticket of store.all('tickets')) {
         const review = ticket.decisionReviews?.find(review => review.status === 'pending');
         if (!review || Date.parse(review.eligibleAt)>Date.now() || review.waitForAnswers && ticket.questions.some(q=>!q.answer)) continue;
