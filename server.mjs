@@ -215,6 +215,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
     const phase = input.type === 'decision' ? null : ticket?.phases.find(p => p.status !== 'completed');
     const projectOperation=type==='execute'&&input.projectOperation?(()=>{const grant=assertProjectPermission(project,input.projectOperation);return{permissionId:grant.id,capability:grant.capability,resource:grant.resource,actions:input.projectOperation.actions};})():null;
     const executionEvidence=type==='execute'?await evidenceFingerprint(project):null;
+    if(type==='execute'&&ticket.executionBlocker?.fingerprint===workflowState(ticket,project,executionEvidence))throw fail('Verification is blocked: '+ticket.executionBlocker.reason+' Peyton needs new evidence or an available test capability before repeating this phase.',409);
     if(type==='execute'&&ticket.loopGuard?.fingerprint===workflowState(ticket,project,executionEvidence))throw fail(ticket.loopGuard.reason,409);
     const assigned = assignment(phase?.assignment);
     if (type === 'execute' && ticket && queue?.current(ticket.id) && queue.current(ticket.id).id !== input.queueId) throw fail('This ticket is queued. Pause or remove its queue entry before starting work directly.', 409);
@@ -314,7 +315,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
         if (workerError) throw workerError;
         if (controller.signal.aborted) throw new Error(String(controller.signal.reason ?? 'Run cancelled.'));
         const loopFinding=type==='execute'?repeatedBlocker({...run,result},store.all('runs')):null;
-        const finalEvidence=loopFinding?await evidenceFingerprint(project):null;
+        const finalEvidence=loopFinding||result.outcome==='blocked'?await evidenceFingerprint(project):null;
         store.atomic(() => {
           store.put('runs', { ...store.get('runs', run.id), ...(loopFinding?{loopDetected:loopFinding}:{}), status: 'succeeded', result, endedAt: now() });
           if (ticket && type === 'decision') {
@@ -323,13 +324,15 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
             store.put('tickets', { ...current, updatedAt: now() });
           } else if (ticket) {
             const current = store.get('tickets', ticket.id);
-            const needsInput = result.questions.length > 0 || result.outcome === 'needs_input';
+            const blocked=result.outcome==='blocked';
+            const needsInput = blocked || result.questions.length > 0 || result.outcome === 'needs_input';
             if (!needsInput) current.phases.find(p => p.id === phase.id).status = 'completed';
             if (!needsInput) current.phases.find(p => p.id === phase.id).evidence = result.summary;
             const internalQuestions=result.questions.filter(permissionAdministrationQuestion);
             current.questions.push(...result.questions.filter(question=>!permissionAdministrationQuestion(question)&&!(loopFinding&&current.questions.some(q=>q.answer&&q.question.toLowerCase().replace(/\s+/g,' ').trim()===question.toLowerCase().replace(/\s+/g,' ').trim()))).map(question => ({ id: id(), question, answer: '', runId: run.id, createdAt: now() })));
             current.status = needsInput ? 'ready' : current.phases.every(p => p.status === 'completed') ? 'review' : 'ready';
-            current.condition = needsInput ? 'needs_input' : '';
+            current.condition = blocked?'blocked':needsInput ? 'needs_input' : '';
+            if(blocked)current.executionBlocker={...result.blocker,runId:run.id,phaseId:phase.id,revision:current.revision,at:now(),fingerprint:workflowState(current,project,finalEvidence)};else delete current.executionBlocker;
             if(result.permissionRequest || internalQuestions.length){
               const request=result.permissionRequest ? `Requested resource and actions (proposal only): ${JSON.stringify(result.permissionRequest)}.` : `Worker asked to inspect Peyton's own permissions: ${internalQuestions.join(' ')}`;
               recordChange(current,{kind:'decision',actor:'worker_permission_request',text:`${request} Check the authoritative saved project.permissions. Propose the missing specific permission with authorize; do not ask the owner to inspect or add an entry manually. No permission is granted by this request.`.slice(0,10000)});
@@ -366,9 +369,10 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
         const currentTicket = ticket ? store.get('tickets', ticket.id) : null;
         const needsAnswer = currentTicket?.questions.some(question => !question.answer);
         const permissionReview=type==='execute' && ['pending','ready'].includes(currentTicket?.decisionReviews?.at(-1)?.status) && currentTicket.decisionReviews.at(-1)?.version===currentTicket.changeVersion && currentTicket.changeLog?.at(-1)?.actor==='worker_permission_request';
-        const kind = finished.status !== 'succeeded' || needsAnswer || permissionReview ? 'attention' : 'complete';
+        const isBlocked=finished.result?.outcome==='blocked';
+        const kind = isBlocked || finished.status !== 'succeeded' || needsAnswer || permissionReview ? 'attention' : 'complete';
         notifyUpdate({ key: `run:${run.id}:finished`, workspace: project.workspace, ticketId: ticket?.id ?? null, runId: run.id, kind,
-          title: type === 'decision' ? finished.status === 'succeeded' ? 'Peyton’s assessment is ready' : 'Decision review needs attention' : permissionReview ? currentTicket.decisionReviews.at(-1).status==='ready'?'Permission approval needed':'Preparing a permission request' : needsAnswer ? 'Your answer is needed' : finished.status !== 'succeeded' ? 'Work stopped' : currentTicket?.status === 'review' ? 'Deliverables ready for review' : 'Phase complete',
+          title: isBlocked?`${run.phaseName} blocked — awaiting Peyton`:type === 'decision' ? finished.status === 'succeeded' ? 'Peyton’s assessment is ready' : 'Decision review needs attention' : permissionReview ? currentTicket.decisionReviews.at(-1).status==='ready'?'Permission approval needed':'Preparing a permission request' : needsAnswer ? 'Your answer is needed' : finished.status !== 'succeeded' ? 'Work stopped' : currentTicket?.status === 'review' ? 'Deliverables ready for review' : 'Phase complete',
           message: `${ticket?.title ?? project.name} · ${run.phaseName}: ${permissionReview ? currentTicket.decisionReviews.at(-1).status==='ready'?'Review the specific access request in the ticket. No extra AI assessment was needed; work waits for your approval.':'Peyton is checking saved project access and preparing a specific approval. Work is paused; you do not need to inspect settings.' : needsAnswer ? 'Answer the questions in the ticket.' : finished.error || finished.result?.summary || finished.status}`.slice(0, 1000) });
         queue?.onRunFinished(finished);
         kickDecisionReviews();
@@ -612,6 +616,27 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
       }
       return store.put('tickets', ticket);
     });
+    const blockedRecovery=path.match(/^\/api\/runs\/([^/]+)\/recover-blocked$/);
+    if(method==='POST'&&blockedRecovery){
+      if(hasActive())throw fail('Wait for active work before recovering saved evidence.',409);
+      const run=store.get('runs',blockedRecovery[1]),ticket=store.get('tickets',run.ticketId),project=store.get('projects',run.projectId);
+      const latest=store.all('runs').filter(r=>r.ticketId===ticket.id&&r.type==='execute').at(-1);
+      if(run.type!=='execute'||run.status!=='failed'||run.error!=='Worker returned an invalid execution result.'||latest?.id!==run.id||ticket.revision!==run.revision||ticket.status==='done'||!ticket.phases.some(p=>p.id===run.phaseId&&p.status==='pending'))throw fail('This saved failure is no longer current or cannot be safely recovered.',409);
+      const signature=JSON.stringify(ticket),path=join(dataDir,'runs',run.id,'result.json'),info=await stat(path);
+      if(!info.isFile()||info.size>1000000)throw fail('Saved response is unavailable or too large.');
+      const raw=JSON.parse(await readFile(path,'utf8'));
+      if(raw.outcome!=='needs_input'||raw.questions?.length!==0||raw.permissionRequest)throw fail('No safe missing-question blocker repair was found.',409);
+      const result=validateResult(raw,'execute'),evidence=await evidenceFingerprint(project);
+      if(result.outcome!=='blocked'||hasActive()||JSON.stringify(store.get('tickets',ticket.id))!==signature)throw fail('The ticket changed while recovering saved evidence.',409);
+      return store.atomic(()=>{
+        const recovery={kind:'missing_request',at:now(),previousStatus:run.status,previousError:run.error,originalResponse:'result.json',noWorkerCall:true};
+        store.put('runs',{...run,status:'succeeded',error:'',result,recovery});
+        ticket.condition='blocked';ticket.status='ready';ticket.executionBlocker={...result.blocker,runId:run.id,phaseId:run.phaseId,revision:ticket.revision,at:now(),fingerprint:workflowState(ticket,project,evidence)};ticket.updatedAt=now();
+        store.put('tickets',ticket);
+        for(const job of queue.list().filter(j=>j.ticketId===ticket.id&&!['completed','cancelled'].includes(j.status)))store.put('queue',{...job,status:'paused',reason:'Blocked on Peyton: '+result.blocker.reason,activeRunId:null});
+        return{run:store.get('runs',run.id),ticket};
+      });
+    }
     const decisionRecover = path.match(/^\/api\/tickets\/([^/]+)\/decision-reviews\/([^/]+)\/recover$/);
     if(method==='POST' && decisionRecover){
       const ticket=store.get('tickets',decisionRecover[1]),project=store.get('projects',ticket.projectId);

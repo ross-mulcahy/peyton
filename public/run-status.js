@@ -42,7 +42,7 @@ export function runProgress(run, now = Date.now(), ticket = null) {
   const questions = ticket?.questions?.filter(question => question.runId === run.id) ?? [];
   const answered = questions.length > 0 && questions.every(question => question.answer);
   const resolved = needsInput && phase?.status === 'completed';
-  const status = run.status === 'running' ? issue ? 'Waiting for provider' : quiet ? 'No recent activity' : 'Working'
+  const status = run.status==='succeeded'&&run.result?.outcome==='blocked'?'Blocked — phase pending':run.status === 'running' ? issue ? 'Waiting for provider' : quiet ? 'No recent activity' : 'Working'
     : run.status === 'succeeded' && run.type === 'decision' ? 'Assessment ready' : run.status === 'succeeded' ? needsInput && !resolved ? answered ? 'Answers saved' : 'Needs your answer' : run.type === 'scope' ? 'Draft plan ready' : phase?.status === 'completed' && run.revision === ticket?.revision ? 'Phase complete' : run.type === 'verification' ? 'Checks finished — phase pending' : 'Run finished — phase pending'
     : ({ cancelled: 'Cancelled', failed: 'Run failed', interrupted: 'Interrupted' })[run.status] ?? run.status;
   // Collapse lifecycle updates for the same action, preserving distinct repeated commands.

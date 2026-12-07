@@ -25,8 +25,8 @@ export function ticketSignals(ticket, data) {
   };
 }
 const pendingReview = ticket => (ticket.decisionReviews??[]).some(r=>['pending','running','ready','awaiting_provider','failed','interrupted'].includes(r.status));
-export const ticketQueueAttention = (ticket,data) => ticket.status!=='done' && (pendingReview(ticket)||(data.queue??[]).some(j=>j.ticketId===ticket.id&&['paused','awaiting_approval'].includes(j.status)));
-export const ticketNeedsAttention = (ticket,data,hasBlockers=false) => ticket.status!=='done' && Boolean(ticket.condition||ticketQueueAttention(ticket,data)||ticket.status==='review'||hasBlockers||(ticket.questions??[]).some(q=>!q.answer)||['awaiting_confirmation','artifact_unavailable'].includes(ticket.liveConfirmation?.status));
+export const ticketQueueAttention = (ticket,data) => ticket.status!=='done' && (pendingReview(ticket)||(data.queue??[]).some(j=>j.ticketId===ticket.id&&(j.status==='awaiting_approval'||j.status==='paused'&&ticket.condition!=='blocked')));
+export const ticketNeedsAttention = (ticket,data,hasBlockers=false) => ticket.status!=='done' && Boolean(ticket.condition&&ticket.condition!=='blocked'||ticketQueueAttention(ticket,data)||ticket.status==='review'||hasBlockers||(ticket.questions??[]).some(q=>!q.answer)||['awaiting_confirmation','artifact_unavailable'].includes(ticket.liveConfirmation?.status));
 export function primaryAction(ticket, data) {
   if(ticket.status==='done')return{key:'results',label:'View deliverables',message:'This ticket has been accepted.'};
   const active = data.runs.find(run => run.ticketId === ticket.id && run.status === 'running');
@@ -37,6 +37,7 @@ export function primaryAction(ticket, data) {
   if (review && ['pending', 'running', 'ready', 'awaiting_provider', 'failed', 'interrupted'].includes(review.status)) return { key: 'questions', label: review.status === 'ready' ? 'Review recommendation' : 'View assessment', message: review.status === 'ready' ? decisionAction(ticket,review.proposal).next : 'Peyton’s decision assessment is pending or needs attention.' };
   const questions = ticket.questions.filter(q => !q.answer);
   if (questions.length) return { key: 'questions', label: 'Answer questions', message: `${questions.length} unanswered question${questions.length === 1 ? '' : 's'} blocking progress.` };
+  if(ticket.condition==='blocked'&&ticket.executionBlocker)return{key:'results',label:'View verification blocker',message:'Blocked on Peyton: '+ticket.executionBlocker.reason};
   if (ticket.dependencies?.some(id => data.tickets.find(t => t.id === id)?.status !== 'done')) return { key: 'dependencies', label: 'View dependencies', message: 'Waiting for prerequisite work to be accepted.' };
   if (ticket.status === 'review') return { key: 'review', label: 'Review deliverables', message: 'All phases are complete. Final acceptance is yours.' };
   if (ticket.status === 'done') return { key: 'results', label: 'View deliverables', message: 'This ticket has been accepted.' };
@@ -50,6 +51,7 @@ export function primaryAction(ticket, data) {
 export function runOutcome(run) {
   if(run.status==='running')return 'Run in progress';
   if(run.status!=='succeeded')return ({failed:'Run failed',cancelled:'Run cancelled',interrupted:'Run interrupted'})[run.status] || 'Run not complete';
+  if(run.result?.outcome==='blocked')return 'Blocked — phase pending';
   if(run.result?.outcome==='needs_input')return 'Run ended — needs input';
   if(run.type==='decision')return 'Assessment finished';
   if(run.type==='verification')return run.report?.passed?'Automated checks passed':'Automated checks finished';
@@ -78,6 +80,7 @@ export function ticketStatusSummary(ticket,data) {
     return set('Assessment queued — not running','Peyton',data.active?'Waiting for the current run to finish, then Peyton will review your input.':'Peyton will review your saved input. No action needed from you yet.');
   }
   if(questions.length){result.remaining.unshift(`${questions.length} unanswered question${questions.length===1?'':'s'}`);return set('Waiting for your answer','You','Answer the outstanding questions in Questions & Decisions.');}
+  if(ticket.condition==='blocked'&&ticket.executionBlocker)return set('Blocked — phase pending','Peyton',ticket.executionBlocker.reason+' '+ticket.executionBlocker.nextAction+' No answer is requested from you.');
   if(dependencies.length)return set('Waiting for prerequisites','Prerequisite ticket owners','Complete and accept the prerequisite tickets before this ticket can continue.');
   if(ticket.status==='done')return set('Accepted — ticket complete','Nobody','No further action is required for this ticket.');
   if(!next)return set('Work complete — awaiting acceptance','You','Review the deliverables, then accept them or request changes.');

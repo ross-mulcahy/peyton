@@ -169,7 +169,8 @@ test('restart marks unfinished runs interrupted without retrying', async () => {
 });
 
 test('structured outputs and read-only handoff constraints are explicit', () => {
-  assert.throws(() => validateResult({ ...completed, outcome: 'needs_input', questions: [] }, 'execute'));
+  assert.equal(validateResult({ ...completed, outcome: 'needs_input', questions: [] }, 'execute').outcome,'blocked');
+  assert.throws(() => validateResult({...completed,outcome:'unknown'},'execute'));
   const prompt = buildPrompt({ type: 'scope', project: { name: 'One project', brief: 'Context' }, brief: 'Scope it', allowEdits: false });
   assert.match(prompt, /Do not create or modify any files/);
   assert.match(prompt, /Do not execute the work/);
