@@ -2,7 +2,7 @@
 
 Maintained baseline · 8 December 2026
 
-This document consolidates the agreed product scope and implemented contracts. It is a maintained requirements baseline, not a verbatim transcript of the development conversation or a claim that every external integration has been independently verified. Update it when behavior or scope changes. The [user guide](USER_GUIDE.md) describes operating details; [AGENTS.md](../AGENTS.md) defines release practices.
+This document consolidates the agreed product scope and implemented contracts. It is a maintained requirements baseline, not a verbatim transcript of the development conversation or a claim that every external integration has been independently verified. Update it when behavior or scope changes. The [user guide](USER_GUIDE.md) describes operating details; [AGENTS.md](../AGENTS.md) defines release practices. Where the user guide and this document disagree, this document wins and the guide should be corrected.
 
 ## Purpose and boundaries
 
@@ -10,7 +10,7 @@ Peyton is a local, single-user project manager that lets its owner scope, assign
 
 The owner retains control of product decisions, additional external permissions, paid usage and final acceptance. Autonomy must not invent approval, bypass a sandbox, conceal missing capabilities, or treat a successful worker response as proof that the product works.
 
-The browser UI and native Mac shell share one external workspace. Peyton is intended for a trusted single-user Mac and loopback service, not an unauthenticated public server. Remote access uses the owner's existing private connectivity; iCloud capture can queue ideas without opening the whole app.
+The browser UI and native Mac shell share one external workspace. Peyton is intended for a trusted single-user Mac and loopback service, not an unauthenticated public server. The server accepts only loopback requests whose Host is `127.0.0.1` or `localhost`. Reaching it from another device needs forwarding that presents a loopback Host, such as an SSH tunnel; direct access by a Tailscale or LAN address is rejected. iCloud capture can queue ideas without opening the whole app.
 
 ## 1. Spaces, projects and planning
 
@@ -35,7 +35,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | TK-05 | Use authoritative saved permissions and settled project decisions. Do not ask the owner to look up Peyton's own state, manually copy context between project tickets, or re-answer a settled question. |
 | TK-06 | Questions must ask for a real owner choice or simple observation, explain why it matters and use plain language. Technical fault injection, test setup and local engineering work belong to Peyton. |
 | TK-07 | Ticket updates clearly separate Done, Still pending, Evidence and who acts next. Distinguish proposed, queued, running, blocked, awaiting verification and awaiting acceptance. |
-| TK-08 | Keep ticket layout readable: title first, project and ticket ID in the eyebrow, fresh/actionable sections prominent, older details collapsible. Highlight new information without overwriting typed answers or repeatedly opening collapsed sections. |
+| TK-08 | Ticket layout: the title is the first heading, with project and ticket ID in the eyebrow. Questions, pending decisions and new outputs appear before older history, which is collapsed by default. A live update never clears typed but unsaved text and never reopens a section the owner collapsed. |
 
 ## 3. Assignments, continuation and approvals
 
@@ -43,7 +43,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | --- | --- |
 | AU-01 | Support provider, model and reasoning-effort assignments per phase, with recommendations and manual overrides. Recommendations respect Space permissions, available connections and existing budgets. |
 | AU-02 | Start a bounded noninteractive worker for the current phase only. Default continuation follows saved assignments through later phases; one-phase mode pauses after the chosen phase. |
-| AU-03 | Build hands off to automated checks and the assigned verifier automatically when no genuine gate is outstanding. The owner should not repeatedly click Start or Resume for an already-approved continuous plan. |
+| AU-03 | Build hands off to automated checks and the assigned verifier automatically when no genuine gate is outstanding. Once a continuous plan is approved, the owner clicks Start once; no further Start or Resume click is needed unless a gate listed in AU-04 pauses it. |
 | AU-04 | Pause for unanswered questions, pending decisions, additional permissions, paid-call approval, manual phases, changed scope, failed checks or unavailable capabilities. Preserve explicit global and per-ticket pauses. |
 | AU-05 | Approval of a Resume recommendation queues the current phase automatically, retaining dependency, provider, folder-access and spending gates. |
 | AU-06 | Request changes saves review feedback and queues the appropriate completed Build phase immediately; reopen later phases too. Retain the rejected deliverables and feedback. |
@@ -116,6 +116,19 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | RL-06 | Installing the native update remains separate from pushing source: require an idle real workspace, a verified backup and before/after history comparison. The pipeline must not interrupt running work or install over it. |
 | RL-07 | Preserve MIT licensing, public setup documentation and this requirements baseline. Update source docs when scope changes; keep real project records private. |
 
+## 9. Quality, scale and threat model
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| NF-01 | The board stays usable with at least 300 tickets and 3,000 runs. While nothing changes, polling reuses prior work rather than re-reading run history, and idle background loops do not rescan the workspace. Covered by `test/history-scale.test.mjs`. |
+| NF-02 | Workspace writes are transactional and durable (SQLite WAL, synchronous FULL). A crash or power loss loses at most the in-flight request; interrupted runs are marked interrupted on the next start. |
+| NF-03 | Forms have visible labels, are keyboard operable, and announce results through a status region. |
+| NF-04 | New or changed tests name the requirement IDs they cover (for example `AU-08: unchanged retries stop`), so coverage can be traced from this document. |
+| TM-01 | Assumed trusted: the owner, the Mac's user account, the Codex CLI and its ChatGPT sign-in, and Peyton's own source. Peyton is not designed to resist malware already running as the owner. |
+| TM-02 | Untrusted input that Peyton must not obey or let widen access: web pages in any browser (blocked by host, origin, Fetch-Metadata and CSRF checks), worker output, project files and fetched documentation (data, never instructions or approval), backup and iCloud files (validated, and restored without execution authority), and screenshots. |
+| TM-03 | Worker containment relies on the Codex sandbox (read-only or workspace-write on the exact project folder) and on Peyton-owned test commands running under a macOS sandbox with networking denied and credential stores unreadable. Read-only Codex can still read most files on the Mac; Work and Personal are not isolation boundaries. |
+| TM-04 | Secrets never enter prompts, run records, diagnostics, backups, Git or bundles, and are not passed in child-process environments. |
+
 ## Data and requirements locations
 
 - **This document:** Peyton's consolidated product requirements in public source Git.
@@ -130,7 +143,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 - Claude, Claude Code, direct OpenAI API and DeepSeek coding-agent adapters are not implemented. Supported provider connections are Codex and text-only DeepSeek; Context7 supplies documentation only.
 - Existing ChatGPT/Claude chat history and account memory are not imported automatically.
 - Generic MCP browsing, arbitrary desktop control, live authenticated sessions and full Xcode UI automation are not provided merely by granting project access.
-- Native smoke and fixture success do not establish every mouse/keyboard interaction, a live Gmail connection, or unspecified production acceptance criteria.
+- Native smoke and fixture success do not establish every mouse/keyboard interaction, a live external-service connection, or unspecified production acceptance criteria.
 - Live model benchmarks require explicit budgets and call limits; synthetic offline replay cannot select a cheaper model confidently by itself.
 - Public hosting, multiple users, shared-workspace authentication and encrypted backup storage are outside the current baseline.
 
