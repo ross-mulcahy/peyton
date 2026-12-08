@@ -7,6 +7,10 @@ import {testProfile,runVerification,previewTestProfile,browserSetup} from '../li
 import {interestProfile} from './fixtures/browser-interest/profile.mjs';
 const fixtureURL=new URL('./fixtures/browser-interest/',import.meta.url);
 async function fixture(t,cleanup=true){const root=await mkdtemp(join(tmpdir(),'peyton-browser-'));await cp(fixtureURL,root,{recursive:true});if(cleanup)t.after(()=>rm(root,{recursive:true,force:true}));return root;}
+// Tests that launch real Chrome skip with a reason when Chrome is not installed (e.g. Linux CI).
+// Set PEYTON_REQUIRE_CHROME=1 to make them run, and fail, anyway.
+const chrome=process.env.PEYTON_REQUIRE_CHROME==='1'?{available:true}:await browserSetup();
+const needsChrome={skip:chrome.available?false:'Google Chrome is not installed, so real-browser checks are skipped. Set PEYTON_REQUIRE_CHROME=1 to run them anyway.'};
 const run=(root,profile=interestProfile())=>runVerification({project:{path:root,testProfile:profile},outputDirectory:join(root,'artifacts'),signal:new AbortController().signal,onEvent:()=>{}});
 test('browser profiles reject ambiguous locators, external targets, unbounded mocks and missing fingerprints',()=>{
  const p=interestProfile();assert.equal(testProfile(p).browser.viewports.length,2);
@@ -17,24 +21,24 @@ test('generated test plans are previewed without running commands and reject sym
  const root=await fixture(t);await writeFile(join(root,'peyton.test-profile.json'),JSON.stringify(interestProfile()));const preview=await previewTestProfile({path:root});assert.equal(preview.profile.browser.viewports.length,2);assert.ok(preview.manifestSha256);
  await rm(join(root,'peyton.test-profile.json'));await symlink('/etc/hosts',join(root,'peyton.test-profile.json'));await assert.rejects(previewTestProfile({path:root}));
 });
-test('real Chrome tests keyboard, form success/validation/duplicate/failure on desktop and mobile with retained evidence',async t=>{
+test('real Chrome tests keyboard, form success/validation/duplicate/failure on desktop and mobile with retained evidence',needsChrome,async t=>{
  const root=await fixture(t),result=await run(root);assert.equal(result.report.passed,true,JSON.stringify(result.report));const browser=result.report.checks.find(c=>c.kind==='browser-ui');assert.equal(browser.viewports.length,2);assert.equal(browser.checks.length,44);assert.ok(browser.checks.every(c=>c.passed));assert.ok(browser.viewports.every(v=>v.mockedResponses===3&&v.unexpectedRequests===0));
  for(const name of ['browser-desktop-trace.zip','browser-mobile-trace.zip','browser-desktop-console.json','browser-mobile-network.json','browser-report.json'])assert.ok(result.artifacts.some(a=>a.filename===name),name);
  assert.ok(result.report.source.sha256);assert.ok(result.artifacts.filter(a=>a.mime==='image/png').length>=4);
  const diagnostics=result.artifacts.find(a=>a.filename==='browser-mobile-network.json'),rows=JSON.parse(await readFile(join(root,'artifacts','artifacts',diagnostics.id+'.bin'),'utf8'));assert.ok(rows.some(r=>r.status===503&&r.expected));
 });
-test('real Chrome failures retain screenshot/trace and fail for console errors, missing assertions and external requests',async t=>{
+test('real Chrome failures retain screenshot/trace and fail for console errors, missing assertions and external requests',needsChrome,async t=>{
  const root=await fixture(t);await writeFile(join(root,'app.js'),'console.error("Synthetic unexpected console error"); fetch("https://example.invalid/blocked").catch(()=>{});');
  const profile=interestProfile();profile.browser.viewports=[profile.browser.viewports[0]];profile.browser.mocks=[];profile.browser.steps=[{action:'visible',role:'heading',accessibleName:'Interest registration · synthetic preview'}];
  const result=await run(root,profile);assert.equal(result.report.passed,false);assert.ok(result.artifacts.some(a=>a.filename==='browser-desktop-trace.zip'));assert.ok(result.artifacts.some(a=>a.filename.endsWith('.png')));const report=result.report.checks[0];assert.ok(report.viewports[0].consoleErrors>0||report.viewports[0].unexpectedRequests>0);
  profile.browser.steps=[{action:'visible',selector:'#nonexistent',name:'Required control missing'}];const missing=await run(root,profile);assert.equal(missing.report.passed,false);assert.match(missing.report.checks[0].error,/Required control missing/);
 });
-test('bounded browser diagnostics cannot hide a late error',async t=>{
+test('bounded browser diagnostics cannot hide a late error',needsChrome,async t=>{
  const root=await fixture(t);await writeFile(join(root,'app.js'),'for(let i=0;i<110;i++)console.log("Synthetic log",i);console.error("Late synthetic failure");');
  const profile=interestProfile();profile.browser.viewports=[profile.browser.viewports[0]];profile.browser.mocks=[];profile.browser.steps=[{action:'visible',role:'heading',accessibleName:'Interest registration · synthetic preview'}];
  const result=await run(root,profile);assert.equal(result.report.passed,false);assert.equal(result.report.checks[0].viewports[0].diagnosticsTruncated,true);
 });
-test('browser checks continue through the queue and preserve source identity while failures stay pending',async t=>{
+test('browser checks continue through the queue and preserve source identity while failures stay pending',needsChrome,async t=>{
  const {createApp}=await import('../server.mjs');const root=await fixture(t,false),profile=interestProfile();let calls=0;
  const app=createApp({dataDir:join(root,'workspace'),connectionOptions:{env:{}},checkCodex:async()=>({available:true}),workers:{codex:async()=>{calls++;return{outcome:'completed',summary:'Synthetic phase completed after inspecting the exact-source browser evidence.',deliverables:['Synthetic result'],questions:[]};}}});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
