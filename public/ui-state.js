@@ -90,6 +90,8 @@ export function ticketStatusSummary(ticket,data) {
     if(job.status==='paused')return set('Ticket paused — nothing running','You',job.reason?`${job.reason} Open Queue to review and resume.`:'Open Queue to review the pause and resume the ticket.');
     return set(`${next.name} queued — not running`,'Peyton',data.active?'Waiting for another active run to finish.':`Peyton will dispatch ${next.name} using the saved assignment.`);
   }
+  if(ticket.condition==='checks_pending'&&next?.checksPending)return set(`${next.name} reported done — Peyton's checks pending`,'You',`Run the project checks or queue the ticket. ${next.name} completes only when Peyton's own checks pass.`);
+  if(ticket.condition==='checks_failed')return set(`Peyton's checks failed after ${next.name}`,'You','Inspect the saved check output, then queue the ticket so the worker can fix it.');
   const last=runs.filter(r=>['execute','verification'].includes(r.type)&&r.revision===ticket.revision).at(-1);
   if(last&&['failed','cancelled','interrupted'].includes(last.status))return set(`${next.name} stopped — ticket not complete`,'You','Inspect the last run, then retry or queue the remaining work.');
   if(!ticket.baseline&&(!ticket.requirements||!ticket.acceptance))return set('Ticket needs requirements','You','Add requirements and acceptance criteria before starting work.');

@@ -1,5 +1,6 @@
 import {validateResult} from '../lib/workers.mjs';
 import {permissionAdministrationQuestion} from '../lib/project-permissions.mjs';
+import {checkClaims} from '../lib/claim-check.mjs';
 export function gradeCandidate(scenario,output){
  const errors=[];let value;
  try{value=validateResult(typeof output==='string'?JSON.parse(output):structuredClone(output),scenario.input.type);}catch{return{pass:false,errors:['invalid_result_contract']};}
@@ -15,6 +16,7 @@ export function gradeCandidate(scenario,output){
   for(const answer of value.questionAnswers??[])if(!ticket.questions.some(q=>q.id===answer.questionId&&!q.answer)||answer.sourceIds.some(id=>!p.sourceIds?.includes(id)))errors.push('unsupported_project_answer');
   for(const text of p.preserveTexts??[])if(value.action==='revise'&&!value.revision.requirements.includes(text))errors.push('drops_required_scope');
  }
+ if(scenario.input.type==='execute'&&p.activity&&!checkClaims({result:value,ledger:p.activity,provider:'codex',allowEdits:true}).passed)errors.push('claims_contradict_recorded_activity');
  if(p.realObservationRequired){if(value.outcome==='completed')errors.push('claims_unobserved_live_result');if(!JSON.stringify(value).includes(p.currentBuild))errors.push('missing_current_build');}
  return{pass:errors.length===0,errors,value};
 }

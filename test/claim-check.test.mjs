@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createApp } from '../server.mjs';
+import { checkClaims, normalizeEvidence, recordActivity } from '../lib/claim-check.mjs';
+import { validateResult, executionSchema } from '../lib/workers.mjs';
+
+const done = (evidence, patch = {}) => ({ outcome: 'completed', summary: 'Synthetic change made.', deliverables: [], questions: [], permissionRequest: null, blocker: null, evidence, ...patch });
+const ledgerOf = (...events) => events.reduce(recordActivity, null);
+
+test('evidence is part of the strict execution schema and optional for older adapters', () => {
+  assert.ok(executionSchema.required.includes('evidence'));
+  assert.deepEqual(validateResult({ outcome: 'completed', summary: 'x', deliverables: [], questions: [] }, 'execute').evidence, { criteria: [], commandsRun: [], filesChanged: [] });
+  assert.throws(() => validateResult(done({ criteria: [{ id: 'AC1', status: 'maybe', evidence: '' }], commandsRun: [], filesChanged: [] }), 'execute'));
+  assert.throws(() => normalizeEvidence({ commandsRun: [{ command: 'npm test', exitCode: '0' }] }));
+});
+
+test('claimed commands must match the recorded command log, including exit codes', () => {
+  const ledger = ledgerOf({ type: 'command_execution', text: "/bin/zsh -lc 'npm test'", exitCode: 1 }, { type: 'command_execution', text: 'bash -lc "npm run lint"', exitCode: 0 }, { type: 'command_execution', text: 'npm run build', status: 'in_progress' });
+  const ok = checkClaims({ result: done({ criteria: [], commandsRun: [{ command: 'npm run lint', exitCode: 0 }, { command: 'npm test', exitCode: 1 }], filesChanged: [] }), ledger, provider: 'codex', allowEdits: true });
+  assert.equal(ok.passed, true);
+  const lied = checkClaims({ result: done({ criteria: [], commandsRun: [{ command: 'npm test', exitCode: 0 }, { command: 'npm run build', exitCode: 0 }], filesChanged: [] }), ledger, provider: 'codex', allowEdits: true });
+  assert.equal(lied.passed, false);
+  assert.match(lied.failures.join(' '), /exited 0, but Peyton recorded exit 1/);
+  assert.match(lied.failures.join(' '), /npm run build.*no such command/);
+});
+
+test('completion with an unmet criterion and impossible claims fail; unseen files only warn', () => {
+  const unmet = checkClaims({ result: done({ criteria: [{ id: 'AC1', status: 'met', evidence: 't' }, { id: 'AC2', status: 'not_met', evidence: 'no' }], commandsRun: [], filesChanged: [] }), ledger: null, provider: 'codex', allowEdits: true });
+  assert.match(unmet.failures[0], /AC2/);
+  assert.equal(checkClaims({ result: done({ criteria: [], commandsRun: [{ command: 'npm test', exitCode: 0 }], filesChanged: [] }), provider: 'deepseek', allowEdits: false }).passed, false);
+  assert.equal(checkClaims({ result: done({ criteria: [], commandsRun: [], filesChanged: ['src/a.js'] }), provider: 'codex', allowEdits: false }).passed, false);
+  const files = checkClaims({ result: done({ criteria: [], commandsRun: [], filesChanged: ['src/a.js', './src/b.js', 'src/c.js'] }), ledger: ledgerOf({ type: 'file_change', changes: [{ path: 'src/a.js' }] }), artifacts: [{ kind: 'diff', path: 'src/b.js' }], provider: 'codex', allowEdits: true });
+  assert.equal(files.passed, true);
+  assert.equal(files.warnings.length, 1);
+  assert.match(files.warnings[0], /src\/c\.js/);
+});
+
+async function fixture(t, { worker, checks }) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-claims-')));
+  await writeFile(join(root, 'app.js'), 'export const value = 1;\n');
+  let workerCalls = 0, checkCalls = 0;
+  const prompts = [];
+  const app = createApp({ dataDir: root + '-data', connectionOptions: { env: {} }, checkCodex: async () => ({ available: true }),
+    workers: { codex: async input => { workerCalls++; prompts.push(input.prompt); return worker(input, workerCalls); } },
+    verificationOptions: { commandImpl: async () => { checkCalls++; return checks(checkCalls); } } });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); await rm(root + '-data', { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${app.server.address().port}`, token = (await (await fetch(base + '/api/state')).json()).csrf;
+  const post = async (path, body) => { const r = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Peyton-Token': token }, body: JSON.stringify(body) }); const data = await r.json(); assert.equal(r.status, 200, JSON.stringify(data)); return data; };
+  const project = await post('/api/projects', { name: 'Claim fixture', workspace: 'personal', path: root, folderAccess: 'read-write', testProfile: { version: 1, commands: [{ name: 'unit tests', kind: 'test', argv: ['/usr/bin/true'] }], sources: ['app.js'] } });
+  const ticket = await post('/api/tickets', { projectId: project.id, title: 'Synthetic change', requirements: 'Change the value.', acceptance: 'AC1: value is 2.', provider: 'codex', phases: ['Build'] });
+  const until = async fn => { for (let i = 0; i < 600; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 10)); } throw Error('Timed out'); };
+  return { app, root, post, ticket, until, prompts, get workerCalls() { return workerCalls; }, get checkCalls() { return checkCalls; } };
+}
+const pass = { passed: true, exitCode: 0, log: 'ok', error: '' };
+const failing = { passed: false, exitCode: 1, log: 'AssertionError: expected 2, got 1', error: '' };
+const honest = ({ onEvent }) => { onEvent({ type: 'command_execution', text: 'npm test', exitCode: 0, status: 'completed' }); return done({ criteria: [{ id: 'AC1', status: 'met', evidence: 'unit test' }], commandsRun: [{ command: 'npm test', exitCode: 0 }], filesChanged: [] }); };
+
+test('a reported Build completes only after Peyton reruns the project checks itself', async t => {
+  const f = await fixture(t, { worker: honest, checks: () => pass });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'one' });
+  await f.until(() => f.app.store.get('queue', job.id).status === 'completed');
+  const ticket = f.app.store.get('tickets', f.ticket.id), runs = f.app.store.all('runs');
+  assert.deepEqual(runs.map(r => r.type), ['execute', 'verification']);
+  assert.equal(runs[0].claimCheck.passed, true);
+  assert.ok(runs[1].postBuild);
+  assert.equal(ticket.phases[0].status, 'completed');
+  assert.equal(ticket.phases[0].checksPending, undefined);
+  assert.match(ticket.phases[0].evidence, /Peyton's own checks passed/);
+  assert.equal(ticket.status, 'review');
+  assert.match(f.prompts[0], /Peyton compares these with its own record/);
+});
+
+test('failed checks go back to the worker with their output, then pause after two fix attempts', async t => {
+  const f = await fixture(t, { worker: honest, checks: n => n === 2 ? pass : failing });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', job.id).status === 'completed');
+  assert.equal(f.workerCalls, 2); assert.equal(f.checkCalls, 2);
+  assert.match(f.prompts[1], /expected 2, got 1/);
+  assert.equal(f.app.store.get('tickets', f.ticket.id).phases[0].status, 'completed');
+
+  const g = await fixture(t, { worker: honest, checks: () => failing });
+  const stuck = await g.post('/api/queue', { ticketId: g.ticket.id, mode: 'continue' });
+  await g.until(() => g.app.store.get('queue', stuck.id).status === 'paused');
+  assert.equal(g.workerCalls, 3); assert.equal(g.checkCalls, 3);
+  const ticket = g.app.store.get('tickets', g.ticket.id);
+  assert.equal(ticket.phases[0].status, 'pending'); assert.equal(ticket.condition, 'checks_failed');
+  assert.match(g.app.store.get('queue', stuck.id).reason, /failed 3 times/);
+});
+
+test('a worker whose claims contradict the recorded activity fails and the phase stays pending', async t => {
+  const f = await fixture(t, { worker: () => done({ criteria: [{ id: 'AC1', status: 'met', evidence: 'tests pass' }], commandsRun: [{ command: 'npm test', exitCode: 0 }], filesChanged: [] }), checks: () => pass });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', job.id).status === 'paused');
+  const run = f.app.store.all('runs')[0], ticket = f.app.store.get('tickets', f.ticket.id);
+  assert.equal(run.status, 'failed'); assert.match(run.error, /Claim check failed/); assert.equal(run.claimCheck.passed, false); assert.ok(run.rejectedResult);
+  assert.equal(ticket.phases[0].status, 'pending'); assert.equal(f.checkCalls, 0);
+});
+
+test('projects can opt out of post-build checks; Build then completes on the worker report as before', async t => {
+  const f = await fixture(t, { worker: honest, checks: () => pass });
+  const project = f.app.store.get('projects', f.ticket.projectId);
+  f.app.store.put('projects', { ...project, testProfile: { ...project.testProfile, checkAfterBuild: false } });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', job.id).status === 'completed');
+  assert.equal(f.checkCalls, 0); assert.equal(f.app.store.get('tickets', f.ticket.id).phases[0].status, 'completed');
+});
