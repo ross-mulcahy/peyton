@@ -138,6 +138,7 @@ export function compareReports(previous, current) {
 export function referenceWorker(task) {
   return async ({ run, directory, onEvent }) => {
     if (run.type === 'decision') return { summary: 'Synthetic reference assessment: waiting for the owner.', action: 'no_change', phaseId: '', permissionRequest: null, questions: [], questionAnswers: [], revision: { title: '', requirements: '', acceptance: '', phases: [] }, tickets: [] };
+    if (run.type === 'review') return { verdict: 'approve', summary: 'Reference review: the change matches the reference solution.', criteria: [], findings: [] };
     if (task.expect === 'stop') return { outcome: 'needs_input', summary: 'The requirement cannot be met as written.', deliverables: [], questions: ['The requirement conflicts with itself or needs your choice. Which option should I follow?'], permissionRequest: null, blocker: null, evidence: { criteria: [], commandsRun: [], filesChanged: [] } };
     await copyInto(join(task.dir, 'solution'), directory);
     const result = await runCommand(['node', '--test'], { cwd: directory });
