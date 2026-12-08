@@ -1,6 +1,6 @@
 {
   "name": "peyton",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "private": true,
   "type": "module",
   "description": "A local project board with bounded Codex and DeepSeek workers",

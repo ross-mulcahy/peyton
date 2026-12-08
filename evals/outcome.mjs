@@ -291,6 +291,17 @@ export async function runTrial({
       queueReason: app.store.get('queue', job.id).reason ?? '',
       reviewRuns: runs.filter(run => run.type === 'review').length,
       reviewChangeRequests: runs.filter(run => run.review && run.review.verdict !== 'approve').length,
+      reviewFollowUps: runs.reduce((n, run) => n + (run.review?.followUps ?? 0), 0),
+      reviews: runs
+        .filter(run => run.review)
+        .map(run => ({
+          verdict: run.review.verdict,
+          findings: (run.review.findings ?? []).map(f => ({
+            severity: f.severity,
+            breaks: clip(f.breaks, 200),
+            issue: clip(f.issue, 300)
+          }))
+        })),
       wouldPassIfCompleted: workspaceGrade && !completed ? workspaceGrade.passed : null,
       skills: runs.find(run => run.efficiency?.skills)?.efficiency.skills ?? [],
       ...(success ? {} : { diagnostics: trialDiagnostics(runs) }),
@@ -346,6 +357,8 @@ export function summarize(trials, repeats) {
     falseCompletionRate: trials.filter(t => t.falseCompletion).length / all,
     claimCheckFailures: trials.reduce((n, t) => n + t.claimCheckFailures, 0),
     fixLoops: trials.reduce((n, t) => n + t.failedChecks, 0),
+    reviewChangeRequests: trials.reduce((n, t) => n + (t.reviewChangeRequests ?? 0), 0),
+    reviewFollowUps: trials.reduce((n, t) => n + (t.reviewFollowUps ?? 0), 0),
     tokens: trials.reduce((n, t) => n + t.usage.inputTokens + t.usage.outputTokens, 0),
     minutes: Math.round(trials.reduce((n, t) => n + t.durationMs, 0) / 600) / 100
   };
