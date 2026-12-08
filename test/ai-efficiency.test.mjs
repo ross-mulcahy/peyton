@@ -37,7 +37,7 @@ test('simple phases avoid project-wide risk inflation; proven accepted history c
  for(const name of ['Verify','Automated verification','Local tests'])assert.equal(verificationPhase({testProfile:{enabled:true,autoVerify:true}},{name,assignment:{}}),true);
 });
 test('cached input discounts affect recorded estimates only after usage, never the paid reservation',()=>{
- const rows=[];const store={all:()=>rows,put:(_t,row)=>{rows.splice(0,rows.length,row);return row;}};const billing=createBilling(store);billing.saveRates({rates:[{model:'test',inputUsd:1,outputUsd:2,cacheInputUsd:.1}]});
+ const rows=[];const store={all:()=>rows,get:(_t,id)=>{const row=rows.find(r=>r.id===id);if(!row)throw Error('Record not found.');return row;},put:(_t,row)=>{rows.splice(0,rows.length,row);return row;}};const billing=createBilling(store);billing.saveRates({rates:[{model:'test',inputUsd:1,outputUsd:2,cacheInputUsd:.1}]});
  const quote=billing.quote({provider:'deepseek',model:'test',prompt:'hello',limitUsd:1});assert.equal(quote.rate.inputUsd,1);
  const run={billing:{rate:quote.rate,reservationUsd:quote.reservationUsd,accountedUsd:quote.reservationUsd,uncertain:true},events:[{type:'usage',usage:{prompt_tokens:1000,completion_tokens:100,prompt_cache_hit_tokens:900}}]};
  const finished=billing.finish(run);assert.equal(finished.billing.accountedUsd,.00039);assert.equal(finished.billing.uncertain,false);assert.equal(finished.billing.costEstimated,false);assert.ok(quote.reservationUsd>finished.billing.accountedUsd);
