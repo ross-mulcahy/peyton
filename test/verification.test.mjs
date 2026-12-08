@@ -7,7 +7,7 @@ import {testProfile,runVerification,confined} from '../lib/verification.mjs';
 import {createApp} from '../server.mjs';
 import {validateBackup} from '../lib/backups.mjs';
 const profile={version:1,autoVerify:true,completePhaseOnPass:true,sources:['source.txt'],commands:[{name:'Unit checks',kind:'test',argv:['/usr/bin/true']}]};
-async function directory(t,cleanup=true){const root=await mkdtemp(join(tmpdir(),'peyton-checks-'));await writeFile(join(root,'source.txt'),'original');if(cleanup)t.after(()=>rm(root,{recursive:true,force:true}));return root;}
+async function directory(t,cleanup=true){const root=await mkdtemp(join(tmpdir(),'peyton-checks-'));await writeFile(join(root,'source.txt'),'original');if(cleanup)t.after(()=>rm(root,{recursive:true,force:true}).then(()=>rm(root+'-data',{recursive:true,force:true})));return root;}
 test('test profiles validate paths, local browser targets, argument vectors and required checks',()=>{
  assert.equal(testProfile(undefined),null);assert.equal(testProfile(profile).commands[0].timeoutSeconds,60);
  for(const value of [{version:1},{...profile,sources:['../secret']},{...profile,targets:['.env']},{...profile,commands:[{name:'x',kind:'test',argv:'sh -c bad'}]},{version:1,browser:{url:'https://example.com',steps:[{action:'visible',selector:'body'}]}}])assert.throws(()=>testProfile(value));
@@ -24,8 +24,8 @@ test('test file confinement rejects symlinks and stale native report claims',asy
  assert.equal(result.report.passed,false);assert.match(result.report.checks[0].error,/fresh native/);assert.ok(result.report.limitations.length);
 });
 async function fixture(t,complete=true,commandImpl=async()=>({passed:true,exitCode:0,log:'Checks passed',error:''}),worker=null){
- const root=await directory(t,false);let modelCalls=0;const app=createApp({dataDir:join(root,'data'),connectionOptions:{env:{}},checkCodex:async()=>({available:Boolean(worker)}),workers:{codex:async args=>{modelCalls++;if(worker)return worker(args);throw Error('No AI expected')}},verificationOptions:{commandImpl}});
- await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true})});const base=`http://127.0.0.1:${app.server.address().port}`,{csrf}=await(await fetch(base+'/api/state')).json();
+ const root=await directory(t,false);let modelCalls=0;const app=createApp({dataDir:root+'-data',connectionOptions:{env:{}},checkCodex:async()=>({available:Boolean(worker)}),workers:{codex:async args=>{modelCalls++;if(worker)return worker(args);throw Error('No AI expected')}},verificationOptions:{commandImpl}});
+ await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true}).then(()=>rm(root+'-data',{recursive:true,force:true}))});const base=`http://127.0.0.1:${app.server.address().port}`,{csrf}=await(await fetch(base+'/api/state')).json();
  const req=async(path,body,method='POST')=>{const r=await fetch(base+path,{method,headers:body===undefined?{}:{'Content-Type':'application/json','X-Peyton-Token':csrf},...(body===undefined?{}:{body:JSON.stringify(body)})});return{status:r.status,data:await r.json()}};
  const p=(await req('/api/projects',{name:'Verification fixture',workspace:'work',path:root,folderAccess:'read-write',testProfile:{...profile,completePhaseOnPass:complete}})).data;
  app.store.put('workspace_policies',{...app.store.get('workspace_policies','work'),providers:worker?['codex']:[]});
