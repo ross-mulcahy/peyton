@@ -11,14 +11,14 @@ async function fixture(t){
  await mkdir(join(root,bundle,'Contents'),{recursive:true});
  await writeFile(join(root,bundle,'Contents/Info.plist'),'<plist><dict><key>CFBundleVersion</key><string>24</string><key>CFBundleShortVersionString</key><string>0.3.1</string></dict></plist>');
  await writeFile(join(root,bundle,'Contents/code'),'original');let calls=0,checks=0;
- const app=createApp({dataDir:join(root,'data'),connectionOptions:{env:{}},checkCodex:async()=>({available:true}),workers:{codex:async({run})=>{calls++;return run.type==='decision'?assessment({action:'ready_for_review'}):{outcome:'completed',summary:'Mock checks only.',deliverables:[],questions:[]};}},verificationOptions:{commandImpl:async()=>{checks++;return{passed:true,exitCode:0,log:'pass',error:''};}}});
+ const app=createApp({dataDir:root+'-data',connectionOptions:{env:{}},checkCodex:async()=>({available:true}),workers:{codex:async({run})=>{calls++;return run.type==='decision'?assessment({action:'ready_for_review'}):{outcome:'completed',summary:'Mock checks only.',deliverables:[],questions:[]};}},verificationOptions:{commandImpl:async()=>{checks++;return{passed:true,exitCode:0,log:'pass',error:''};}}});
  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${app.server.address().port}`,token=(await(await fetch(base+'/api/state')).json()).csrf;
  const req=async(path,body,method='POST')=>{const r=await fetch(base+path,{method,headers:{'Content-Type':'application/json','X-Peyton-Token':token},body:JSON.stringify(body)});return{status:r.status,data:await r.json()};};
  const p=(await req('/api/projects',{name:'Mail',workspace:'personal',path:root,folderAccess:'read-write',testProfile:{version:1,autoVerify:true,commands:[{name:'mock checks',kind:'test',argv:['/usr/bin/true']}],sources:['build/Mail.app/Contents/code'],targets:['build/Mail.app/Contents/Info.plist','build/Mail.app/Contents/code']}})).data;
  const ticket=(await req('/api/tickets',{projectId:p.id,title:'Gmail',requirements:'Read Inbox.',acceptance:'Inbox and Refresh work.',provider:'codex',phases:['Build','Verify']})).data;
  const get=()=>app.store.get('tickets',ticket.id),endpoint=`/api/tickets/${ticket.id}/live-confirmation`;
  const until=async fn=>{for(let i=0;i<500;i++){if(fn())return;await new Promise(r=>setTimeout(r,5));}throw Error('Timed out');};
- t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
+ t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true}).then(()=>rm(root+'-data',{recursive:true,force:true}));});
  return{app,root,bundle,ticket,p,req,get,endpoint,until,counts:()=>({calls,checks})};
 }
 test('queue stops after one automated check and waits for exact-build owner result; review cannot bypass it',async t=>{

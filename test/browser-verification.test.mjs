@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {testProfile,runVerification,previewTestProfile,browserSetup} from '../lib/verification.mjs';
 import {interestProfile} from './fixtures/browser-interest/profile.mjs';
 const fixtureURL=new URL('./fixtures/browser-interest/',import.meta.url);
-async function fixture(t,cleanup=true){const root=await mkdtemp(join(tmpdir(),'peyton-browser-'));await cp(fixtureURL,root,{recursive:true});if(cleanup)t.after(()=>rm(root,{recursive:true,force:true}));return root;}
+async function fixture(t,cleanup=true){const root=await mkdtemp(join(tmpdir(),'peyton-browser-'));await cp(fixtureURL,root,{recursive:true});if(cleanup)t.after(()=>rm(root,{recursive:true,force:true}).then(()=>rm(root+'-data',{recursive:true,force:true})));return root;}
 // Tests that launch real Chrome skip with a reason when Chrome is not installed (e.g. Linux CI).
 // Set PEYTON_REQUIRE_CHROME=1 to make them run, and fail, anyway.
 const chrome=process.env.PEYTON_REQUIRE_CHROME==='1'?{available:true}:await browserSetup();
@@ -40,8 +40,8 @@ test('bounded browser diagnostics cannot hide a late error',needsChrome,async t=
 });
 test('browser checks continue through the queue and preserve source identity while failures stay pending',needsChrome,async t=>{
  const {createApp}=await import('../server.mjs');const root=await fixture(t,false),profile=interestProfile();let calls=0;
- const app=createApp({dataDir:join(root,'workspace'),connectionOptions:{env:{}},checkCodex:async()=>({available:true}),workers:{codex:async()=>{calls++;return{outcome:'completed',summary:'Synthetic phase completed after inspecting the exact-source browser evidence.',deliverables:['Synthetic result'],questions:[]};}}});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
+ const app=createApp({dataDir:root+'-data',connectionOptions:{env:{}},checkCodex:async()=>({available:true}),workers:{codex:async()=>{calls++;return{outcome:'completed',summary:'Synthetic phase completed after inspecting the exact-source browser evidence.',deliverables:['Synthetic result'],questions:[]};}}});
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true}).then(()=>rm(root+'-data',{recursive:true,force:true}));});
  const base=`http://127.0.0.1:${app.server.address().port}`,token=(await(await fetch(base+'/api/state')).json()).csrf;
  const post=async(path,body)=>{const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-Peyton-Token':token},body:JSON.stringify(body)});const result=await response.json();assert.equal(response.status,200,JSON.stringify(result));return result;};
  await writeFile(join(root,'peyton.test-profile.json'),JSON.stringify(profile));
