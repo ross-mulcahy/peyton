@@ -80,3 +80,43 @@ test('a worker that claims success without doing the work is caught by checks or
   assert.equal(summary.falseCompletionRate, 2 / 3);
   assert.deepEqual(compareReports({ summary: { passHatK: 0.5, falseCompletionRate: 0 } }, { summary }).length, 2);
 });
+
+test('failed trials keep claim-check and review details', async () => {
+  const { trialDiagnostics } = await import('../evals/outcome.mjs');
+  const [execute, review] = trialDiagnostics([
+    {
+      type: 'execute',
+      status: 'failed',
+      error: 'Claim check failed: x',
+      claimCheck: {
+        passed: false,
+        failures: ['Claimed "npm test" ran, but Peyton recorded no such command.'],
+        warnings: [],
+        claimed: {},
+        recorded: {}
+      },
+      rejectedResult: { summary: 'done', evidence: { commandsRun: [{ command: 'npm test', exitCode: 0 }] } },
+      activityLedger: { commands: [{ command: 'node --test', exitCode: 0 }] }
+    },
+    {
+      type: 'review',
+      status: 'succeeded',
+      review: {
+        verdict: 'request_changes',
+        summary: 's',
+        findings: [{ severity: 'major' }],
+        criteria: [
+          { id: 'A1', status: 'met' },
+          { id: 'A2', status: 'not_met' }
+        ]
+      }
+    }
+  ]);
+  assert.equal(execute.claimCheck.failures.length, 1);
+  assert.equal(execute.recordedCommands[0].command, 'node --test');
+  assert.equal(execute.claimedEvidence.commandsRun[0].command, 'npm test');
+  assert.deepEqual(
+    review.review.criteria.map(c => c.id),
+    ['A2']
+  );
+});

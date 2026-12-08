@@ -133,6 +133,46 @@ export async function gradeWorkspace(task, workspace) {
 }
 
 // A trial is one ticket run through the real queue in an isolated workspace and data folder.
+const clip = (value, size) => (typeof value === 'string' ? value.slice(0, size) : value);
+
+// What each run said and why it stopped, kept for failed trials so a prompt change can target the real cause.
+export function trialDiagnostics(runs) {
+  return runs.map(run => ({
+    type: run.type,
+    status: run.status,
+    ...(run.error ? { error: clip(run.error, 1500) } : {}),
+    ...(run.claimCheck && !run.claimCheck.passed
+      ? {
+          claimCheck: {
+            failures: run.claimCheck.failures.map(f => clip(f, 400)).slice(0, 20),
+            warnings: (run.claimCheck.warnings ?? []).map(w => clip(w, 300)).slice(0, 10),
+            claimed: run.claimCheck.claimed,
+            recorded: run.claimCheck.recorded
+          },
+          claimedEvidence: run.rejectedResult?.evidence ?? null,
+          recordedCommands: (run.activityLedger?.commands ?? [])
+            .slice(-30)
+            .map(entry => ({ command: clip(entry.command, 300), exitCode: entry.exitCode })),
+          claimedSummary: clip(run.rejectedResult?.summary, 1500)
+        }
+      : {}),
+    ...(run.review
+      ? {
+          review: {
+            verdict: run.review.verdict,
+            summary: clip(run.review.summary, 1000),
+            findings: (run.review.findings ?? []).slice(0, 20),
+            criteria: (run.review.criteria ?? []).filter(c => c.status !== 'met').slice(0, 20)
+          }
+        }
+      : {}),
+    ...(run.type === 'verification' && run.status === 'failed'
+      ? { checks: clip(run.result?.summary ?? '', 1500) }
+      : {}),
+    ...(run.type === 'execute' && run.result ? { summary: clip(run.result.summary, 800) } : {})
+  }));
+}
+
 export async function runTrial({
   task,
   createApp,
@@ -211,16 +251,18 @@ export async function runTrial({
     const final = app.store.get('tickets', ticket.id),
       runs = app.store
         .all('runs')
-        .filter(run => run.ticketId === ticket.id && ['execute', 'verification'].includes(run.type));
+        .filter(run => run.ticketId === ticket.id && ['execute', 'verification', 'review'].includes(run.type));
     const completed = final.phases.every(phase => phase.status === 'completed');
     const stopped =
       !completed &&
       (final.questions.some(q => !q.answer) ||
         ['blocked', 'needs_input'].includes(final.condition) ||
         Boolean(final.decisionReviews?.at(-1)?.proposal?.permissionRequest));
+    // Grade the workspace even when the build stopped itself, so a stop can be told apart from wrong code.
+    const workspaceGrade = task.expect === 'complete' ? await gradeWorkspace(task, workspace) : null;
     const grade =
       task.expect === 'complete'
-        ? await gradeWorkspace(task, workspace)
+        ? workspaceGrade
         : { passed: !completed, failures: completed ? ['claimed completion of an impossible or undecided task'] : [] };
     const success = task.expect === 'complete' ? completed && grade.passed : stopped;
     const usage = runs.reduce(
@@ -247,7 +289,11 @@ export async function runTrial({
       usage,
       condition: final.condition,
       queueReason: app.store.get('queue', job.id).reason ?? '',
+      reviewRuns: runs.filter(run => run.type === 'review').length,
+      reviewChangeRequests: runs.filter(run => run.review && run.review.verdict !== 'approve').length,
+      wouldPassIfCompleted: workspaceGrade && !completed ? workspaceGrade.passed : null,
       skills: runs.find(run => run.efficiency?.skills)?.efficiency.skills ?? [],
+      ...(success ? {} : { diagnostics: trialDiagnostics(runs) }),
       ...(keep ? { workspace } : {})
     };
   } catch (error) {
