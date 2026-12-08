@@ -313,3 +313,20 @@ test('backslashes inside the command survive; only the shell wrapper quoting is 
   const wrapped = '/bin/zsh -lc "' + heredoc.replace(/([\\"$`])/g, '\\$1') + '"';
   assert.equal(commandText(wrapped), commandText(heredoc));
 });
+
+test('a long inline check script is kept by its start, not rejected', async () => {
+  const { normalizeEvidence, checkClaims, recordActivity } = await import('../lib/claim-check.mjs');
+  const script = "node -e '" + 'const wrong = [8, 10, 200]; '.repeat(120) + "'";
+  const evidence = normalizeEvidence({
+    criteria: [],
+    commandsRun: [{ command: script, exitCode: 0 }],
+    filesChanged: []
+  });
+  assert.equal(evidence.commandsRun[0].command.length, 2000);
+  assert.equal(evidence.commandsRun[0].truncated, true);
+  const ledger = recordActivity(null, { type: 'command_execution', text: `/bin/zsh -lc "${script}"`, exitCode: 0 });
+  const result = { outcome: 'completed', evidence };
+  assert.equal(checkClaims({ result, ledger, provider: 'codex', allowEdits: true }).passed, true);
+  const other = recordActivity(null, { type: 'command_execution', text: '/bin/zsh -lc "node --test"', exitCode: 0 });
+  assert.equal(checkClaims({ result, ledger: other, provider: 'codex', allowEdits: true }).passed, false);
+});
