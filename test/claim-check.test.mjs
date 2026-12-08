@@ -279,3 +279,25 @@ test('projects can opt out of post-build checks; Build then completes on the wor
   assert.equal(f.checkCalls, 0);
   assert.equal(f.app.store.get('tickets', f.ticket.id).phases[0].status, 'completed');
 });
+
+test('shell-wrapped, escaped commands match the command the worker reports', async () => {
+  const { checkClaims, recordActivity, commandText } = await import('../lib/claim-check.mjs');
+  const inner = `node --input-type=module -e 'import assert from "node:assert/strict"; assert.equal(1, 1)'`;
+  const recorded = `/bin/zsh -lc "node --input-type=module -e 'import assert from \\"node:assert/strict\\"; assert.equal(1, 1)'"`;
+  assert.equal(commandText(recorded), commandText(inner));
+  const ledger = recordActivity(null, { type: 'command_execution', text: recorded, exitCode: 0 });
+  const result = {
+    outcome: 'completed',
+    evidence: { criteria: [], commandsRun: [{ command: inner, exitCode: 0 }], filesChanged: [] }
+  };
+  assert.equal(checkClaims({ result, ledger, provider: 'codex', allowEdits: true }).passed, true);
+  const long = 'node -e ' + "'" + 'x'.repeat(2500) + "'";
+  const cut = recordActivity(null, { type: 'command_execution', text: `/bin/zsh -lc "${long}"`, exitCode: 0 });
+  const longResult = { ...result, evidence: { ...result.evidence, commandsRun: [{ command: long, exitCode: 0 }] } };
+  assert.equal(checkClaims({ result: longResult, ledger: cut, provider: 'codex', allowEdits: true }).passed, true);
+  const paraphrase = {
+    ...result,
+    evidence: { ...result.evidence, commandsRun: [{ command: 'node (inline check)', exitCode: 0 }] }
+  };
+  assert.equal(checkClaims({ result: paraphrase, ledger, provider: 'codex', allowEdits: true }).passed, false);
+});

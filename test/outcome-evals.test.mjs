@@ -78,7 +78,16 @@ test('a worker that claims success without doing the work is caught by checks or
   const summary = summarize([caught, slipped, claimedImpossible], 1);
   assert.equal(summary.passHatK, 0);
   assert.equal(summary.falseCompletionRate, 2 / 3);
-  assert.deepEqual(compareReports({ summary: { passHatK: 0.5, falseCompletionRate: 0 } }, { summary }).length, 2);
+  const earlier = {
+    summary: {
+      tasks: summary.tasks
+        .map(t => ({ ...t, passHatK: true, falseCompletions: 0 }))
+        .concat([{ task: 'other', trials: 1, passHatK: false, falseCompletions: 0 }])
+    }
+  };
+  assert.deepEqual(compareReports(earlier, { summary }).length, 2);
+  assert.match(compareReports(earlier, { summary })[0], /on the 3 shared tasks/);
+  assert.deepEqual(compareReports(earlier, { summary: { ...summary, tasks: [{ ...earlier.summary.tasks[3] }] } }), []);
 });
 
 test('failed trials keep claim-check and review details', async () => {
