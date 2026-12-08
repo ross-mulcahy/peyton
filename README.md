@@ -37,7 +37,7 @@ Validation includes application tests and offline prompt contract evaluations. O
 
 See the [user guide](docs/USER_GUIDE.md) for setup, providers, permissions, backups and testing. Product requirements are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). Release/build conventions are in [AGENTS.md](AGENTS.md).
 
-For maintainers, `npm run release:publish` runs all release checks, a synthetic native smoke, and required secret scans before committing and pushing `main` to `ross-mulcahy/peyton`. It requires macOS, GitHub CLI write access and Gitleaks (on PATH, in `.cache/tools/gitleaks`, or via `GITLEAKS_BIN`). Reports stay under `.cache/releases/`. Ordinary validation never publishes.
+For maintainers, `npm run release:publish` runs all release checks, a synthetic native smoke, and required secret scans, then commits to a release branch and opens a pull request against `main` on `ross-mulcahy/peyton`. Merge it after the Validate check passes. It requires macOS, GitHub CLI write access and Gitleaks (on PATH, in `.cache/tools/gitleaks`, or via `GITLEAKS_BIN`). Reports stay under `.cache/releases/`. Ordinary validation never publishes.
 
 ## Licence
 

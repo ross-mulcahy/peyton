@@ -18,3 +18,18 @@ test('service exports committed workflow transitions and correlated request fail
  assert.throws(()=>app.store.atomic(()=>{app.store.put('projects',{...p,name:'ROLLED_BACK',revision:999});throw Error('ROLLBACK_SECRET')}));
  const response=await fetch(base+'/api/diagnostics/download');assert.match(response.headers.get('content-type'),/ndjson/);const raw=await response.text();assert.doesNotMatch(raw,/PRIVATE_|ROLLED_BACK|ROLLBACK_SECRET/);const events=raw.trim().split('\n').map(l=>JSON.parse(l));assert.ok(!events.some(e=>e.revision===999));assert.ok(events.some(e=>e.event==='state.changed'&&e.recordId===p.id));assert.ok(events.some(e=>e.event==='request.failed'&&e.requestId===reqId));assert.ok((await(await fetch(base+'/api/diagnostics')).json()).healthy);
 });
+
+test('the owner can turn diagnostic logging off and back on, and the choice survives a restart',async t=>{
+  const { mkdtemp, rm } = await import('node:fs/promises'); const { join } = await import('node:path'); const { tmpdir } = await import('node:os'); const { createApp } = await import('../server.mjs');
+  const dir=await mkdtemp(join(tmpdir(),'peyton-diag-toggle-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const start=async()=>{const app=createApp({dataDir:join(dir,'data'),connectionOptions:{env:{}},checkCodex:async()=>({available:false,message:'offline'})});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${app.server.address().port}`,{csrf}=await(await fetch(base+'/api/state')).json();return{app,base,csrf};};
+  let {app,base,csrf}=await start();t.after(()=>app.close().catch(()=>{}));
+  const set=async enabled=>(await fetch(base+'/api/diagnostics/settings',{method:'POST',headers:{'Content-Type':'application/json','X-Peyton-Token':csrf},body:JSON.stringify({enabled})})).json();
+  assert.equal((await set(false)).enabled,false);await new Promise(r=>setTimeout(r,200));
+  const before=(await(await fetch(base+'/api/diagnostics')).json()).written;
+  await fetch(base+'/api/projects/missing/notes');await fetch(base+'/api/build');
+  assert.equal((await(await fetch(base+'/api/diagnostics')).json()).written,before);
+  await app.close();({app,base,csrf}=await start());t.after(()=>app.close().catch(()=>{}));
+  assert.equal((await(await fetch(base+'/api/diagnostics')).json()).enabled,false);
+  assert.equal((await set(true)).enabled,true);
+});
