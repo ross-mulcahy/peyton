@@ -1,6 +1,6 @@
 import { readFile, readdir, writeFile, rename, open, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 export async function updateBuild(root, clock = () => new Date()) {
   const lockPath = join(root, '.build-update.lock'); const lock = await open(lockPath, 'wx', 0o600);

@@ -40,7 +40,7 @@ test('queued continuation inherits the persistent folder grant for every phase',
 });
 test('revocation and folder changes remove inherited write access; symlink retargeting is rejected',async t=>{
   const f=await fixture(t);const original=f.project;
-  const grant=(await f.req(`/api/projects/${original.id}`,{name:original.name,folderAccess:'read-only'},'PATCH')).data;
+  await f.req(`/api/projects/${original.id}`,{name:original.name,folderAccess:'read-only'},'PATCH');
   let ticket=await f.ticket();let started=await f.req('/api/runs',{type:'execute',ticketId:ticket.id});assert.equal(started.data.allowEdits,false);await f.wait(started.data.id);
   await f.req(`/api/projects/${original.id}`,{name:original.name,folderAccess:'read-write'},'PATCH');
   const newPath=join(f.dir,'other-project');await mkdir(newPath);

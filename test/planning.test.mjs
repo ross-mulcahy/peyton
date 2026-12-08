@@ -1,4 +1,4 @@
-import { assessment, resolveAssessment } from './decision-helpers.mjs';
+import { assessment } from './decision-helpers.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';

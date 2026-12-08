@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, stat, rm } from 'node:fs/promises';import {tmpdir} from 'node:os';import{join}from'node:path';
+import { mkdtemp, readFile, stat, rm } from 'node:fs/promises';import {tmpdir} from 'node:os';import{join}from'node:path';
 import {buildProjectKnowledge,KNOWLEDGE_BUDGET_BYTES}from'../lib/project-knowledge.mjs';import{buildPrompt,prepareKnowledgeReference}from'../lib/workers.mjs';import{createApp}from'../server.mjs';import{assessment}from'./decision-helpers.mjs';
 const baseProject={id:'p',workspace:'personal',name:'Kit project',brief:'A small kit'};
 const source={id:'source',projectId:'p',workspace:'personal',title:'Define bundle specification',status:'done',revision:1,questions:[{id:'q',question:'Include food?',answer:'No food or drinks.',createdAt:'2026-12-04'}],notes:[],phases:[{id:'phase',name:'Definition',status:'completed',evidence:'Definition agreed'}],updatedAt:'2026-12-04'};
