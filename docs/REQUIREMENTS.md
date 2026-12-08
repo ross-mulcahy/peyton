@@ -101,7 +101,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | DT-03 | Back up both Spaces, projects, tickets, decisions, queue history, Trash, run artifacts and active/removed screenshots. Validate checksums, paths and relationships. Save recovery data before restoring or replacing the desktop app. |
 | DT-04 | Backups are plain JSON, currently bounded to 96 MiB. Credentials, provider policies/local settings, external project folders and vendor sign-in are separate from workspace backups. Old backups without newer fields remain restorable. Restoring a backup turns off each project's folder write access, automated test profile and project permissions, and records an Update asking the owner to approve them again on this Mac. |
 | DT-05 | iCloud capture must deduplicate imports, preserve receipts, quarantine/report invalid inputs and avoid replay after restore. A capture creates a new project idea, not automatic ticket execution. |
-| DT-06 | Record bounded rotating local diagnostics for request/workflow/queue/provider metadata. Exclude ticket text, answers, prompts, image contents, credentials and raw private provider output. |
+| DT-06 | Record bounded rotating local diagnostics for request/workflow/queue/provider metadata. Exclude ticket text, answers, prompts, image contents, credentials and raw private provider output. Logging is on by default and the owner can turn it off; existing files still expire on schedule. |
 | DT-07 | Never publish the local database, project requirements, screenshots, backups, logs, credentials or packaged applications to Peyton's public source repository. |
 
 ## 8. Releases and source publishing
@@ -110,9 +110,9 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | --- | --- |
 | RL-01 | Use semantic versions for releases and an independent monotonically increasing build number. PATCH is for fixes, MINOR for features while pre-1.0; unchanged restarts do not allocate another build. |
 | RL-02 | Run syntax/application checks and matching offline prompt evaluations before a runtime release. Package the actual changed source, verify the signature and test the native bundle against a synthetic workspace before source publication. |
-| RL-03 | `npm run release:publish` performs the required checks, secret scans, source-only commit and normal push to the approved `ross-mulcahy/peyton` main branch. Ordinary validation is local and never publishes. |
-| RL-04 | Refuse publication if checks/scans fail, the scanner is missing, paths are unsafe, local credentials appear in current or historical source, source/index changes during checks, the branch/remote is wrong, or GitHub is ahead. Never force-push or merge automatically. |
-| RL-05 | Preserve uncommitted source on failure. A failed push leaves the checked local commit available for a reviewed retry. Store gate reports locally outside Git. |
+| RL-03 | `npm run release:publish` performs the required checks, secret scans and source-only commit on a fresh release branch, pushes it and opens a pull request against `main` on the approved `ross-mulcahy/peyton` repository. The owner merges after the macOS Validate check passes. Documentation-only changes skip app checks and packaging but keep every other gate. Ordinary validation is local and never publishes. |
+| RL-04 | Refuse publication if checks/scans fail, the scanner is missing, paths are unsafe, local credentials appear in current or historical source, source/index changes during checks, the remote is wrong, the command is not started from `main` (or its own release branch on retry), or GitHub `main` is ahead. Never force-push, merge or push to `main` directly. |
+| RL-05 | Preserve uncommitted source on failure. A failed push leaves the checked commit on its release branch for a reviewed retry. Store gate reports locally outside Git. |
 | RL-06 | Installing the native update remains separate from pushing source: require an idle real workspace, a verified backup and before/after history comparison. The pipeline must not interrupt running work or install over it. |
 | RL-07 | Preserve MIT licensing, public setup documentation and this requirements baseline. Update source docs when scope changes; keep real project records private. |
 
@@ -139,6 +139,6 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 1. Agreed behavior and requirements updates are reflected here and in the user guide.
 2. Existing history and permissions remain intact; new tests cover meaningful changed behavior.
 3. Validation, matching offline evaluations, native packaging/signature/smoke and source secret scans pass for the same unchanged tree.
-4. The checked source is committed and pushed automatically to the approved main branch; the remote SHA is confirmed.
+4. The checked source is committed to a release branch, pushed, and opened as a pull request; the owner merges it after the Validate check passes.
 5. Any local installation waits for idle, saves a verified recovery backup and proves history preservation.
-6. Delivery names what is complete, what remains, the next actor, installed version/build and GitHub commit. Human deliverable acceptance remains human.
+6. Delivery names what is complete, what remains, the next actor, installed version/build and the release pull request. Human deliverable acceptance remains human.

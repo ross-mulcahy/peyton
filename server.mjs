@@ -32,6 +32,7 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
   try { store = createStore(dataDir); }
   catch (error) { unlinkSync(lockPath); throw error; }
   const diagnostics=createDiagnostics(dataDir),requestContext=new AsyncLocalStorage();
+  try { diagnostics.setEnabled(store.get('local_settings', 'diagnostics').enabled !== false); } catch { /* On by default. */ }
   instrumentStore(store, diagnostics, requestContext);
   diagnostics.log('service.started',{build:buildInfo.build});
   const app = createServices({ root, dataDir, workers, checkCodex, getModels, connectionOptions, cloudOptions, verificationOptions, benchmarkOptions, context7Options, buildInfo, store, diagnostics, requestContext });
