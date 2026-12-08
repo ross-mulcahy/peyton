@@ -10,8 +10,10 @@ const blocker = {
   reason: 'Signed app cannot launch in worker sandbox; Git metadata is protected.',
   nextAction: 'Use app-owned native runner and local source snapshot.'
 };
-async function until(fn) {
-  for (let i = 0; i < 500; i++) {
+// macOS CI runs this flow (source snapshots, checks, worker turns) in about 5s, so allow well beyond that.
+async function until(fn, ms = 30000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
     if (fn()) return;
     await new Promise(r => setTimeout(r, 10));
   }
