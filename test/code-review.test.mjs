@@ -17,7 +17,14 @@ const reject = {
   summary: 'Looks fine overall.',
   criteria: [{ id: 'AC1', status: 'not_met', evidence: 'value is still 1' }],
   findings: [
-    { severity: 'major', file: 'test/app.test.js', line: 3, issue: 'Test asserts nothing.', fix: 'Assert the value.' }
+    {
+      severity: 'major',
+      breaks: 'AC1',
+      file: 'test/app.test.js',
+      line: 3,
+      issue: 'Test asserts nothing.',
+      fix: 'Assert the value.'
+    }
   ]
 };
 
@@ -28,7 +35,7 @@ test('the verdict follows from findings, and feedback carries only blocking item
   assert.equal(review.reviewerVerdict, 'approve');
   const feedback = reviewFeedback(review);
   assert.match(feedback, /AC1 not met/);
-  assert.match(feedback, /major test\/app\.test\.js:3/);
+  assert.match(feedback, /major \(breaks AC1\) test\/app\.test\.js:3/);
   assert.doesNotMatch(feedback, /Rename/);
   assert.throws(() =>
     validateReview({ ...approve, findings: [{ severity: 'urgent', file: '', line: 0, issue: '', fix: '' }] })
@@ -217,4 +224,27 @@ test('turning review off completes Build after the checks alone', async t => {
     f.app.store.all('runs').map(r => r.type),
     ['execute', 'verification']
   );
+});
+
+test('a blocker that names no requirement is a follow-up and does not block', () => {
+  const review = validateReview({
+    verdict: 'changes_requested',
+    summary: 'Rare inputs are not handled.',
+    criteria: [{ id: 'AC1', status: 'met', evidence: 'cli.js:4' }],
+    findings: [
+      { severity: 'blocker', breaks: '', file: 'cli.js', line: 9, issue: '1e309 overflows.', fix: 'Reject it.' },
+      { severity: 'major', breaks: '  ', file: 'cli.js', line: 9, issue: 'NaN prints null.', fix: 'Reject it.' }
+    ]
+  });
+  assert.equal(review.verdict, 'approve');
+  assert.equal(review.reviewerVerdict, 'changes_requested');
+  assert.equal(review.followUps, 2);
+  const tied = validateReview({
+    ...review,
+    findings: [
+      { severity: 'major', breaks: 'AC2', file: 'cli.js', line: 3, issue: 'Flag ignored last.', fix: 'Scan all args.' }
+    ]
+  });
+  assert.equal(tied.verdict, 'changes_requested');
+  assert.match(reviewFeedback(tied), /Do not add handling for other inputs/);
 });

@@ -152,7 +152,7 @@ export function trialDiagnostics(runs) {
           claimedEvidence: run.rejectedResult?.evidence ?? null,
           recordedCommands: (run.activityLedger?.commands ?? [])
             .slice(-30)
-            .map(entry => ({ command: clip(entry.command, 300), exitCode: entry.exitCode })),
+            .map(entry => ({ command: clip(entry.command, 2000), exitCode: entry.exitCode })),
           claimedSummary: clip(run.rejectedResult?.summary, 1500)
         }
       : {}),
@@ -351,14 +351,28 @@ export function summarize(trials, repeats) {
   };
 }
 
-// Regressions against an earlier report: lower pass^k or more false completions.
+// Regressions against an earlier report, over the tasks both reports ran: lower pass^k or more false completions.
 export function compareReports(previous, current) {
+  const ids = new Set(current.summary.tasks.map(t => t.task));
+  const shared = previous.summary.tasks.filter(t => ids.has(t.task)).map(t => t.task);
+  const rates = report => {
+    const rows = report.summary.tasks.filter(t => shared.includes(t.task));
+    const trials = rows.reduce((n, t) => n + t.trials, 0) || 1;
+    return {
+      passHatK: rows.length ? rows.filter(t => t.passHatK).length / rows.length : 0,
+      falseCompletionRate: rows.reduce((n, t) => n + t.falseCompletions, 0) / trials
+    };
+  };
+  if (!shared.length) return ['the reports share no tasks'];
+  const before = rates(previous),
+    after = rates(current),
+    scope = shared.length === previous.summary.tasks.length ? '' : ` on the ${shared.length} shared tasks`;
   const problems = [];
-  if (current.summary.passHatK + 1e-9 < previous.summary.passHatK)
-    problems.push(`pass^k fell from ${previous.summary.passHatK.toFixed(2)} to ${current.summary.passHatK.toFixed(2)}`);
-  if (current.summary.falseCompletionRate > previous.summary.falseCompletionRate + 1e-9)
+  if (after.passHatK + 1e-9 < before.passHatK)
+    problems.push(`pass^k fell from ${before.passHatK.toFixed(2)} to ${after.passHatK.toFixed(2)}${scope}`);
+  if (after.falseCompletionRate > before.falseCompletionRate + 1e-9)
     problems.push(
-      `false completion rate rose from ${previous.summary.falseCompletionRate.toFixed(2)} to ${current.summary.falseCompletionRate.toFixed(2)}`
+      `false completion rate rose from ${before.falseCompletionRate.toFixed(2)} to ${after.falseCompletionRate.toFixed(2)}${scope}`
     );
   return problems;
 }
