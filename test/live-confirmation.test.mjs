@@ -59,3 +59,25 @@ test('enabling live confirmation after mock-only Verify completed reuses matchin
  current=f.get();current.phases[1].status='completed';current.phases[1].evidence='Mock-only verifier finished';current.status='review';f.app.store.put('tickets',current);
  const configured=await f.req(f.endpoint,{action:'configure',bundle:f.bundle});assert.equal(configured.status,200);assert.equal(f.get().liveConfirmation.status,'awaiting_confirmation');assert.equal(f.get().phases[1].status,'pending');assert.deepEqual(f.counts(),{calls:0,checks:1});
 });
+
+test('owners can configure their own live checks for any service; legacy Gmail checks remain the default',async t=>{
+ const f=await fixture(t);
+ assert.equal((await f.req(f.endpoint,{action:'configure',bundle:f.bundle,plan:{service:'Stripe',checks:[]}})).status,400);
+ const plan={service:'Stripe',instructions:'Use the test-mode dashboard.',checks:['Did a real test-mode payment succeed?',{question:'Did the receipt email arrive?'}]};
+ assert.equal((await f.req(f.endpoint,{action:'configure',bundle:f.bundle,plan})).status,200);
+ const configured=f.get().liveConfirmation;
+ assert.deepEqual(configured.plan.checks.map(c=>c.id),['check1','check2']);
+ assert.match(f.get().changeLog.at(-1).text,/real Stripe/);assert.doesNotMatch(f.get().changeLog.at(-1).text,/Gmail/);
+ await f.req('/api/queue',{ticketId:f.ticket.id});await f.until(()=>f.get().liveConfirmation.status==='awaiting_confirmation');
+ await f.until(()=>f.app.store.all('queue')[0].status==='paused');
+ assert.match(f.app.store.all('queue')[0].reason,/real Stripe confirmation/);
+ const current=f.get(),gate=current.liveConfirmation,data={runs:[],tickets:[current],queue:f.app.store.all('queue')};
+ assert.match(ticketStatusSummary(current,data).headline,/real Stripe/);assert.equal(primaryAction(current,data).label,'Confirm real Stripe');
+ const input={sha256:gate.artifact.sha256,observedBuild:gate.artifact.label,'check-check1':'yes'};
+ assert.equal((await f.req(f.endpoint,input)).status,400);
+ assert.equal((await f.req(f.endpoint,{...input,'check-check2':'no',feedback:'No email after five minutes.'})).status,200);
+ const observation=f.get().liveConfirmation.history[0];
+ assert.deepEqual(observation.results,{check1:'yes',check2:'no'});assert.equal(observation.inbox,undefined);
+ assert.equal(f.get().liveConfirmation.status,'failed');
+ assert.match(f.get().notes.at(-1).text,/live Stripe failure.*receipt email arrive\? no/);
+});

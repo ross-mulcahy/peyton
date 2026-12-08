@@ -31,7 +31,7 @@ export function primaryAction(ticket, data) {
   if(ticket.status==='done')return{key:'results',label:'View deliverables',message:'This ticket has been accepted.'};
   const active = data.runs.find(run => run.ticketId === ticket.id && run.status === 'running');
   if (active) return { key: 'progress', label: 'View progress', message: `${active.phaseName} is running.` };
-  if (['awaiting_confirmation','artifact_unavailable'].includes(ticket.liveConfirmation?.status)) return {key:'live',label:'Confirm real Gmail',message:'Automated work is finished. Your live Inbox and Refresh confirmation is required.'};
+  if (['awaiting_confirmation','artifact_unavailable'].includes(ticket.liveConfirmation?.status)) return {key:'live',label:`Confirm real ${livePlanOf(ticket.liveConfirmation).service}`,message:`Automated work is finished. Your live ${livePlanOf(ticket.liveConfirmation).service} confirmation is required.`};
 
   const review = ticket.decisionReviews?.at(-1);
   if (review && ['pending', 'running', 'ready', 'awaiting_provider', 'failed', 'interrupted'].includes(review.status)) return { key: 'questions', label: review.status === 'ready' ? 'Review recommendation' : 'View assessment', message: review.status === 'ready' ? decisionAction(ticket,review.proposal).next : 'Peyton’s decision assessment is pending or needs attention.' };
@@ -71,7 +71,7 @@ export function ticketStatusSummary(ticket,data) {
   if(ticket.status==='done'){result.remaining=[];return set('Accepted — ticket complete','Nobody','No further action is required for this ticket.');}
   if(ticket.condition==='workflow_loop'&&!active&&!['pending','running','ready','awaiting_provider','failed','interrupted'].includes(review?.status))return set('Repeated blocker — work paused','You',ticket.loopGuard?.reason||'Add new evidence or a decision explaining a different approach before continuing.');
   if(active){result.running=true;return set(active.type==='decision'?'Reviewing new input':`${active.phaseName || next?.name || 'Work'} is running`,active.type==='decision'?'Peyton':`Peyton · ${{codex:'Codex',deepseek:'DeepSeek',local:'local tests'}[active.provider] || 'assigned worker'}`,'No action needed from you while this run continues.');}
-  if(['awaiting_confirmation','artifact_unavailable'].includes(ticket.liveConfirmation?.status)){result.remaining.unshift('Real Gmail Inbox and Refresh confirmation');return set('Waiting for real Gmail confirmation','You',`Test ${ticket.liveConfirmation.artifact?.label || 'the identified build'} in the real app and record Inbox loading and Refresh below. Mocks do not satisfy this check.`);}
+  if(['awaiting_confirmation','artifact_unavailable'].includes(ticket.liveConfirmation?.status)){const plan=livePlanOf(ticket.liveConfirmation);result.remaining.unshift(`Real ${plan.service} confirmation`);return set(`Waiting for real ${plan.service} confirmation`,'You',`Test ${ticket.liveConfirmation.artifact?.label || 'the identified build'} in the real app and answer the ${plan.checks.length} live check${plan.checks.length===1?'':'s'} below. Mocks do not satisfy this check.`);}
   if(review&&['pending','running','ready','awaiting_provider','failed','interrupted'].includes(review.status)){
     if(review.status==='ready'){const action=decisionAction(ticket,review.proposal);return set(action.waiting,'You',`${action.label}. ${action.next}`);}
     if(review.status==='awaiting_provider')return set('Assessment needs a worker','You','Choose an allowed, connected provider for the assessment.');
@@ -119,3 +119,7 @@ export function decisionReceipt(review,data) {
   if(job) return prefix+({running:'Work is running. Peyton acts next.',queued:'Work is queued. Peyton acts next.',completed:'Assigned work finished. Review the ticket’s latest result.',cancelled:'The queued work was cancelled. No work is running.'}[job.status] || `Work has not continued: ${job.reason || job.status}.`);
   return prefix+({no_change:'Explanation recorded. No permission was added and no work was started.',revise:'Revised scope saved. Review the phases before starting work.',follow_up:'Follow-up tickets created in the project Inbox. No work was started.',ready_for_review:'Ready for your final deliverable review.',clarify:'Answers saved. Peyton will review them.'}[review.proposal?.action] || 'Decision saved. Check current progress below.');
 }
+
+// Mirrors legacyLivePlan in lib/live-confirmation.mjs for gates configured before
+// live checks became configurable.
+export const livePlanOf = gate => gate?.plan ?? { service: 'Gmail', instructions: 'Open the app below, check its version and build in About, sign in with Google, wait for the real Inbox to load, then click Refresh. Offline Demo does not count.', checks: [{ id: 'inbox', question: 'Did the real Gmail Inbox load?' }, { id: 'refresh', question: 'Did Refresh finish and show the Inbox without an error?' }] };

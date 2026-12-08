@@ -151,7 +151,6 @@ Record project-wide decisions with an optional rationale. Use **Replaces** to su
 
 Full backups preserve dependency links, phase assignments, shared context, and project decision history. Older backups without these fields still restore.
 
-
 ## iCloud Inbox and backup copies
 
 Open **iCloud** in the sidebar. The default dedicated folder is `iCloud Drive/Peyton` on this Mac. Enable Inbox import and/or backup copies, then save. Peyton creates **Inbox**, **Processed**, and **Backups**. The chosen folder must stay inside this Mac's iCloud Drive; symlinks are rejected. The SQLite database, connection credentials, provider permissions, and machine-specific iCloud settings stay local.
@@ -210,7 +209,6 @@ Deleting a project groups its active tickets, associated ideas, and run history.
 Finish or cancel active work before deletion or restoration. Tickets that depend on the work must have their dependency links removed first; project-wide deletion handles dependencies inside that project together. A stale deletion preview is rejected if its affected work changes. Restore a separately deleted parent project or prerequisite ticket before its children. Deleted iCloud ideas retain their import receipt, so replayed source files do not recreate them. Trash survives full backup restoration; restoring an older backup without Trash restores that older workspace state.
 
 The iCloud importer checks on startup and roughly every **30 seconds** while Peyton is running and idle. Apple’s sync/download delay is separate. **iCloud → Check Inbox now** requests a manual check. It waits during AI runs or backup/restore operations, and a newly written source file may be deferred for about two seconds to let writing finish.
-
 
 ### Task queue, spending and Updates
 
@@ -303,15 +301,13 @@ This compiles the native AppKit/WebKit shell, bundles [official Node binaries](h
 
 Native integration verification uses `Peyton.app/Contents/MacOS/Peyton --smoke-test` with explicit `PEYTON_SMOKE_DATA_DIR`, `PEYTON_SMOKE_SUPPORT_DIR` and `PEYTON_SMOKE_PORT` pointing to an isolated fixture containing the ticket `Preserved native smoke ticket`. The self-test starts the bundled service, loads WebKit, verifies the fixture ticket rendered, saves a local `smoke.png`, and stops the test service. It never uses the production workspace or starts an AI task.
 
-
 ### Persistent project-folder access
 
 In **Edit project**, configure an absolute project folder and choose **Default folder access for Codex execution → Read and write · persist for this folder**. Saving grants future Codex execution phases access to that exact canonical folder, including direct runs, model retries and queued continuation. Runs default to **Use project setting**. Choose **Read-only for this run** or **Read and write for this run** to override one attempt; model/provider changes do not clear that choice. New project forms offer persistent read/write access when a folder is configured; existing projects retain read-only behavior until explicitly granted. A grant can be revoked in Edit project. Changing a folder without explicitly granting the new path clears inherited write access. Symlink retargeting or an unwritable directory stops dispatch before spending a model call.
 
-This policy is an execution setting, not a ticket requirement or a model-interpreted answer. A ticket answer saying “yes” does not silently grant access. The permission is applied by the server, recorded in the run and its context snapshot, retained in backups, and enforced through Codex’s existing `workspace-write` sandbox with approvals disabled. No sandbox bypass or additional folder roots are enabled. Scoping and decision reviews remain read-only, and DeepSeek remains text-only. Product requirements such as read-only Gmail mailbox access remain separate from permission to edit the source files implementing that behavior. Use project-local build and test caches.
+This policy is an execution setting, not a ticket requirement or a model-interpreted answer. A ticket answer saying “yes” does not silently grant access. The permission is applied by the server, recorded in the run and its context snapshot, retained in backups, and enforced through Codex’s existing `workspace-write` sandbox with approvals disabled. No sandbox bypass or additional folder roots are enabled. Scoping and decision reviews remain read-only, and DeepSeek remains text-only. Product requirements such as read-only access to an external account remain separate from permission to edit the source files implementing that behavior. Use project-local build and test caches.
 
 Queue a ticket with **Continue through the assigned phases** for automatic phase progression within the approved plan. Project-folder access then inherits the saved grant unless explicitly overridden. Existing legacy queue entries retain their original explicit edit setting. Questions about missing requirements, unavailable tools, failed runs, changed plans, pending decision reviews, manual phases and paid approval still pause dispatch. Final acceptance remains a human action. Persistent folder access alone does not add GUI or computer-use tools to Codex CLI workers.
-
 
 ## Automated verification without Xcode
 
@@ -347,8 +343,6 @@ Native profiles add `native: {"executable": "build/My App.app/Contents/MacOS/MyA
 
 With `autoVerify: true`, queued phases named Verify, Verification, Test, Testing or QA use local checks automatically, respecting explicitly manual assignments. `completePhaseOnPass: true` opts into completing that phase when the configured checks pass and normal ticket gates are clear. Keep it false if manual acceptance remains: the queue pauses after saving evidence rather than repeatedly running the same phase. Failed checks pause the queue; this release does not automatically rewrite code or retry failing checks. Final deliverable acceptance remains human. Native smoke alone does not establish that every native interaction meets the ticket acceptance criteria.
 
-The Peyton Mail example now has an offline smoke mode covering demo startup, three messages, exact plaintext preview, refresh, disconnect, settings defaults and reopening demo. Live authentication is disabled in this mode. Its build script increments the app build number each time, so reports can identify a newly built executable. The project's profile combines a fresh build, mocked backend/OAuth tests, network-blocked backend smoke and the native mode. No Gmail credentials, real mailbox data or Xcode installation are used.
-
 ### Questions for the project owner
 
 Workers and Peyton assessments use plain-language questions for product choices, information only the owner knows, and simple screen observations. Engineering setup and failure simulation belong to the worker using isolated fixtures within existing permissions. A manual check must include clear UI steps, the expected result and an option to say it could not be attempted. Ordinary use without an error is not treated as an induced-failure test. Assessments should route missing technical checks back to the assigned worker rather than asking the owner to alter folder permissions. Proposed questions appear before supporting evidence, with lengthy rationale behind a disclosure. These are shared worker instructions; they add no separate model call or paid fallback. Existing questions remain in history.
@@ -373,9 +367,15 @@ The normal **Start [phase] & follow plan** action now dispatches through the dur
 
 ### Exact-build live confirmation
 
-Tickets can have a persisted `liveConfirmation` gate configured with `POST /api/tickets/:id/live-confirmation` (`action: configure`, project-relative `.app` bundle). This supplements the frozen ticket baseline without rewriting its historical requirements or evidence. Use it when mocks cannot establish a real integration outcome. Passing local Verify checks pauses the queue with Verify pending; only an owner observation of real Gmail Inbox loading **and** Refresh can satisfy the gate. Offline Demo and model assessments cannot satisfy it.
+Tickets can have a persisted `liveConfirmation` gate configured with `POST /api/tickets/:id/live-confirmation` (`action: configure`, project-relative `.app` bundle, optional `plan`). Use it when mocks cannot establish a real integration outcome. The plan names the service, gives optional instructions, and lists 1–6 yes/no questions the owner answers after trying the real service on the exact build, for example:
 
-The ticket shows the bundle path and version/build. Submission requires both results and the observed version/build. Peyton hashes all bundle files and rejects a changed bundle or older-build submission, even when its visible version has not changed. Results are saved as owner-reported evidence and trigger the existing decision review. Success does not accept final deliverables; failure preserves evidence, reopens work for assessment, and does not automatically retry it. A changed bundle can explicitly request re-verification of Verify before a new live check. No real credentials or mailbox access are requested by workers. Existing unrelated tickets retain their workflow.
+```json
+{"action":"configure","bundle":"build/My App.app","plan":{"service":"Stripe","instructions":"Use the test-mode dashboard.","checks":["Did a test-mode payment succeed?","Did the receipt email arrive?"]}}
+```
+
+Gates configured without a plan keep the original two Gmail checks (real Inbox loading and Refresh), so existing tickets behave as before. Passing local Verify checks pause the queue with Verify pending; only the owner's answers on the exact build can satisfy the gate. Offline modes and model assessments cannot.
+
+The ticket shows the bundle path and version/build. Submission requires an answer to every check and the observed version/build. Peyton hashes all bundle files and rejects a changed bundle or older-build submission, even when its visible version has not changed. Results are saved as owner-reported evidence and trigger the existing decision review. Success does not accept final deliverables; any "no" preserves evidence, reopens work for assessment, and does not automatically retry it. A changed bundle can explicitly request re-verification of Verify before a new live check. No real credentials or account contents are requested by workers.
 
 ### Project permissions
 
@@ -384,9 +384,6 @@ Project context → **Project permissions** records additional capabilities as p
 Peyton can also propose a specific permission directly in a ticket decision review. The resource, actions, limits and project are visible before **Approve access & start [phase]**. That single click saves the exact grant and queues the saved plan atomically; it does not infer a grant from a conversational “Yes”. Completed work can reopen at the identified phase. Approving a reopen also queues rework. The ticket keeps a receipt naming the saved permission and whether work is queued, running or waiting with a reason. Stale reviews, changed project context, unresolved questions and existing spending controls still gate execution. Existing reviews remain unchanged; request a fresh review to use the new permission proposal format.
 
 Every future ticket phase inherits the active grant summary, bounded to 8 KB per project. Scoping and assessments can see approvals to plan accurately but remain read-only. Run history snapshots the grants; requests declaring a `projectOperation` must match an active grant’s ID, capability, resource and actions before execution. Permissions are authorization policy, **not an operating-system sandbox or a new automation adapter**. They do not authenticate a user, export a session, store secrets, or make unavailable tools work. Authenticated checks must use a supported local app/test runner and return only the permitted evidence. If that capability is unavailable, the worker must report the gap and preserve the live owner-confirmation gate, rather than substitute mock results. Arbitrary command behavior is still bounded by the existing execution sandbox and worker instructions; prose limits are not automatically translated into network/OS rules.
-
-The Gmail desktop project uses this generic mechanism for its locally authenticated connection: `load_inbox` and `refresh`, read-only, without sending, deleting, modifying messages or putting credentials/message contents into model context. No Google-specific setting is added to other projects. This project permission does not itself satisfy PT-4A577’s exact-build live confirmation.
-
 
 Worker requests for missing project access now prepare a decision review automatically. Workers can return a structured permission request instead of a question asking the owner to inspect Peyton settings. Legacy questions specifically asking to inspect or record Peyton project permissions are routed to review; their original worker output remains in run history. Checking shared project context also answers existing permission lookup questions from the actual saved active permissions, with system provenance and an audit record. This check grants nothing. Approval still saves only the displayed permission and queues the saved plan. Factual permission snapshots are excluded from shared answer reuse, so they cannot become stale consent after revocation or a folder change.
 
