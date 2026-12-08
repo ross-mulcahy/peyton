@@ -6,9 +6,24 @@ import { progressContent } from '../public/progress.js';
 
 const start = '2026-12-03T20:00:00.000Z';
 const at = seconds => new Date(Date.parse(start) + seconds * 1000).toISOString();
-const running = events => ({ id: 'run', phaseId: 'draft', phaseName: 'Draft', status: 'running', provider: 'codex', effort: 'low', startedAt: start, events });
+const running = events => ({
+  id: 'run',
+  phaseId: 'draft',
+  phaseName: 'Draft',
+  status: 'running',
+  provider: 'codex',
+  effort: 'low',
+  startedAt: start,
+  events
+});
 test('Codex action starts, finishes and plans retain public lifecycle data without tool output or reasoning', () => {
-  const command = { id: 'command-1', type: 'command_execution', command: 'node --test', status: 'in_progress', aggregated_output: 'private tool output' };
+  const command = {
+    id: 'command-1',
+    type: 'command_execution',
+    command: 'node --test',
+    status: 'in_progress',
+    aggregated_output: 'private tool output'
+  };
   const began = codexActivity({ type: 'item.started', item: command });
   assert.equal(began.status, 'in_progress');
   assert.equal(began.itemId, 'command-1');
@@ -18,8 +33,20 @@ test('Codex action starts, finishes and plans retain public lifecycle data witho
   assert.equal(finished.exitCode, 1);
   assert.equal(activityLabel(finished), 'Action failed');
   assert.equal(codexActivity({ type: 'item.completed', item: { type: 'reasoning', text: 'private reasoning' } }), null);
-  const plan = codexActivity({ type: 'item.updated', item: { type: 'todo_list', items: [{ text: 'Inspect files', completed: true }, { text: 'Run checks', completed: false }] } });
-  assert.deepEqual(plan.items, [{ text: 'Inspect files', completed: true }, { text: 'Run checks', completed: false }]);
+  const plan = codexActivity({
+    type: 'item.updated',
+    item: {
+      type: 'todo_list',
+      items: [
+        { text: 'Inspect files', completed: true },
+        { text: 'Run checks', completed: false }
+      ]
+    }
+  });
+  assert.deepEqual(plan.items, [
+    { text: 'Inspect files', completed: true },
+    { text: 'Run checks', completed: false }
+  ]);
 });
 
 test('one activity entry per action, with real failure evidence and distinct repeated commands', () => {
@@ -49,19 +76,37 @@ test('quiet workers are distinct from provider errors and completed or cancelled
   assert.equal(runProgress(cancelled, Date.parse(at(300))).status, 'Cancelled');
   assert.equal(runProgress(cancelled, Date.parse(at(300))).elapsed, '2m 20s');
   assert.equal(runProgress(cancelled, Date.parse(at(300))).quiet, false);
-  assert.equal(runProgress({ ...cancelled, status: 'succeeded', result: { outcome: 'needs_input', questions: ['Which format?'] } }).status, 'Needs your answer');
+  assert.equal(
+    runProgress({ ...cancelled, status: 'succeeded', result: { outcome: 'needs_input', questions: ['Which format?'] } })
+      .status,
+    'Needs your answer'
+  );
 });
 
 test('reported plan survives an event window rolling over and never invents next steps', () => {
-  const run = { ...running([]), plan: [{ text: 'Inspect', completed: true }, { text: 'Verify', completed: false }] };
+  const run = {
+    ...running([]),
+    plan: [
+      { text: 'Inspect', completed: true },
+      { text: 'Verify', completed: false }
+    ]
+  };
   assert.equal(runProgress(run).nextStep, 'Verify');
   assert.deepEqual(runProgress(running([])).plan, []);
   assert.equal(runProgress(running([])).nextStep, null);
 });
 
 test('progress renders untrusted activity as text and exposes connection and DeepSeek limitations', () => {
-  const run = { ...running([{ type: 'agent_message', text: '<img src=x onerror=alert(1)>', at: at(1) }]), model: '<script>bad</script>' };
-  const ticket = { phases: [{ id: 'draft', name: '<Draft>', status: 'pending' }, { id: 'verify', name: 'Verify', status: 'pending' }] };
+  const run = {
+    ...running([{ type: 'agent_message', text: '<img src=x onerror=alert(1)>', at: at(1) }]),
+    model: '<script>bad</script>'
+  };
+  const ticket = {
+    phases: [
+      { id: 'draft', name: '<Draft>', status: 'pending' },
+      { id: 'verify', name: 'Verify', status: 'pending' }
+    ]
+  };
   const html = progressContent(run, ticket, { now: Date.parse(at(10)), disconnected: true });
   assert.ok(html.includes('Connection to Peyton lost'));
   assert.ok(html.includes('aria-current="step"'));
@@ -73,14 +118,27 @@ test('progress renders untrusted activity as text and exposes connection and Dee
 });
 
 test('answered questions and completed human verification clear stale needs-answer progress', () => {
-  const run = { ...running([]), status: 'succeeded', endedAt: at(20), result: { outcome: 'needs_input', questions: ['Confirm the demo UI.'], summary: 'GUI verification was pending.' } };
-  const ticket = { phases: [{ id: 'draft', status: 'pending', name: 'Verify', evidence: '' }], questions: [{ runId: run.id, answer: 'Confirmed the demo actions.' }] };
+  const run = {
+    ...running([]),
+    status: 'succeeded',
+    endedAt: at(20),
+    result: { outcome: 'needs_input', questions: ['Confirm the demo UI.'], summary: 'GUI verification was pending.' }
+  };
+  const ticket = {
+    phases: [{ id: 'draft', status: 'pending', name: 'Verify', evidence: '' }],
+    questions: [{ runId: run.id, answer: 'Confirmed the demo actions.' }]
+  };
   assert.equal(runProgress(run, Date.parse(at(30)), ticket).status, 'Answers saved');
-  ticket.phases[0].status = 'completed'; ticket.phases[0].evidence = 'User confirmed the demo interactions; backend checks passed.';
+  ticket.phases[0].status = 'completed';
+  ticket.phases[0].evidence = 'User confirmed the demo interactions; backend checks passed.';
   const progress = runProgress(run, Date.parse(at(30)), ticket);
   assert.equal(progress.status, 'Phase complete');
   const html = progressContent(run, ticket, { now: Date.parse(at(30)) });
   assert.ok(html.includes(ticket.phases[0].evidence));
   assert.ok(!html.includes('GUI verification was pending.'));
-  assert.equal(runProgress(run, Date.parse(at(30))).status, 'Needs your answer', 'Run without ticket context keeps its original outcome');
+  assert.equal(
+    runProgress(run, Date.parse(at(30))).status,
+    'Needs your answer',
+    'Run without ticket context keeps its original outcome'
+  );
 });

@@ -24,36 +24,90 @@ if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 //   decision-pump.mjs   background decision reviews and app-owned recovery
 //   api.mjs + routes/   the JSON API, split into ordered route groups
 //   http.mjs            the HTTP server, static files and request checks
-export function createApp({ dataDir = join(root, 'data'), workers = { codex: runCodex, deepseek: runDeepSeek }, checkCodex = codexStatus, getModels = listCodexModels, connectionOptions, cloudOptions, verificationOptions = {}, benchmarkOptions = {}, context7Options = {} } = {}) {
+export function createApp({
+  dataDir = join(root, 'data'),
+  workers = { codex: runCodex, deepseek: runDeepSeek },
+  checkCodex = codexStatus,
+  getModels = listCodexModels,
+  connectionOptions,
+  cloudOptions,
+  verificationOptions = {},
+  benchmarkOptions = {},
+  context7Options = {}
+} = {}) {
   const buildInfo = readBuildInfo(root);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lockPath = acquireServerLock(dataDir);
   let store;
-  try { store = createStore(dataDir); }
-  catch (error) { unlinkSync(lockPath); throw error; }
-  const diagnostics=createDiagnostics(dataDir),requestContext=new AsyncLocalStorage();
-  try { diagnostics.setEnabled(store.get('local_settings', 'diagnostics').enabled !== false); } catch { /* On by default. */ }
+  try {
+    store = createStore(dataDir);
+  } catch (error) {
+    unlinkSync(lockPath);
+    throw error;
+  }
+  const diagnostics = createDiagnostics(dataDir),
+    requestContext = new AsyncLocalStorage();
+  try {
+    diagnostics.setEnabled(store.get('local_settings', 'diagnostics').enabled !== false);
+  } catch {
+    /* On by default. */
+  }
   instrumentStore(store, diagnostics, requestContext);
-  diagnostics.log('service.started',{build:buildInfo.build});
-  const app = createServices({ root, dataDir, workers, checkCodex, getModels, connectionOptions, cloudOptions, verificationOptions, benchmarkOptions, context7Options, buildInfo, store, diagnostics, requestContext });
+  diagnostics.log('service.started', { build: buildInfo.build });
+  const app = createServices({
+    root,
+    dataDir,
+    workers,
+    checkCodex,
+    getModels,
+    connectionOptions,
+    cloudOptions,
+    verificationOptions,
+    benchmarkOptions,
+    context7Options,
+    buildInfo,
+    store,
+    diagnostics,
+    requestContext
+  });
   const { active, backups, hasActive, notifyUpdate } = app;
   Object.assign(app, createRunner(app));
   Object.assign(app, createDecisionPump(app));
   const { quoteRun, startRun, kickDecisionReviews } = app;
-  const reviewTimer = setInterval(kickDecisionReviews, 250); reviewTimer.unref();
+  const reviewTimer = setInterval(kickDecisionReviews, 250);
+  reviewTimer.unref();
 
-  app.queue = createQueue({ store, startRun, canRun: () => !app.reviewPumping && !hasActive() && !app.maintenance && !app.writesInFlight, quote: quoteRun,
-    cancelRun: runId => active.get(runId)?.abort('Cancelled by you'), notify: notifyUpdate });
+  app.queue = createQueue({
+    store,
+    startRun,
+    canRun: () => !app.reviewPumping && !hasActive() && !app.maintenance && !app.writesInFlight,
+    quote: quoteRun,
+    cancelRun: runId => active.get(runId)?.abort('Cancelled by you'),
+    notify: notifyUpdate
+  });
   app.queue.reconcileCompleted();
   for (const run of store.all('runs').filter(run => run.status === 'interrupted')) {
     const project = store.get('projects', run.projectId);
-    notifyUpdate({ key: `run:${run.id}:finished`, workspace: project.workspace, ticketId: run.ticketId, runId: run.id, kind: 'attention', title: 'Work was interrupted', message: run.error });
+    notifyUpdate({
+      key: `run:${run.id}:finished`,
+      workspace: project.workspace,
+      ticketId: run.ticketId,
+      runId: run.id,
+      kind: 'attention',
+      title: 'Work was interrupted',
+      message: run.error
+    });
   }
 
-  const server = app.server = createHttpServer(app, createApi(app));
-  server.once('listening', () => { app.cloud.start(); kickDecisionReviews(); });
+  const server = (app.server = createHttpServer(app, createApi(app)));
+  server.once('listening', () => {
+    app.cloud.start();
+    kickDecisionReviews();
+  });
   async function close() {
-    app.closing = true; clearInterval(reviewTimer); app.queue.close();
+    app.closing = true;
+    clearInterval(reviewTimer);
+    app.queue.close();
     for (const controller of active.values()) controller.abort('Peyton is shutting down');
     await new Promise(resolve => server.close(resolve));
     const deadline = Date.now() + 5000;
@@ -61,18 +115,43 @@ export function createApp({ dataDir = join(root, 'data'), workers = { codex: run
     await app.cloud.close();
     if (!active.size) store.close();
     backups.close();
-    diagnostics.log('service.stopped',{build:buildInfo.build});await diagnostics.close();
-    try { unlinkSync(lockPath); } catch { /* Already removed. */ }
+    diagnostics.log('service.stopped', { build: buildInfo.build });
+    await diagnostics.close();
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      /* Already removed. */
+    }
   }
   return { server, store, cloud: app.cloud, close };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let app;
-  try { app = createApp(); } catch (error) { console.error(error.message); process.exit(1); }
+  try {
+    app = createApp();
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
   const port = Number(process.env.PORT ?? 4310);
-  app.server.listen(port, '127.0.0.1', () => console.log(`Peyton is ready at http://127.0.0.1:${app.server.address().port}`));
-  app.server.on('error', async error => { console.error(error.code === 'EADDRINUSE' ? `Port ${port} is already in use. Set PORT in .env to use another port.` : error.message); await app.close(); process.exitCode = 1; });
+  app.server.listen(port, '127.0.0.1', () =>
+    console.log(`Peyton is ready at http://127.0.0.1:${app.server.address().port}`)
+  );
+  app.server.on('error', async error => {
+    console.error(
+      error.code === 'EADDRINUSE'
+        ? `Port ${port} is already in use. Set PORT in .env to use another port.`
+        : error.message
+    );
+    await app.close();
+    process.exitCode = 1;
+  });
   let stopping = false;
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { if (stopping) return; stopping = true; await app.close(); });
+  for (const signal of ['SIGINT', 'SIGTERM'])
+    process.on(signal, async () => {
+      if (stopping) return;
+      stopping = true;
+      await app.close();
+    });
 }

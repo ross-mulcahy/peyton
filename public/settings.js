@@ -2,10 +2,28 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
   let wizard = { provider: 'deepseek', step: 1 };
   const date = value => new Date(value).toLocaleString();
   const link = (url, title) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${title}</a>`;
-  const steps = (names, current) => `<ol class="setup-steps">${names.map((name, i) => `<li ${i + 1 === current ? 'aria-current="step"' : ''}><span aria-hidden="true">${i + 1}</span>${name}</li>`).join('')}</ol>`;
+  const steps = (names, current) =>
+    `<ol class="setup-steps">${names.map((name, i) => `<li ${i + 1 === current ? 'aria-current="step"' : ''}><span aria-hidden="true">${i + 1}</span>${name}</li>`).join('')}</ol>`;
   const vendorNotes = {
-    openai: { title: 'Direct OpenAI API', text: 'Codex already works through your ChatGPT sign-in. Direct OpenAI API calls use a separate API connection and billing account. This adapter is not implemented in Peyton yet; no key is collected here.', links: [['https://platform.openai.com/api-keys', 'API keys'], ['https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform', 'Understand separate API billing']] },
-    claude: { title: 'Claude & Claude Code', text: 'Claude and Claude Code are not connected in this build. A future adapter can use the Claude API or Claude Agent SDK. Buying a subscription or creating a key alone will not enable an adapter in Peyton.', links: [['https://platform.claude.com/settings/keys', 'Claude API keys'], ['https://code.claude.com/docs/en/agent-sdk/overview', 'Claude Agent SDK']] }
+    openai: {
+      title: 'Direct OpenAI API',
+      text: 'Codex already works through your ChatGPT sign-in. Direct OpenAI API calls use a separate API connection and billing account. This adapter is not implemented in Peyton yet; no key is collected here.',
+      links: [
+        ['https://platform.openai.com/api-keys', 'API keys'],
+        [
+          'https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform',
+          'Understand separate API billing'
+        ]
+      ]
+    },
+    claude: {
+      title: 'Claude & Claude Code',
+      text: 'Claude and Claude Code are not connected in this build. A future adapter can use the Claude API or Claude Agent SDK. Buying a subscription or creating a key alone will not enable an adapter in Peyton.',
+      links: [
+        ['https://platform.claude.com/settings/keys', 'Claude API keys'],
+        ['https://code.claude.com/docs/en/agent-sdk/overview', 'Claude Agent SDK']
+      ]
+    }
   };
 
   function providerPermissions() {
@@ -16,7 +34,17 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
   function context7Card() {
     const c = state.data.connections.context7;
     if (!c) return '';
-    return `<section class="panel"><h2 id="context7-heading">Context7 documentation</h2><p>Retrieve focused library documentation once, then reuse short cached excerpts in ticket runs. No extra AI call is needed. Off by default for both Spaces.</p><p><strong>${c.configured ? (c.enabled ? 'Key saved · connection enabled' : 'Key saved · connection disabled') : 'API key needed'}</strong></p><details><summary>Set up Context7 & limits</summary><p>1. Create a key in the <a href="https://context7.com/dashboard" target="_blank" rel="noopener noreferrer">Context7 dashboard</a>. 2. Paste it below and save. 3. Allow the appropriate Spaces. 4. Add library questions in Project context and choose Fetch project docs.</p><form id="context7-key-form" action="/api/connections/context7" method="post" aria-labelledby="context7-heading"><div class="field"><label for="context7-key">Context7 API key${c.configured ? ' (blank keeps saved key)' : ''}</label><input id="context7-key" name="apiKey" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="1024" aria-describedby="context7-storage"><p id="context7-storage" class="hint">Saved privately on this Mac, excluded from backups and never returned to the browser. Do not paste keys into tickets or chat. Saving makes no external request.</p></div><div class="checkbox"><input id="context7-enabled" name="enabled" type="checkbox" ${c.enabled ? 'checked' : ''}><label for="context7-enabled">Enable Context7 connection</label></div><div class="checkbox"><input id="context7-remove" name="removeKey" type="checkbox"><label for="context7-remove">Remove the locally saved key and disable connection</label></div><button class="button" type="submit">Save Context7 key</button></form><hr><form id="context7-policy-form" action="/api/context7/policies" method="post" aria-label="Context7 Space permissions and limits"><div class="policy-grid">${['work','personal'].map(space=>{const p=c.spaces[space];return `<fieldset><legend>${space==='work'?'Work':'Personal'}</legend><div class="checkbox"><input id="ctx-${space}" name="${space}-enabled" type="checkbox" ${p.enabled?'checked':''}><label for="ctx-${space}">Allow documentation queries and cached excerpts</label></div><div class="field"><label for="ctx-${space}-daily">Daily request limit</label><input id="ctx-${space}-daily" name="${space}-daily" type="number" min="0" max="100" step="1" required value="${p.daily}"></div><div class="field"><label for="ctx-${space}-monthly">Monthly request limit</label><input id="ctx-${space}-monthly" name="${space}-monthly" type="number" min="0" max="1000" step="1" required value="${p.monthly}"></div><p class="hint">${p.today} today · ${p.thisMonth} this month · ${p.cached} cached. UTC calendar limits. Zero stops new requests.</p></fieldset>`;}).join('')}</div><div class="field"><label for="context7-ttl">Cache lifetime in days</label><input id="context7-ttl" name="ttlDays" type="number" min="1" max="30" step="1" required value="${c.ttlDays}"></div><p class="hint">Cache is separate for Work and Personal, lasts ${c.ttlDays} days, and is limited to 64 excerpts. Up to two requests per fetch; failures count and are never retried automatically. These are request caps, not dollar budgets: check your Context7 plan and billing limits. Only saved library questions are sent, never whole tickets or project files.</p><button class="button primary" type="submit">Save Context7 permissions & limits</button> <button class="button" type="button" data-action="context7-clear">Clear documentation cache</button></form></details></section>`;
+    return `<section class="panel"><h2 id="context7-heading">Context7 documentation</h2><p>Retrieve focused library documentation once, then reuse short cached excerpts in ticket runs. No extra AI call is needed. Off by default for both Spaces.</p><p><strong>${c.configured ? (c.enabled ? 'Key saved · connection enabled' : 'Key saved · connection disabled') : 'API key needed'}</strong></p><details><summary>Set up Context7 & limits</summary><p>1. Create a key in the <a href="https://context7.com/dashboard" target="_blank" rel="noopener noreferrer">Context7 dashboard</a>. 2. Paste it below and save. 3. Allow the appropriate Spaces. 4. Add library questions in Project context and choose Fetch project docs.</p><form id="context7-key-form" action="/api/connections/context7" method="post" aria-labelledby="context7-heading"><div class="field"><label for="context7-key">Context7 API key${c.configured ? ' (blank keeps saved key)' : ''}</label><input id="context7-key" name="apiKey" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="1024" aria-describedby="context7-storage"><p id="context7-storage" class="hint">Saved privately on this Mac, excluded from backups and never returned to the browser. Do not paste keys into tickets or chat. Saving makes no external request.</p></div><div class="checkbox"><input id="context7-enabled" name="enabled" type="checkbox" ${c.enabled ? 'checked' : ''}><label for="context7-enabled">Enable Context7 connection</label></div><div class="checkbox"><input id="context7-remove" name="removeKey" type="checkbox"><label for="context7-remove">Remove the locally saved key and disable connection</label></div><button class="button" type="submit">Save Context7 key</button></form><hr><form id="context7-policy-form" action="/api/context7/policies" method="post" aria-label="Context7 Space permissions and limits"><div class="policy-grid">${[
+      'work',
+      'personal'
+    ]
+      .map(space => {
+        const p = c.spaces[space];
+        return `<fieldset><legend>${space === 'work' ? 'Work' : 'Personal'}</legend><div class="checkbox"><input id="ctx-${space}" name="${space}-enabled" type="checkbox" ${p.enabled ? 'checked' : ''}><label for="ctx-${space}">Allow documentation queries and cached excerpts</label></div><div class="field"><label for="ctx-${space}-daily">Daily request limit</label><input id="ctx-${space}-daily" name="${space}-daily" type="number" min="0" max="100" step="1" required value="${p.daily}"></div><div class="field"><label for="ctx-${space}-monthly">Monthly request limit</label><input id="ctx-${space}-monthly" name="${space}-monthly" type="number" min="0" max="1000" step="1" required value="${p.monthly}"></div><p class="hint">${p.today} today · ${p.thisMonth} this month · ${p.cached} cached. UTC calendar limits. Zero stops new requests.</p></fieldset>`;
+      })
+      .join(
+        ''
+      )}</div><div class="field"><label for="context7-ttl">Cache lifetime in days</label><input id="context7-ttl" name="ttlDays" type="number" min="1" max="30" step="1" required value="${c.ttlDays}"></div><p class="hint">Cache is separate for Work and Personal, lasts ${c.ttlDays} days, and is limited to 64 excerpts. Up to two requests per fetch; failures count and are never retried automatically. These are request caps, not dollar budgets: check your Context7 plan and billing limits. Only saved library questions are sent, never whole tickets or project files.</p><button class="button primary" type="submit">Save Context7 permissions & limits</button> <button class="button" type="button" data-action="context7-clear">Clear documentation cache</button></form></details></section>`;
   }
 
   function connectionsView() {
@@ -25,7 +53,13 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
   }
 
   function picker() {
-    openDialog('vendor-picker', '', 'Choose a tool to set up', `<p class="hint">Codex and DeepSeek are supported now. Additional vendors have setup notes.</p><div class="setup-choices"><button class="button" data-action="vendor-setup" data-id="codex">Codex · ChatGPT sign-in</button><button class="button primary" data-action="vendor-setup" data-id="deepseek">DeepSeek · API key</button><button class="button" data-action="vendor-notes" data-id="claude">Claude · setup notes</button><button class="button" data-action="vendor-notes" data-id="openai">OpenAI API · setup notes</button></div>`, 'VENDOR WALKTHROUGH');
+    openDialog(
+      'vendor-picker',
+      '',
+      'Choose a tool to set up',
+      `<p class="hint">Codex and DeepSeek are supported now. Additional vendors have setup notes.</p><div class="setup-choices"><button class="button" data-action="vendor-setup" data-id="codex">Codex · ChatGPT sign-in</button><button class="button primary" data-action="vendor-setup" data-id="deepseek">DeepSeek · API key</button><button class="button" data-action="vendor-notes" data-id="claude">Claude · setup notes</button><button class="button" data-action="vendor-notes" data-id="openai">OpenAI API · setup notes</button></div>`,
+      'VENDOR WALKTHROUGH'
+    );
   }
 
   function walkthrough(provider = wizard.provider, step = 1) {
@@ -34,17 +68,31 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
     const codex = state.data.connections.codex;
     let body;
     if (provider === 'codex') {
-      body = steps(['Sign in', 'Use in a ticket'], step) + (step === 1
-        ? `<h2>Use your existing ChatGPT account</h2><p>Install the official Codex CLI if needed, then run <code>codex login</code> in your terminal and choose ChatGPT sign-in.</p><p>${link('https://developers.openai.com/codex/cli', 'Official Codex CLI setup')}</p><div class="notice">${escape(codex.message)}</div><button class="button" data-action="check-codex">Refresh sign-in status</button><div class="form-footer"><button class="button" data-action="vendor-picker">Choose another vendor</button><button class="button primary" data-action="setup-step" data-id="2" ${codex.available ? '' : 'disabled'}>Continue</button></div>`
-        : '<h2>Start with a small, read-only task</h2><ol class="instructions"><li>Create or open a project and add its brief.</li><li>Create a ticket with requirements and acceptance criteria.</li><li>Choose Codex as its worker and start its next phase.</li><li>Review the output before enabling file edits for a future run.</li></ol><p class="hint">Peyton uses your existing Codex connection. Your plan’s usage limits still apply.</p><div class="form-footer"><button class="button" data-action="setup-step" data-id="1">Back</button><button class="button primary" data-action="finish-setup">Finish setup</button></div>');
+      body =
+        steps(['Sign in', 'Use in a ticket'], step) +
+        (step === 1
+          ? `<h2>Use your existing ChatGPT account</h2><p>Install the official Codex CLI if needed, then run <code>codex login</code> in your terminal and choose ChatGPT sign-in.</p><p>${link('https://developers.openai.com/codex/cli', 'Official Codex CLI setup')}</p><div class="notice">${escape(codex.message)}</div><button class="button" data-action="check-codex">Refresh sign-in status</button><div class="form-footer"><button class="button" data-action="vendor-picker">Choose another vendor</button><button class="button primary" data-action="setup-step" data-id="2" ${codex.available ? '' : 'disabled'}>Continue</button></div>`
+          : '<h2>Start with a small, read-only task</h2><ol class="instructions"><li>Create or open a project and add its brief.</li><li>Create a ticket with requirements and acceptance criteria.</li><li>Choose Codex as its worker and start its next phase.</li><li>Review the output before enabling file edits for a future run.</li></ol><p class="hint">Peyton uses your existing Codex connection. Your plan’s usage limits still apply.</p><div class="form-footer"><button class="button" data-action="setup-step" data-id="1">Back</button><button class="button primary" data-action="finish-setup">Finish setup</button></div>');
     } else if (step === 1) {
-      body = steps(['Get a key', 'Save locally', 'Check connection'], step) + `<h2>Get your DeepSeek API key</h2><ol class="instructions"><li>Sign in to ${link('https://platform.deepseek.com/', 'DeepSeek Platform')} with your existing account.</li><li>Open API keys and create a key for Peyton, or use a key you already have.</li><li>Check your account has API credit. You can use your existing balance.</li><li>Keep the key ready to enter on the next step. Do not paste it into a ticket or this chat.</li></ol><p class="hint">DeepSeek uses API billing. This connection supports text work; it does not read local project files or run commands.</p><p>${link('https://api-docs.deepseek.com/', 'DeepSeek’s official setup guide')}</p><div class="form-footer"><button class="button" data-action="vendor-picker">Choose another vendor</button><button class="button primary" data-action="setup-step" data-id="2">I have my API key</button></div>`;
+      body =
+        steps(['Get a key', 'Save locally', 'Check connection'], step) +
+        `<h2>Get your DeepSeek API key</h2><ol class="instructions"><li>Sign in to ${link('https://platform.deepseek.com/', 'DeepSeek Platform')} with your existing account.</li><li>Open API keys and create a key for Peyton, or use a key you already have.</li><li>Check your account has API credit. You can use your existing balance.</li><li>Keep the key ready to enter on the next step. Do not paste it into a ticket or this chat.</li></ol><p class="hint">DeepSeek uses API billing. This connection supports text work; it does not read local project files or run commands.</p><p>${link('https://api-docs.deepseek.com/', 'DeepSeek’s official setup guide')}</p><div class="form-footer"><button class="button" data-action="vendor-picker">Choose another vendor</button><button class="button primary" data-action="setup-step" data-id="2">I have my API key</button></div>`;
     } else if (step === 2) {
-      body = steps(['Get a key', 'Save locally', 'Check connection'], step) + `<form id="deepseek-setup-form" action="/api/connections/deepseek" method="post"><h2>Save the connection on this Mac</h2><div class="field"><label for="setup-key">DeepSeek API key ${deepseek.configured ? '(leave blank to keep the current key)' : '*'}</label><input id="setup-key" name="apiKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" ${deepseek.configured ? '' : 'required'} autofocus aria-describedby="key-storage"><p class="hint" id="key-storage">Stored in a local file readable by your Mac user account only. The saved key is never returned to the browser or included in workspace backups.</p></div><div class="field"><label for="setup-model">Default DeepSeek model *</label><input id="setup-model" name="model" value="${escape(deepseek.model)}" required maxlength="100" spellcheck="false" autocapitalize="none"><p class="hint">Use a model ID supported by your DeepSeek account. You can override it for each run.</p></div><p class="notice">Saving enables the connection immediately. It does not send a model request or start a task.</p><div class="form-footer"><button class="button" type="button" data-action="setup-step" data-id="1">Back</button><button class="button primary" type="submit">Save connection & continue</button></div></form>`;
+      body =
+        steps(['Get a key', 'Save locally', 'Check connection'], step) +
+        `<form id="deepseek-setup-form" action="/api/connections/deepseek" method="post"><h2>Save the connection on this Mac</h2><div class="field"><label for="setup-key">DeepSeek API key ${deepseek.configured ? '(leave blank to keep the current key)' : '*'}</label><input id="setup-key" name="apiKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" ${deepseek.configured ? '' : 'required'} autofocus aria-describedby="key-storage"><p class="hint" id="key-storage">Stored in a local file readable by your Mac user account only. The saved key is never returned to the browser or included in workspace backups.</p></div><div class="field"><label for="setup-model">Default DeepSeek model *</label><input id="setup-model" name="model" value="${escape(deepseek.model)}" required maxlength="100" spellcheck="false" autocapitalize="none"><p class="hint">Use a model ID supported by your DeepSeek account. You can override it for each run.</p></div><p class="notice">Saving enables the connection immediately. It does not send a model request or start a task.</p><div class="form-footer"><button class="button" type="button" data-action="setup-step" data-id="1">Back</button><button class="button primary" type="submit">Save connection & continue</button></div></form>`;
     } else {
-      body = steps(['Get a key', 'Save locally', 'Check connection'], step) + `<h2>Check the key before starting work</h2><p>This check contacts DeepSeek’s account-balance endpoint. It sends your API credential to DeepSeek for authentication; it sends no ticket content and requests no model generation.</p>${deepseek.lastCheck ? `<div class="${deepseek.lastCheck.ok ? 'notice' : 'error'}" role="status">${escape(deepseek.lastCheck.message)}</div>` : '<p class="notice">Connection saved. It has not been checked yet.</p>'}<button class="button primary" data-action="check-deepseek">${deepseek.lastCheck ? 'Check key again' : 'Check key'}</button><p class="hint">The key check verifies account authentication and reported credit availability. It does not verify the selected model’s availability.</p><p>After setup, choose DeepSeek when scoping an idea or running a text-only ticket phase. Each task run uses paid API usage.</p><div class="form-footer"><button class="button" data-action="setup-step" data-id="2">Edit connection</button><button class="button" data-action="finish-setup">${deepseek.lastCheck?.ok ? 'Finish setup' : 'Finish without a successful check'}</button></div>`;
+      body =
+        steps(['Get a key', 'Save locally', 'Check connection'], step) +
+        `<h2>Check the key before starting work</h2><p>This check contacts DeepSeek’s account-balance endpoint. It sends your API credential to DeepSeek for authentication; it sends no ticket content and requests no model generation.</p>${deepseek.lastCheck ? `<div class="${deepseek.lastCheck.ok ? 'notice' : 'error'}" role="status">${escape(deepseek.lastCheck.message)}</div>` : '<p class="notice">Connection saved. It has not been checked yet.</p>'}<button class="button primary" data-action="check-deepseek">${deepseek.lastCheck ? 'Check key again' : 'Check key'}</button><p class="hint">The key check verifies account authentication and reported credit availability. It does not verify the selected model’s availability.</p><p>After setup, choose DeepSeek when scoping an idea or running a text-only ticket phase. Each task run uses paid API usage.</p><div class="form-footer"><button class="button" data-action="setup-step" data-id="2">Edit connection</button><button class="button" data-action="finish-setup">${deepseek.lastCheck?.ok ? 'Finish setup' : 'Finish without a successful check'}</button></div>`;
     }
-    openDialog('vendor-setup', provider, provider === 'codex' ? 'Set up Codex' : 'Set up DeepSeek', body, `STEP ${step} OF ${provider === 'codex' ? 2 : 3}`);
+    openDialog(
+      'vendor-setup',
+      provider,
+      provider === 'codex' ? 'Set up Codex' : 'Set up DeepSeek',
+      body,
+      `STEP ${step} OF ${provider === 'codex' ? 2 : 3}`
+    );
   }
 
   function backupsView() {
@@ -53,32 +101,82 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
   }
 
   function restorePicker() {
-    openDialog('restore-backup', '', 'Review a backup before restoring', `<form id="backup-preview-form" action="/api/backups/preview" method="post"><div class="field"><label for="backup-file">Peyton backup file *</label><input id="backup-file" type="file" name="file" accept=".json,application/json" required aria-describedby="backup-help"><p class="hint" id="backup-help">Choose a full .peyton-backup.json file, up to 96 MiB. Its checksum and record relationships will be checked before you can restore it.</p></div><p class="hint">Selecting and reviewing a file does not change your workspace.</p><button class="button primary" type="submit">Review backup</button></form>`, 'RESTORE · STEP 1 OF 2');
+    openDialog(
+      'restore-backup',
+      '',
+      'Review a backup before restoring',
+      `<form id="backup-preview-form" action="/api/backups/preview" method="post"><div class="field"><label for="backup-file">Peyton backup file *</label><input id="backup-file" type="file" name="file" accept=".json,application/json" required aria-describedby="backup-help"><p class="hint" id="backup-help">Choose a full .peyton-backup.json file, up to 96 MiB. Its checksum and record relationships will be checked before you can restore it.</p></div><p class="hint">Selecting and reviewing a file does not change your workspace.</p><button class="button primary" type="submit">Review backup</button></form>`,
+      'RESTORE · STEP 1 OF 2'
+    );
   }
 
   function restoreReview(preview) {
-    openDialog('restore-confirm', preview.token, 'Replace your workspace with this backup?', `<div class="panel"><h2>Backup from ${escape(date(preview.createdAt))}</h2><p>${preview.counts.projects} projects · ${preview.counts.tickets} tickets · ${preview.counts.captures ?? 0} captures · ${preview.counts.runs} runs · ${preview.counts.trash ?? 0} Trash groups · ${preview.files} saved output files</p><p class="hint">Current workspace: ${preview.current.projects} projects · ${preview.current.tickets} tickets · ${preview.current.captures ?? 0} captures · ${preview.current.runs} runs.</p></div><p>This replaces the records for both Work and Personal, including Trash. Counts include deleted records. Peyton will first save a recovery backup of your current workspace, which you can download or restore afterward.</p><p class="hint">Existing connection credentials and workspace provider permissions remain unchanged on this Mac. External project files are not changed. Restored runs never start automatically.</p><form id="backup-restore-form" action="/api/backups/restore" method="post"><div class="checkbox"><input id="confirm-restore" name="confirm" type="checkbox" required><label for="confirm-restore">Replace both Work and Personal with the reviewed backup.</label></div><div class="form-footer"><button class="button" type="button" data-action="restore-backup">Choose a different file</button><button class="button primary" type="submit">Restore workspace</button></div></form>`, 'RESTORE · STEP 2 OF 2');
+    openDialog(
+      'restore-confirm',
+      preview.token,
+      'Replace your workspace with this backup?',
+      `<div class="panel"><h2>Backup from ${escape(date(preview.createdAt))}</h2><p>${preview.counts.projects} projects · ${preview.counts.tickets} tickets · ${preview.counts.captures ?? 0} captures · ${preview.counts.runs} runs · ${preview.counts.trash ?? 0} Trash groups · ${preview.files} saved output files</p><p class="hint">Current workspace: ${preview.current.projects} projects · ${preview.current.tickets} tickets · ${preview.current.captures ?? 0} captures · ${preview.current.runs} runs.</p></div><p>This replaces the records for both Work and Personal, including Trash. Counts include deleted records. Peyton will first save a recovery backup of your current workspace, which you can download or restore afterward.</p><p class="hint">Existing connection credentials and workspace provider permissions remain unchanged on this Mac. External project files are not changed. Restored runs never start automatically.</p><form id="backup-restore-form" action="/api/backups/restore" method="post"><div class="checkbox"><input id="confirm-restore" name="confirm" type="checkbox" required><label for="confirm-restore">Replace both Work and Personal with the reviewed backup.</label></div><div class="form-footer"><button class="button" type="button" data-action="restore-backup">Choose a different file</button><button class="button primary" type="submit">Restore workspace</button></div></form>`,
+      'RESTORE · STEP 2 OF 2'
+    );
   }
 
   async function handleAction(action, key, button) {
-    if(action==='context7-clear'){await api('/api/context7/clear',{});await refresh();notify('Context7 cache cleared. Request counters were preserved.');}
-    else if(action==='diagnostic-status'){const status=await api('/api/diagnostics',undefined,'GET');openDialog('diagnostics','','Peyton diagnostic logs',`<p role="status">${status.healthy?'Logging is working.':`Logging could not write (${escape(status.lastError)}). App work continues.`}</p><p>${status.written} records written this session · ${status.pending} waiting · ${status.dropped} dropped.</p><p>Up to 5 MiB, retained for at most 7 days. No ticket text, answers, credentials or raw provider output.</p><p>Logging is ${status.enabled?'on':'off'}. Turning it off stops new records; existing files still expire after 7 days.</p><a class="button" href="/api/diagnostics/download" download>Download diagnostic logs</a> <button type="button" class="button" data-action="diagnostic-toggle" data-id="${status.enabled?'off':'on'}">Turn logging ${status.enabled?'off':'on'}</button>`);}
-    else if(action==='diagnostic-toggle'){await api('/api/diagnostics/settings',{enabled:key==='on'});$('#modal').close();notify(key==='on'?'Diagnostic logging is on.':'Diagnostic logging is off. Existing files expire after 7 days.');}
-    else if (action === 'vendor-picker') picker();
+    if (action === 'context7-clear') {
+      await api('/api/context7/clear', {});
+      await refresh();
+      notify('Context7 cache cleared. Request counters were preserved.');
+    } else if (action === 'diagnostic-status') {
+      const status = await api('/api/diagnostics', undefined, 'GET');
+      openDialog(
+        'diagnostics',
+        '',
+        'Peyton diagnostic logs',
+        `<p role="status">${status.healthy ? 'Logging is working.' : `Logging could not write (${escape(status.lastError)}). App work continues.`}</p><p>${status.written} records written this session · ${status.pending} waiting · ${status.dropped} dropped.</p><p>Up to 5 MiB, retained for at most 7 days. No ticket text, answers, credentials or raw provider output.</p><p>Logging is ${status.enabled ? 'on' : 'off'}. Turning it off stops new records; existing files still expire after 7 days.</p><a class="button" href="/api/diagnostics/download" download>Download diagnostic logs</a> <button type="button" class="button" data-action="diagnostic-toggle" data-id="${status.enabled ? 'off' : 'on'}">Turn logging ${status.enabled ? 'off' : 'on'}</button>`
+      );
+    } else if (action === 'diagnostic-toggle') {
+      await api('/api/diagnostics/settings', { enabled: key === 'on' });
+      $('#modal').close();
+      notify(
+        key === 'on' ? 'Diagnostic logging is on.' : 'Diagnostic logging is off. Existing files expire after 7 days.'
+      );
+    } else if (action === 'vendor-picker') picker();
     else if (action === 'vendor-setup') walkthrough(key);
     else if (action === 'setup-step') walkthrough(wizard.provider, Number(key));
-    else if (action === 'finish-setup') { $('#modal').close(); state.view = 'connections'; await refresh(); notify('Connection setup saved. No task has started.'); }
-    else if (action === 'vendor-notes') {
+    else if (action === 'finish-setup') {
+      $('#modal').close();
+      state.view = 'connections';
+      await refresh();
+      notify('Connection setup saved. No task has started.');
+    } else if (action === 'vendor-notes') {
       const vendor = vendorNotes[key];
-      openDialog('vendor-notes', key, vendor.title, `<span class="badge neutral">Adapter not available yet</span><p class="notice">${vendor.text}</p><div class="actions">${vendor.links.map(([url, name]) => link(url, name)).join('')}</div><div class="form-footer"><button class="button" data-action="vendor-picker">Back to vendors</button></div>`, 'PLAN BEFORE ADDING A SERVICE');
+      openDialog(
+        'vendor-notes',
+        key,
+        vendor.title,
+        `<span class="badge neutral">Adapter not available yet</span><p class="notice">${vendor.text}</p><div class="actions">${vendor.links.map(([url, name]) => link(url, name)).join('')}</div><div class="form-footer"><button class="button" data-action="vendor-picker">Back to vendors</button></div>`,
+        'PLAN BEFORE ADDING A SERVICE'
+      );
     } else if (action === 'check-codex' || action === 'check-deepseek') {
       button.disabled = true;
       await api(`/api/connections/${action === 'check-codex' ? 'codex' : 'deepseek'}/check`, {});
-      await refresh(); walkthrough(wizard.provider, wizard.step);
+      await refresh();
+      walkthrough(wizard.provider, wizard.step);
     } else if (action === 'disable-deepseek') {
-      button.disabled = true; await api('/api/connections/deepseek', { enabled: false }); await refresh(); notify('DeepSeek disabled. Saved credentials remain local.');
+      button.disabled = true;
+      await api('/api/connections/deepseek', { enabled: false });
+      await refresh();
+      notify('DeepSeek disabled. Saved credentials remain local.');
     } else if (action === 'create-backup') {
-      button.disabled = true; const backup = await api('/api/backups', {}); await refresh(); notify(backup.icloud?.state === 'saved_to_drive' ? 'Backup saved locally and to iCloud Drive. Check Finder for upload status.' : backup.icloud?.state === 'failed' ? 'Local backup saved. The iCloud copy failed; open iCloud to retry.' : 'Backup created. Download a copy to keep outside this Mac.');
+      button.disabled = true;
+      const backup = await api('/api/backups', {});
+      await refresh();
+      notify(
+        backup.icloud?.state === 'saved_to_drive'
+          ? 'Backup saved locally and to iCloud Drive. Check Finder for upload status.'
+          : backup.icloud?.state === 'failed'
+            ? 'Local backup saved. The iCloud copy failed; open iCloud to retry.'
+            : 'Backup created. Download a copy to keep outside this Mac.'
+      );
     } else if (action === 'restore-backup') restorePicker();
     else return false;
     return true;
@@ -86,13 +184,37 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
 
   async function handleSubmit(form, values, dialog) {
     if (form.id === 'context7-key-form') {
-      await api('/api/connections/context7',{apiKey:values.apiKey,enabled:values.enabled==='on',removeKey:values.removeKey==='on'});
-      form.reset();await refresh();notify('Context7 key settings saved. No external request was made.');
+      await api('/api/connections/context7', {
+        apiKey: values.apiKey,
+        enabled: values.enabled === 'on',
+        removeKey: values.removeKey === 'on'
+      });
+      form.reset();
+      await refresh();
+      notify('Context7 key settings saved. No external request was made.');
     } else if (form.id === 'context7-policy-form') {
-      await api('/api/context7/policies',{ttlDays:Number(values.ttlDays),...Object.fromEntries(['work','personal'].map(s=>[s,{enabled:values[`${s}-enabled`]==='on',daily:Number(values[`${s}-daily`]),monthly:Number(values[`${s}-monthly`])}]))});
-      await refresh();notify('Context7 permissions and limits saved for Work and Personal.');
+      await api('/api/context7/policies', {
+        ttlDays: Number(values.ttlDays),
+        ...Object.fromEntries(
+          ['work', 'personal'].map(s => [
+            s,
+            {
+              enabled: values[`${s}-enabled`] === 'on',
+              daily: Number(values[`${s}-daily`]),
+              monthly: Number(values[`${s}-monthly`])
+            }
+          ])
+        )
+      });
+      await refresh();
+      notify('Context7 permissions and limits saved for Work and Personal.');
     } else if (form.id === 'provider-policy-form') {
-      const policies = Object.fromEntries(['work', 'personal'].map(workspace => [workspace, ['codex', 'deepseek'].filter(provider => values[`${workspace}-${provider}`] === 'on')]));
+      const policies = Object.fromEntries(
+        ['work', 'personal'].map(workspace => [
+          workspace,
+          ['codex', 'deepseek'].filter(provider => values[`${workspace}-${provider}`] === 'on')
+        ])
+      );
       await api('/api/provider-policies', policies);
       await refresh();
       $('#policy-save-status').textContent = 'Provider permissions saved for Work and Personal.';
@@ -100,17 +222,27 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
     } else if (form.id === 'deepseek-setup-form') {
       await api('/api/connections/deepseek', { ...values, enabled: true });
       // Remove the entered secret from the DOM before rendering the next step.
-      form.reset(); await refresh(); walkthrough('deepseek', 3);
+      form.reset();
+      await refresh();
+      walkthrough('deepseek', 3);
     } else if (form.id === 'backup-preview-form') {
       const file = form.querySelector('input[type="file"]').files[0];
       if (!file || file.size > 96 * 1024 * 1024) throw new Error('Choose a backup file up to 96 MiB.');
       let backup;
-      try { backup = JSON.parse(await file.text()); } catch { throw new Error('This file is not valid JSON. Choose a full Peyton backup.'); }
+      try {
+        backup = JSON.parse(await file.text());
+      } catch {
+        throw new Error('This file is not valid JSON. Choose a full Peyton backup.');
+      }
       const preview = await api('/api/backups/preview', { backup });
       restoreReview(preview);
     } else if (form.id === 'backup-restore-form') {
       await api('/api/backups/restore', { token: dialog.key, confirm: values.confirm === 'on' });
-      $('#modal').close(); state.view = 'backups'; state.projectId = ''; await refresh(); notify('Workspace restored. A recovery copy of the previous workspace is available below.');
+      $('#modal').close();
+      state.view = 'backups';
+      state.projectId = '';
+      await refresh();
+      notify('Workspace restored. A recovery copy of the previous workspace is available below.');
     } else return false;
     return true;
   }

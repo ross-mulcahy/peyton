@@ -1,9 +1,21 @@
-import {benchmarkMarkup} from './benchmarks.js';
-import {usageMarkup} from './usage.js';
-const usd = value => `$${Number(value ?? 0).toFixed(6).replace(/0+$/, '').replace(/\.$/, '.00')}`;
-export function modelPriceStatus(data, model=data.connections?.deepseek?.model) {
-  const rate=(data.billingRates??[]).find(rate=>rate.model===model),confirmed=Date.parse(rate?.confirmedAt);
-  return {model,status:!rate?'missing':!Number.isFinite(confirmed)||confirmed>Date.now()+60000||Date.now()-confirmed>30*86400000?'expired':'confirmed'};
+import { benchmarkMarkup } from './benchmarks.js';
+import { usageMarkup } from './usage.js';
+const usd = value =>
+  `$${Number(value ?? 0)
+    .toFixed(6)
+    .replace(/0+$/, '')
+    .replace(/\.$/, '.00')}`;
+export function modelPriceStatus(data, model = data.connections?.deepseek?.model) {
+  const rate = (data.billingRates ?? []).find(rate => rate.model === model),
+    confirmed = Date.parse(rate?.confirmedAt);
+  return {
+    model,
+    status: !rate
+      ? 'missing'
+      : !Number.isFinite(confirmed) || confirmed > Date.now() + 60000 || Date.now() - confirmed > 30 * 86400000
+        ? 'expired'
+        : 'confirmed'
+  };
 }
 export const freshUpdates = (updates, seen) => updates.filter(update => !seen.has(update.id) && !update.readAt);
 export function deliverDesktopUpdates(updates, { enabled, NotificationImpl, onOpen }) {
@@ -11,58 +23,147 @@ export function deliverDesktopUpdates(updates, { enabled, NotificationImpl, onOp
   let delivered = 0;
   for (const update of updates) {
     try {
-      const alert = new NotificationImpl(update.kind === 'attention' ? 'Peyton needs your attention' : 'Peyton work completed', { body: `${update.workspace === 'work' ? 'Work' : 'Personal'} workspace · Open Peyton to review.`, tag: update.id });
-      alert.onclick = () => { onOpen(update.id); alert.close(); };
+      const alert = new NotificationImpl(
+        update.kind === 'attention' ? 'Peyton needs your attention' : 'Peyton work completed',
+        {
+          body: `${update.workspace === 'work' ? 'Work' : 'Personal'} workspace · Open Peyton to review.`,
+          tag: update.id
+        }
+      );
+      alert.onclick = () => {
+        onOpen(update.id);
+        alert.close();
+      };
       delivered++;
-    } catch { /* Persistent Updates remains the fallback if desktop delivery fails. */ }
+    } catch {
+      /* Persistent Updates remains the fallback if desktop delivery fails. */
+    }
   }
   return delivered;
 }
-export function createAutomationUI({ state, $, escape, api, openDialog, refresh, notify, ticketDialog, runDialog, renderApp, modal, fileAccessFields }) {
-  let pendingPaid = null, approval = null, initialPoll = true;
+export function createAutomationUI({
+  state,
+  $,
+  escape,
+  api,
+  openDialog,
+  refresh,
+  notify,
+  ticketDialog,
+  runDialog,
+  renderApp,
+  modal,
+  fileAccessFields
+}) {
+  let pendingPaid = null,
+    approval = null,
+    initialPoll = true;
   let seen = new Set();
-  try { seen = new Set(JSON.parse(localStorage.getItem('peyton-updates-seen') || '[]')); } catch { /* Use an empty local receipt set. */ }
-  const activeJob = ticket => (state.data.queue ?? []).find(job => job.ticketId === ticket.id && !['completed', 'cancelled'].includes(job.status));
+  try {
+    seen = new Set(JSON.parse(localStorage.getItem('peyton-updates-seen') || '[]'));
+  } catch {
+    /* Use an empty local receipt set. */
+  }
+  const activeJob = ticket =>
+    (state.data.queue ?? []).find(
+      job => job.ticketId === ticket.id && !['completed', 'cancelled'].includes(job.status)
+    );
   const here = rows => rows.filter(row => row.workspace === state.workspace);
-  const budgetCopy = '<p class="hint">USD estimates use your confirmed per-million-token prices. Before a paid call, Peyton reserves a conservative input allowance and up to 6,000 output tokens. Unknown usage keeps that reservation. This controls dispatch, not the provider’s final bill. Codex uses your subscription and its limits.</p>';
-  const waitingReview = ticket => (ticket?.decisionReviews ?? []).some(review => ['pending', 'awaiting_provider', 'running', 'ready', 'failed', 'interrupted'].includes(review.status));
-  const jobActions = job => `<div class="actions">${job.status === 'awaiting_approval' ? `<button class="button primary" data-action="queue-approve" data-id="${job.id}">Review paid phase</button>` : ['paused', 'blocked'].includes(job.status) ? `<button class="button" data-action="queue-resume" data-id="${job.id}" ${waitingReview(state.data.tickets.find(t => t.id === job.ticketId)) ? 'disabled' : ''}>Review & resume</button>` : ''}${!['paused', 'completed', 'cancelled'].includes(job.status) ? `<button class="button" data-action="queue-pause" data-id="${job.id}">${job.status === 'running' ? 'Pause after phase' : 'Pause'}</button>` : ''}${!['completed', 'cancelled'].includes(job.status) ? `<button class="button danger" data-action="queue-cancel" data-id="${job.id}">${job.status === 'running' ? 'Cancel run & remove' : 'Remove from queue'}</button>` : ''}</div>`;
+  const budgetCopy =
+    '<p class="hint">USD estimates use your confirmed per-million-token prices. Before a paid call, Peyton reserves a conservative input allowance and up to 6,000 output tokens. Unknown usage keeps that reservation. This controls dispatch, not the provider’s final bill. Codex uses your subscription and its limits.</p>';
+  const waitingReview = ticket =>
+    (ticket?.decisionReviews ?? []).some(review =>
+      ['pending', 'awaiting_provider', 'running', 'ready', 'failed', 'interrupted'].includes(review.status)
+    );
+  const jobActions = job =>
+    `<div class="actions">${job.status === 'awaiting_approval' ? `<button class="button primary" data-action="queue-approve" data-id="${job.id}">Review paid phase</button>` : ['paused', 'blocked'].includes(job.status) ? `<button class="button" data-action="queue-resume" data-id="${job.id}" ${waitingReview(state.data.tickets.find(t => t.id === job.ticketId)) ? 'disabled' : ''}>Review & resume</button>` : ''}${!['paused', 'completed', 'cancelled'].includes(job.status) ? `<button class="button" data-action="queue-pause" data-id="${job.id}">${job.status === 'running' ? 'Pause after phase' : 'Pause'}</button>` : ''}${!['completed', 'cancelled'].includes(job.status) ? `<button class="button danger" data-action="queue-cancel" data-id="${job.id}">${job.status === 'running' ? 'Cancel run & remove' : 'Remove from queue'}</button>` : ''}</div>`;
   function answeredPause(ticket) {
     const job = activeJob(ticket);
-    return job?.status === 'paused' && job.reason.includes('questions') && ticket.questions.length > 0 && ticket.questions.every(question => question.answer) ? job : null;
+    return job?.status === 'paused' &&
+      job.reason.includes('questions') &&
+      ticket.questions.length > 0 &&
+      ticket.questions.every(question => question.answer)
+      ? job
+      : null;
   }
   function questionHandoff(ticket) {
     const job = answeredPause(ticket);
-    return job && waitingReview(ticket) ? '<p class="notice">Answers saved. Resolve Peyton’s decision assessment before resuming execution.</p>' : job ? `<div class="notice"><p>All answers are saved. The queue is still paused. Review the current plan and resume when ready; Peyton reviews saved answers before execution can resume.</p><button class="button primary" type="button" data-action="queue-resume" data-id="${job.id}" ${waitingReview(state.data.tickets.find(t => t.id === job.ticketId)) ? 'disabled' : ''}>Review & resume</button></div>` : '';
+    return job && waitingReview(ticket)
+      ? '<p class="notice">Answers saved. Resolve Peyton’s decision assessment before resuming execution.</p>'
+      : job
+        ? `<div class="notice"><p>All answers are saved. The queue is still paused. Review the current plan and resume when ready; Peyton reviews saved answers before execution can resume.</p><button class="button primary" type="button" data-action="queue-resume" data-id="${job.id}" ${waitingReview(state.data.tickets.find(t => t.id === job.ticketId)) ? 'disabled' : ''}>Review & resume</button></div>`
+        : '';
   }
   function ticketSummary(ticket) {
-    const job = activeJob(ticket), spending = state.data.spending?.[ticket.id] ?? {};
-    return `<section class="automation-summary"><div class="toolbar"><h2>Queue & spending</h2><button class="button" type="button" data-action="ticket-budget" data-id="${ticket.id}" ${state.data.runs.some(run => run.ticketId === ticket.id && run.status === 'running') ? 'disabled' : ''}>Set API budget</button></div><p>Estimated API budget ${usd(ticket.budgetUsd)} · recorded / reserved ${usd(spending.spentUsd)} · ${spending.inputTokens ?? 0} input / ${spending.outputTokens ?? 0} output tokens reported.</p>${spending.uncertainRuns ? `<p class="notice">${spending.uncertainRuns} paid attempt(s) have unknown usage; their reservations remain counted.</p>` : ''}${spending.unpricedRuns ? '<p class="notice">Earlier unpriced API runs are excluded from this estimate. Check the provider’s billing history.</p>' : ''}${job ? `<p><strong>${escape(job.status.replaceAll('_', ' '))}</strong> · ${escape((answeredPause(ticket) ? 'Answers saved. Choose Review & resume to continue.' : job.reason) || (job.mode === 'continue' ? 'Continuing through assigned phases' : 'One phase only'))}</p>${jobActions(job)}${waitingReview(ticket)?'<p class="hint">Resolve the decision review in Questions & Decisions before resuming this queue.</p>':''}` : `<button class="button" type="button" data-action="queue-ticket" data-id="${ticket.id}" ${ticket.phases.every(phase => phase.status === 'completed') || state.data.runs.some(run => run.ticketId === ticket.id && run.status === 'running') ? 'disabled' : ''}>Add to task queue</button>`}<p class="hint">Queues pause for questions, manual work, failures, changed context, and every paid DeepSeek phase. Final acceptance is always yours.</p><button class="text-button" type="button" data-action="spending">Spending controls</button></section>`;
+    const job = activeJob(ticket),
+      spending = state.data.spending?.[ticket.id] ?? {};
+    return `<section class="automation-summary"><div class="toolbar"><h2>Queue & spending</h2><button class="button" type="button" data-action="ticket-budget" data-id="${ticket.id}" ${state.data.runs.some(run => run.ticketId === ticket.id && run.status === 'running') ? 'disabled' : ''}>Set API budget</button></div><p>Estimated API budget ${usd(ticket.budgetUsd)} · recorded / reserved ${usd(spending.spentUsd)} · ${spending.inputTokens ?? 0} input / ${spending.outputTokens ?? 0} output tokens reported.</p>${spending.uncertainRuns ? `<p class="notice">${spending.uncertainRuns} paid attempt(s) have unknown usage; their reservations remain counted.</p>` : ''}${spending.unpricedRuns ? '<p class="notice">Earlier unpriced API runs are excluded from this estimate. Check the provider’s billing history.</p>' : ''}${job ? `<p><strong>${escape(job.status.replaceAll('_', ' '))}</strong> · ${escape((answeredPause(ticket) ? 'Answers saved. Choose Review & resume to continue.' : job.reason) || (job.mode === 'continue' ? 'Continuing through assigned phases' : 'One phase only'))}</p>${jobActions(job)}${waitingReview(ticket) ? '<p class="hint">Resolve the decision review in Questions & Decisions before resuming this queue.</p>' : ''}` : `<button class="button" type="button" data-action="queue-ticket" data-id="${ticket.id}" ${ticket.phases.every(phase => phase.status === 'completed') || state.data.runs.some(run => run.ticketId === ticket.id && run.status === 'running') ? 'disabled' : ''}>Add to task queue</button>`}<p class="hint">Queues pause for questions, manual work, failures, changed context, and every paid DeepSeek phase. Final acceptance is always yours.</p><button class="text-button" type="button" data-action="spending">Spending controls</button></section>`;
   }
   function queueView() {
-    const jobs = here(state.data.queue ?? []), paused = state.data.queueSettings?.paused;
-    return `<div class="page-heading"><div><p class="eyebrow">TASK QUEUE</p><h1 id="page-title" tabindex="-1">Work that keeps moving</h1><p>One phase at a time across both workspaces. Paused tickets let other ready tickets proceed.</p></div><button class="button" data-action="queue-toggle">${paused ? 'Resume queue dispatch' : 'Pause queue dispatch'}</button></div>${paused ? '<p class="notice">Dispatch is paused across Work and Personal. A running phase may finish.</p>' : ''}<p class="hint">Showing ${state.workspace === 'work' ? 'Work' : 'Personal'} entries. Ready tickets run in queue order; blocked tickets wait for accepted prerequisites. Restarting Peyton or restoring a backup pauses unfinished entries.</p>${jobs.length ? `<div class="row-list">${jobs.toReversed().map(job => {
-      const ticket = state.data.tickets.find(t => t.id === job.ticketId);
-      return `<article class="queue-entry"><span class="badge neutral">${escape(job.status.replaceAll('_', ' '))}</span><h2>${escape(ticket?.title ?? 'Ticket in Trash')}</h2><p>${job.mode === 'continue' ? 'Continue through assigned phases' : 'One phase only'} · ${job.runIds.length} attempt(s)</p><p class="prewrap">${escape(job.reason)}</p>${ticket ? `<button class="text-button" data-action="ticket" data-id="${ticket.id}">Open ticket & progress</button>` : ''}${jobActions(job)}</article>`;
-    }).join('')}</div>` : '<div class="empty-state"><h2>No queued tasks yet.</h2><p>Open a ticket and choose Add to task queue.</p></div>'}`;
+    const jobs = here(state.data.queue ?? []),
+      paused = state.data.queueSettings?.paused;
+    return `<div class="page-heading"><div><p class="eyebrow">TASK QUEUE</p><h1 id="page-title" tabindex="-1">Work that keeps moving</h1><p>One phase at a time across both workspaces. Paused tickets let other ready tickets proceed.</p></div><button class="button" data-action="queue-toggle">${paused ? 'Resume queue dispatch' : 'Pause queue dispatch'}</button></div>${paused ? '<p class="notice">Dispatch is paused across Work and Personal. A running phase may finish.</p>' : ''}<p class="hint">Showing ${state.workspace === 'work' ? 'Work' : 'Personal'} entries. Ready tickets run in queue order; blocked tickets wait for accepted prerequisites. Restarting Peyton or restoring a backup pauses unfinished entries.</p>${
+      jobs.length
+        ? `<div class="row-list">${jobs
+            .toReversed()
+            .map(job => {
+              const ticket = state.data.tickets.find(t => t.id === job.ticketId);
+              return `<article class="queue-entry"><span class="badge neutral">${escape(job.status.replaceAll('_', ' '))}</span><h2>${escape(ticket?.title ?? 'Ticket in Trash')}</h2><p>${job.mode === 'continue' ? 'Continue through assigned phases' : 'One phase only'} · ${job.runIds.length} attempt(s)</p><p class="prewrap">${escape(job.reason)}</p>${ticket ? `<button class="text-button" data-action="ticket" data-id="${ticket.id}">Open ticket & progress</button>` : ''}${jobActions(job)}</article>`;
+            })
+            .join('')}</div>`
+        : '<div class="empty-state"><h2>No queued tasks yet.</h2><p>Open a ticket and choose Add to task queue.</p></div>'
+    }`;
   }
   function reviewMarkup() {
     const review = state.data.reviewSettings ?? { enabled: true, provider: 'auto', deepseekMaxUsdPerTicket: 0.25 };
     return `<form id="review-settings-form" action="/api/review/settings" method="post"><h2>Independent code review</h2><p>After a worker changes project files and Peyton's checks pass, a separate reviewer reads the change against the acceptance criteria before the phase counts. Requested changes go back to the worker up to two times.</p><div class="checkbox"><input id="review-enabled" name="enabled" type="checkbox" ${review.enabled ? 'checked' : ''}><label for="review-enabled">Review changed work before it counts</label></div><div class="field"><label for="review-provider">Reviewer</label><select id="review-provider" name="provider"><option value="auto" ${review.provider === 'auto' ? 'selected' : ''}>DeepSeek when connected and within allowance, otherwise read-only Codex</option><option value="deepseek" ${review.provider === 'deepseek' ? 'selected' : ''}>DeepSeek only</option><option value="codex" ${review.provider === 'codex' ? 'selected' : ''}>Read-only Codex only · no API cost</option></select></div><div class="field"><label for="review-allowance">Automatic DeepSeek review allowance per ticket · USD</label><input id="review-allowance" name="deepseekMaxUsdPerTicket" type="number" min="0" max="5" step="0.01" value="${escape(review.deepseekMaxUsdPerTicket)}" aria-describedby="review-allowance-help"><p id="review-allowance-help" class="hint">Reviews within this allowance run without a separate approval, using confirmed prices above. Set $0 to never pay for reviews.</p></div><button class="button" type="submit" ${state.data.active ? 'disabled' : ''}>Save review settings</button></form>`;
   }
   function spendingView() {
-    const rates = state.data.billingRates ?? [], pricing=modelPriceStatus(state.data), rows = [...rates, { model: rates.some(rate=>rate.model===pricing.model)?'':pricing.model||'', inputUsd: '', outputUsd: '' }];
-    return `<p class="eyebrow">SPENDING CONTROLS</p><h1 id="page-title" tabindex="-1">Keep paid work within reach</h1>${usageMarkup(state.data.aiUsage?.[state.workspace],state.data.projects,escape)}${benchmarkMarkup(state.data.benchmarks?.[state.workspace],escape)}${budgetCopy}${pricing.status!=='confirmed'?`<p class="notice" role="status">${escape(pricing.model||'Selected DeepSeek model')}: ${pricing.status==='missing'?'no confirmed price is saved':'the saved price needs confirmation'}. Confirm the current input and output prices below, then return to the ticket. Saving prices does not start or approve a paid call.</p>`:''}<p>Paid API budgets start at $0. Set a ticket budget from the ticket, then explicitly approve each DeepSeek phase. The only exception is independent code review within the per-ticket review allowance below. No automatic provider fallback is used for work phases.</p><p><a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener noreferrer">Check DeepSeek’s current prices</a>. Use the highest applicable input cache-miss and output rates to avoid relying on discounts. Prices must match the exact model ID configured in Connections or selected for the run. Confirm current prices before saving.</p><form id="billing-rates-form" action="/api/billing/rates" method="post"><h2>DeepSeek model prices · USD per million tokens</h2>${rows.map((rate, index) => `<fieldset class="assignment-fieldset" data-rate-row><legend>Model price ${index + 1}</legend><div class="field"><label for="price-model-${index}">Model ID</label><input id="price-model-${index}" name="model-${index}" value="${escape(rate.model)}" placeholder="deepseek-flash" maxlength="100"></div><div class="form-grid"><div class="field"><label for="price-input-${index}">Input cache-miss price</label><input id="price-input-${index}" name="input-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.inputUsd)}"></div><div class="field"><label for="price-output-${index}">Output price</label><input id="price-output-${index}" name="output-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.outputUsd)}"></div></div>${rate.confirmedAt ? `<p class="hint">Confirmed ${escape(new Date(rate.confirmedAt).toLocaleString())} · expires after 30 days. Clear the model ID to remove this price.</p>` : ''}<div class="field"><label for="price-cache-${index}">Cached input price · optional</label><input id="price-cache-${index}" name="cache-${index}" type="number" min="0" max="10000" step="0.000001" value="${escape(rate.cacheInputUsd??'')}"><p class="hint">Leave blank to keep a conservative input-price estimate. Reservations always use the full input price.</p></div></fieldset>`).join('')}<div class="checkbox"><input id="confirm-prices" type="checkbox" required><label for="confirm-prices">I checked these prices against the provider’s current pricing.</label></div><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save confirmed prices</button></form>${reviewMarkup()}<h2>Ticket usage · ${state.workspace === 'work' ? 'Work' : 'Personal'}</h2>${here(state.data.tickets).map(ticket => `<article class="panel"><button class="text-button" data-action="ticket" data-id="${ticket.id}">${escape(ticket.title)}</button><p>${usd(state.data.spending?.[ticket.id]?.spentUsd)} recorded / reserved of ${usd(ticket.budgetUsd)} estimated API budget</p></article>`).join('') || '<p class="hint">No tickets in this workspace.</p>'}`;
+    const rates = state.data.billingRates ?? [],
+      pricing = modelPriceStatus(state.data),
+      rows = [
+        ...rates,
+        {
+          model: rates.some(rate => rate.model === pricing.model) ? '' : pricing.model || '',
+          inputUsd: '',
+          outputUsd: ''
+        }
+      ];
+    return `<p class="eyebrow">SPENDING CONTROLS</p><h1 id="page-title" tabindex="-1">Keep paid work within reach</h1>${usageMarkup(state.data.aiUsage?.[state.workspace], state.data.projects, escape)}${benchmarkMarkup(state.data.benchmarks?.[state.workspace], escape)}${budgetCopy}${pricing.status !== 'confirmed' ? `<p class="notice" role="status">${escape(pricing.model || 'Selected DeepSeek model')}: ${pricing.status === 'missing' ? 'no confirmed price is saved' : 'the saved price needs confirmation'}. Confirm the current input and output prices below, then return to the ticket. Saving prices does not start or approve a paid call.</p>` : ''}<p>Paid API budgets start at $0. Set a ticket budget from the ticket, then explicitly approve each DeepSeek phase. The only exception is independent code review within the per-ticket review allowance below. No automatic provider fallback is used for work phases.</p><p><a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener noreferrer">Check DeepSeek’s current prices</a>. Use the highest applicable input cache-miss and output rates to avoid relying on discounts. Prices must match the exact model ID configured in Connections or selected for the run. Confirm current prices before saving.</p><form id="billing-rates-form" action="/api/billing/rates" method="post"><h2>DeepSeek model prices · USD per million tokens</h2>${rows.map((rate, index) => `<fieldset class="assignment-fieldset" data-rate-row><legend>Model price ${index + 1}</legend><div class="field"><label for="price-model-${index}">Model ID</label><input id="price-model-${index}" name="model-${index}" value="${escape(rate.model)}" placeholder="deepseek-flash" maxlength="100"></div><div class="form-grid"><div class="field"><label for="price-input-${index}">Input cache-miss price</label><input id="price-input-${index}" name="input-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.inputUsd)}"></div><div class="field"><label for="price-output-${index}">Output price</label><input id="price-output-${index}" name="output-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.outputUsd)}"></div></div>${rate.confirmedAt ? `<p class="hint">Confirmed ${escape(new Date(rate.confirmedAt).toLocaleString())} · expires after 30 days. Clear the model ID to remove this price.</p>` : ''}<div class="field"><label for="price-cache-${index}">Cached input price · optional</label><input id="price-cache-${index}" name="cache-${index}" type="number" min="0" max="10000" step="0.000001" value="${escape(rate.cacheInputUsd ?? '')}"><p class="hint">Leave blank to keep a conservative input-price estimate. Reservations always use the full input price.</p></div></fieldset>`).join('')}<div class="checkbox"><input id="confirm-prices" type="checkbox" required><label for="confirm-prices">I checked these prices against the provider’s current pricing.</label></div><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save confirmed prices</button></form>${reviewMarkup()}<h2>Ticket usage · ${state.workspace === 'work' ? 'Work' : 'Personal'}</h2>${
+      here(state.data.tickets)
+        .map(
+          ticket =>
+            `<article class="panel"><button class="text-button" data-action="ticket" data-id="${ticket.id}">${escape(ticket.title)}</button><p>${usd(state.data.spending?.[ticket.id]?.spentUsd)} recorded / reserved of ${usd(ticket.budgetUsd)} estimated API budget</p></article>`
+        )
+        .join('') || '<p class="hint">No tickets in this workspace.</p>'
+    }`;
   }
   function updatesView() {
     const updates = here(state.data.notifications ?? []).toReversed();
     const supported = 'Notification' in window && window.isSecureContext;
-    const enabled = localStorage.getItem('peyton-desktop-alerts') === 'on' && supported && Notification.permission === 'granted';
+    const enabled =
+      localStorage.getItem('peyton-desktop-alerts') === 'on' && supported && Notification.permission === 'granted';
     return `<p class="eyebrow">UPDATES</p><h1 id="page-title" tabindex="-1">Know when you’re needed</h1><p>Questions, stopped work, paid approvals, and completed phases stay here until you review them.</p><div class="actions">${supported ? `<button class="button" data-action="desktop-${enabled ? 'disable' : 'enable'}">${enabled ? 'Turn off desktop alerts' : 'Enable desktop alerts'}</button>` : ''}<button class="button" data-action="updates-read">Mark these updates read</button></div><p class="hint">${enabled ? 'Desktop alerts enabled.' : supported ? 'Desktop alerts are off or awaiting browser permission.' : 'This browser or connection does not support desktop notifications.'} Keep a Peyton tab open for desktop alerts. Notifications contain a generic workspace message; ticket details stay in Peyton. Remote browsers may need HTTPS. Missed events remain in this inbox.</p>${updates.length ? `<div class="row-list">${updates.map(update => `<article class="queue-entry"><span class="badge neutral">${update.readAt ? 'Read' : 'Unread'} · ${escape(new Date(update.createdAt).toLocaleString())}</span><h2>${escape(update.title)}</h2><p class="prewrap">${escape(update.message)}</p><button class="button" data-action="open-update" data-id="${update.id}">Open update</button>${!update.readAt ? `<button class="text-button" data-action="update-read" data-id="${update.id}">Mark read</button>` : ''}</article>`).join('')}</div>` : '<div class="empty-state"><h2>No updates yet.</h2><p>Completed work and anything needing your attention will appear here.</p></div>'}`;
   }
   function queueDialog(key) {
     const ticket = state.data.tickets.find(t => t.id === key);
-    openDialog('queue-ticket', key, `Queue: ${ticket.title}`, `<form id="queue-form" action="/api/queue" method="post"><fieldset><legend>How far should Peyton continue?</legend><div class="checkbox"><input id="queue-one" type="radio" name="mode" value="one"><label for="queue-one">Run the next phase only</label></div><div class="checkbox"><input id="queue-continue" type="radio" name="mode" value="continue" checked><label for="queue-continue">Continue through the assigned phases</label></div></fieldset><ol>${ticket.phases.filter(phase => phase.status !== 'completed').map(phase => `<li>${escape(phase.name)} · ${escape(phase.assignment?.provider ?? ticket.provider ?? 'manual')}${phase.assignment?.model ? ` · ${escape(phase.assignment.model)}` : ''}</li>`).join('')}</ol><p class="notice">Uses the saved phase assignments. Save ticket and plan changes first. Questions, errors, manual phases and paid approvals pause this ticket. Final deliverables always await your acceptance.</p>${fileAccessFields(state.data.projects.find(p => p.id === ticket.projectId), 'queue-access')}<p class="hint">The queue runs on this Mac while Peyton is running, even if you close the browser. Restarting Peyton requires explicit resumption.</p><button class="button primary" type="submit">Add ticket to queue</button></form>`);
+    openDialog(
+      'queue-ticket',
+      key,
+      `Queue: ${ticket.title}`,
+      `<form id="queue-form" action="/api/queue" method="post"><fieldset><legend>How far should Peyton continue?</legend><div class="checkbox"><input id="queue-one" type="radio" name="mode" value="one"><label for="queue-one">Run the next phase only</label></div><div class="checkbox"><input id="queue-continue" type="radio" name="mode" value="continue" checked><label for="queue-continue">Continue through the assigned phases</label></div></fieldset><ol>${ticket.phases
+        .filter(phase => phase.status !== 'completed')
+        .map(
+          phase =>
+            `<li>${escape(phase.name)} · ${escape(phase.assignment?.provider ?? ticket.provider ?? 'manual')}${phase.assignment?.model ? ` · ${escape(phase.assignment.model)}` : ''}</li>`
+        )
+        .join(
+          ''
+        )}</ol><p class="notice">Uses the saved phase assignments. Save ticket and plan changes first. Questions, errors, manual phases and paid approvals pause this ticket. Final deliverables always await your acceptance.</p>${fileAccessFields(
+        state.data.projects.find(p => p.id === ticket.projectId),
+        'queue-access'
+      )}<p class="hint">The queue runs on this Mac while Peyton is running, even if you close the browser. Restarting Peyton requires explicit resumption.</p><button class="button primary" type="submit">Add ticket to queue</button></form>`
+    );
   }
   function approvalBody(quote) {
     return `<p>Conservative reservation for this call: <strong>${usd(quote.reservationUsd)}</strong>. Available estimated API budget: ${usd(quote.remainingUsd)}.</p><p>Model: ${escape(quote.model)} · maximum ${quote.maxOutputTokens} output tokens.</p>${budgetCopy}<p class="notice">This approval is for this phase and current request only. Changes to the request, price or budget require a fresh approval.</p><div class="checkbox"><input id="approve-paid" name="approvePaid" type="checkbox" required><label for="approve-paid">Approve this paid DeepSeek call up to the displayed estimated reservation.</label></div><button class="button primary" type="submit" ${quote.affordable ? '' : 'disabled'}>Approve & start paid phase</button>${!quote.affordable ? '<p class="error">Increase the ticket API budget before approving.</p>' : ''}`;
@@ -71,52 +172,169 @@ export function createAutomationUI({ state, $, escape, api, openDialog, refresh,
     if (action === 'queue-ticket') queueDialog(key);
     else if (action === 'ticket-budget') {
       const ticket = state.data.tickets.find(t => t.id === key);
-      openDialog('budget', key, `API budget: ${ticket.title}`, `<form id="budget-form"><div class="field"><label for="ticket-budget">Estimated API budget · USD</label><input id="ticket-budget" name="budgetUsd" type="number" min="0" max="10000" step="0.000001" value="${escape(ticket.budgetUsd ?? 0)}" required></div>${budgetCopy}<button class="button primary" type="submit">Save API budget</button></form>`);
-    } else if (action === 'spending') { modal.close(); state.view = 'spending'; renderApp(); }
-    else if (action === 'queue-toggle') { await api('/api/queue/settings', { paused: !state.data.queueSettings?.paused }); await refresh(); }
-    else if (action === 'queue-resume') {
-      const job = state.data.queue.find(job => job.id === key), ticket = state.data.tickets.find(t => t.id === job.ticketId);
-      openDialog('queue-resume', key, `Resume: ${ticket?.title ?? 'queued ticket'}`, `<form id="queue-resume-form"><p>Resume using the ticket’s current requirements, project context and saved phase assignments.</p><p class="notice">${escape(job.reason)}</p><p>Mode: ${job.mode === 'continue' ? 'Continue through assigned phases' : 'One phase only'}. Folder access: ${job.accessMode === 'inherit' ? 'inherit current project setting' : job.accessMode ?? (job.allowEdits ? 'read-write' : 'read-only')}.</p><button class="button primary" type="submit">Resume with current plan</button></form>`);
-    } else if (['queue-pause', 'queue-cancel'].includes(action)) { await api(`/api/queue/${key}/${action.slice(6)}`, {}); await refresh(); if (modal.open && state.dialog.kind === 'ticket') ticketDialog(state.dialog.key); }
-    else if (action === 'queue-approve') {
+      openDialog(
+        'budget',
+        key,
+        `API budget: ${ticket.title}`,
+        `<form id="budget-form"><div class="field"><label for="ticket-budget">Estimated API budget · USD</label><input id="ticket-budget" name="budgetUsd" type="number" min="0" max="10000" step="0.000001" value="${escape(ticket.budgetUsd ?? 0)}" required></div>${budgetCopy}<button class="button primary" type="submit">Save API budget</button></form>`
+      );
+    } else if (action === 'spending') {
+      modal.close();
+      state.view = 'spending';
+      renderApp();
+    } else if (action === 'queue-toggle') {
+      await api('/api/queue/settings', { paused: !state.data.queueSettings?.paused });
+      await refresh();
+    } else if (action === 'queue-resume') {
+      const job = state.data.queue.find(job => job.id === key),
+        ticket = state.data.tickets.find(t => t.id === job.ticketId);
+      openDialog(
+        'queue-resume',
+        key,
+        `Resume: ${ticket?.title ?? 'queued ticket'}`,
+        `<form id="queue-resume-form"><p>Resume using the ticket’s current requirements, project context and saved phase assignments.</p><p class="notice">${escape(job.reason)}</p><p>Mode: ${job.mode === 'continue' ? 'Continue through assigned phases' : 'One phase only'}. Folder access: ${job.accessMode === 'inherit' ? 'inherit current project setting' : (job.accessMode ?? (job.allowEdits ? 'read-write' : 'read-only'))}.</p><button class="button primary" type="submit">Resume with current plan</button></form>`
+      );
+    } else if (['queue-pause', 'queue-cancel'].includes(action)) {
+      await api(`/api/queue/${key}/${action.slice(6)}`, {});
+      await refresh();
+      if (modal.open && state.dialog.kind === 'ticket') ticketDialog(state.dialog.key);
+    } else if (action === 'queue-approve') {
       approval = { key, quote: await api(`/api/queue/${key}/estimate`, {}) };
-      openDialog('queue-approve', key, 'Review paid phase', `<form id="queue-approval-form">${approvalBody(approval.quote)}</form>`);
-    } else if (action === 'updates-read' || action === 'update-read') { await api('/api/notifications/read', { ids: action === 'update-read' ? [key] : here(state.data.notifications ?? []).filter(u => !u.readAt).map(u => u.id).slice(0, 1000) }); await refresh(); }
-    else if (action === 'open-update') {
+      openDialog(
+        'queue-approve',
+        key,
+        'Review paid phase',
+        `<form id="queue-approval-form">${approvalBody(approval.quote)}</form>`
+      );
+    } else if (action === 'updates-read' || action === 'update-read') {
+      await api('/api/notifications/read', {
+        ids:
+          action === 'update-read'
+            ? [key]
+            : here(state.data.notifications ?? [])
+                .filter(u => !u.readAt)
+                .map(u => u.id)
+                .slice(0, 1000)
+      });
+      await refresh();
+    } else if (action === 'open-update') {
       const update = state.data.notifications.find(u => u.id === key);
-      await api('/api/notifications/read', { ids: [key] }); await refresh();
-      state.workspace = update.workspace; localStorage.setItem('peyton-space', update.workspace); state.projectId = ''; renderApp();
+      await api('/api/notifications/read', { ids: [key] });
+      await refresh();
+      state.workspace = update.workspace;
+      localStorage.setItem('peyton-space', update.workspace);
+      state.projectId = '';
+      renderApp();
       if (update.ticketId && state.data.tickets.some(t => t.id === update.ticketId)) ticketDialog(update.ticketId);
       else if (update.runId && state.data.runs.some(r => r.id === update.runId)) runDialog(update.runId);
       else notify('This work is in Trash. Restore it there to open its details.');
     } else if (action === 'desktop-enable') {
-      if (!('Notification' in window) || !window.isSecureContext) { notify('Desktop alerts are unavailable here. Updates are still saved in Peyton.'); return true; }
+      if (!('Notification' in window) || !window.isSecureContext) {
+        notify('Desktop alerts are unavailable here. Updates are still saved in Peyton.');
+        return true;
+      }
       const permission = await Notification.requestPermission();
       localStorage.setItem('peyton-desktop-alerts', permission === 'granted' ? 'on' : 'off');
-      renderApp(); notify(permission === 'granted' ? 'Desktop alerts enabled for this browser.' : 'Desktop alerts were not enabled. Updates remain in Peyton.');
-    } else if (action === 'desktop-disable') { localStorage.setItem('peyton-desktop-alerts', 'off'); renderApp(); }
-    else return false;
+      renderApp();
+      notify(
+        permission === 'granted'
+          ? 'Desktop alerts enabled for this browser.'
+          : 'Desktop alerts were not enabled. Updates remain in Peyton.'
+      );
+    } else if (action === 'desktop-disable') {
+      localStorage.setItem('peyton-desktop-alerts', 'off');
+      renderApp();
+    } else return false;
     return true;
   }
   async function handleSubmit(form, values, dialog) {
     if (form.id === 'execute-form') {
-      await api('/api/queue',{ticketId:dialog.key,mode:values.mode ?? 'continue',provider:values.provider,model:values.model,effort:values.effort,accessMode:values.accessMode ?? 'inherit'});
-      await refresh();ticketDialog(dialog.key);notify(values.mode==='one'?'Next phase queued. It will pause afterward.':'Ticket queued. Peyton will continue through assigned phases unless it needs your input or approval.');
+      await api('/api/queue', {
+        ticketId: dialog.key,
+        mode: values.mode ?? 'continue',
+        provider: values.provider,
+        model: values.model,
+        effort: values.effort,
+        accessMode: values.accessMode ?? 'inherit'
+      });
+      await refresh();
+      ticketDialog(dialog.key);
+      notify(
+        values.mode === 'one'
+          ? 'Next phase queued. It will pause afterward.'
+          : 'Ticket queued. Peyton will continue through assigned phases unless it needs your input or approval.'
+      );
     } else if (form.id === 'queue-form') {
-      await api('/api/queue', { ticketId: dialog.key, mode: values.mode, accessMode: values.accessMode ?? 'inherit' }); modal.close(); state.view = 'queue'; await refresh(); notify('Ticket added to queue.');
-    } else if (form.id === 'budget-form') { await api(`/api/tickets/${dialog.key}/budget`, { budgetUsd: Number(values.budgetUsd) }); await refresh(); ticketDialog(dialog.key); }
-    else if (form.id === 'review-settings-form') { await api('/api/review/settings', { enabled: values.enabled === 'on', provider: values.provider, deepseekMaxUsdPerTicket: Number(values.deepseekMaxUsdPerTicket) }); await refresh(); notify('Review settings saved.'); }
-    else if (form.id === 'billing-rates-form') {
-      const rates = [...form.querySelectorAll('[data-rate-row]')].map((row, i) => ({ model: values[`model-${i}`]?.trim(), inputUsd: Number(values[`input-${i}`]), outputUsd: Number(values[`output-${i}`]),...(values[`cache-${i}`]?.trim()?{cacheInputUsd:Number(values[`cache-${i}`])}:{}) })).filter(rate => rate.model);
-      await api('/api/billing/rates', { rates }); await refresh(); notify('Prices confirmed for 30 days.');
-    } else if (form.id === 'queue-resume-form') { await api(`/api/queue/${dialog.key}/resume`, {}); modal.close(); state.view = 'queue'; await refresh(); }
-    else if (form.id === 'queue-approval-form') { await api(`/api/queue/${approval.key}/approve`, { approvePaid: values.approvePaid === 'on', maxUsd: approval.quote.reservationUsd, quoteKey: approval.quote.quoteKey, expectedUpdatedAt: approval.quote.expectedUpdatedAt }); modal.close(); state.view = 'queue'; await refresh(); }
-    else if (form.id === 'paid-run-form') {
-      const run = await api('/api/runs', { ...pendingPaid.input, approvePaid: values.approvePaid === 'on', approvedMaxUsd: pendingPaid.quote.reservationUsd, quoteKey: pendingPaid.quote.quoteKey }); pendingPaid = null; await refresh(); runDialog(run.id);
+      await api('/api/queue', { ticketId: dialog.key, mode: values.mode, accessMode: values.accessMode ?? 'inherit' });
+      modal.close();
+      state.view = 'queue';
+      await refresh();
+      notify('Ticket added to queue.');
+    } else if (form.id === 'budget-form') {
+      await api(`/api/tickets/${dialog.key}/budget`, { budgetUsd: Number(values.budgetUsd) });
+      await refresh();
+      ticketDialog(dialog.key);
+    } else if (form.id === 'review-settings-form') {
+      await api('/api/review/settings', {
+        enabled: values.enabled === 'on',
+        provider: values.provider,
+        deepseekMaxUsdPerTicket: Number(values.deepseekMaxUsdPerTicket)
+      });
+      await refresh();
+      notify('Review settings saved.');
+    } else if (form.id === 'billing-rates-form') {
+      const rates = [...form.querySelectorAll('[data-rate-row]')]
+        .map((row, i) => ({
+          model: values[`model-${i}`]?.trim(),
+          inputUsd: Number(values[`input-${i}`]),
+          outputUsd: Number(values[`output-${i}`]),
+          ...(values[`cache-${i}`]?.trim() ? { cacheInputUsd: Number(values[`cache-${i}`]) } : {})
+        }))
+        .filter(rate => rate.model);
+      await api('/api/billing/rates', { rates });
+      await refresh();
+      notify('Prices confirmed for 30 days.');
+    } else if (form.id === 'queue-resume-form') {
+      await api(`/api/queue/${dialog.key}/resume`, {});
+      modal.close();
+      state.view = 'queue';
+      await refresh();
+    } else if (form.id === 'queue-approval-form') {
+      await api(`/api/queue/${approval.key}/approve`, {
+        approvePaid: values.approvePaid === 'on',
+        maxUsd: approval.quote.reservationUsd,
+        quoteKey: approval.quote.quoteKey,
+        expectedUpdatedAt: approval.quote.expectedUpdatedAt
+      });
+      modal.close();
+      state.view = 'queue';
+      await refresh();
+    } else if (form.id === 'paid-run-form') {
+      const run = await api('/api/runs', {
+        ...pendingPaid.input,
+        approvePaid: values.approvePaid === 'on',
+        approvedMaxUsd: pendingPaid.quote.reservationUsd,
+        quoteKey: pendingPaid.quote.quoteKey
+      });
+      pendingPaid = null;
+      await refresh();
+      runDialog(run.id);
     } else if (['scope-form', 'decision-form'].includes(form.id) && values.provider === 'deepseek') {
-      const input = { ...values, type: form.id === 'scope-form' ? 'scope' : form.id === 'decision-form' ? 'decision' : 'execute', ...(dialog.kind === 'ticket' ? { ticketId: dialog.key } : {}), allowEdits: false, paidLimitUsd: Number(values.paidLimitUsd ?? 0) };
-      const quote = await api('/api/runs/quote', input); pendingPaid = { input, quote };
-      openDialog('paid-run', dialog.key, 'Review paid DeepSeek call', `<form id="paid-run-form">${approvalBody(quote)}</form>`);
+      const input = {
+        ...values,
+        type: form.id === 'scope-form' ? 'scope' : form.id === 'decision-form' ? 'decision' : 'execute',
+        ...(dialog.kind === 'ticket' ? { ticketId: dialog.key } : {}),
+        allowEdits: false,
+        paidLimitUsd: Number(values.paidLimitUsd ?? 0)
+      };
+      const quote = await api('/api/runs/quote', input);
+      pendingPaid = { input, quote };
+      openDialog(
+        'paid-run',
+        dialog.key,
+        'Review paid DeepSeek call',
+        `<form id="paid-run-form">${approvalBody(quote)}</form>`
+      );
     } else return false;
     return true;
   }
@@ -126,8 +344,14 @@ export function createAutomationUI({ state, $, escape, api, openDialog, refresh,
     initialPoll = false;
     for (const update of updates) seen.add(update.id);
     localStorage.setItem('peyton-updates-seen', JSON.stringify([...seen].slice(-2000)));
-    deliverDesktopUpdates(fresh, { enabled: localStorage.getItem('peyton-desktop-alerts') === 'on', NotificationImpl: 'Notification' in window ? Notification : null,
-      onOpen: key => { window.focus(); handleAction('open-update', key).catch(error => notify(error.message)); } });
+    deliverDesktopUpdates(fresh, {
+      enabled: localStorage.getItem('peyton-desktop-alerts') === 'on',
+      NotificationImpl: 'Notification' in window ? Notification : null,
+      onOpen: key => {
+        window.focus();
+        handleAction('open-update', key).catch(error => notify(error.message));
+      }
+    });
   }
   return { ticketSummary, questionHandoff, queueView, spendingView, updatesView, handleAction, handleSubmit, onPoll };
 }
