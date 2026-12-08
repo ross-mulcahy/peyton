@@ -11,17 +11,39 @@ export async function startDesktopServer({ dataDir, port = 4310, environmentFile
   if (environmentFile && existsSync(environmentFile)) process.loadEnvFile(environmentFile);
   const app = createApp({ ...options, dataDir: resolve(dataDir) });
   try {
-    await new Promise((accept, reject) => { app.server.once('error', reject); app.server.listen(port, '127.0.0.1', accept); });
-  } catch (error) { await app.close(); throw error; }
+    await new Promise((accept, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(port, '127.0.0.1', accept);
+    });
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
   return app;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const value = name => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
+  const value = name => {
+    const i = args.indexOf(name);
+    return i < 0 ? undefined : args[i + 1];
+  };
   try {
-    const app = await startDesktopServer({ dataDir: value('--data-dir'), port: Number(value('--port') ?? 4310), environmentFile: value('--environment-file') });
+    const app = await startDesktopServer({
+      dataDir: value('--data-dir'),
+      port: Number(value('--port') ?? 4310),
+      environmentFile: value('--environment-file')
+    });
     console.log('Peyton desktop service ready.');
     let stopping = false;
-    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { if (!stopping) { stopping = true; await app.close(); } });
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+    for (const signal of ['SIGINT', 'SIGTERM'])
+      process.on(signal, async () => {
+        if (!stopping) {
+          stopping = true;
+          await app.close();
+        }
+      });
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

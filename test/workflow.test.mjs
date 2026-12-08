@@ -10,23 +10,53 @@ import { createStore, id, now } from '../lib/store.mjs';
 import { validateResult, buildPrompt, normalizeModels, parseBundledCatalog } from '../lib/workers.mjs';
 import { providerIssue } from '../public/run-status.js';
 
-const completed = { outcome: 'completed', summary: 'A completed test phase with supporting evidence.', deliverables: ['A concrete text deliverable.'], questions: [] };
+const completed = {
+  outcome: 'completed',
+  summary: 'A completed test phase with supporting evidence.',
+  deliverables: ['A concrete text deliverable.'],
+  questions: []
+};
 const testModels = [
   { model: 'model-a', name: 'Model A', isDefault: true, defaultEffort: 'low', efforts: ['low', 'high'] },
   { model: 'model-b', name: 'Model B', isDefault: false, defaultEffort: 'high', efforts: ['low', 'high'] }
 ];
 async function fixture(t, worker = async () => completed, overrides = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'peyton-test-'));
-  const app = createApp({ dataDir: directory, checkCodex: async () => ({ available: true, message: 'Test adapter' }), getModels: async () => testModels, workers: { codex: args => args.run.type === 'decision' ? assessment() : worker(args), deepseek: args => args.run.type === 'decision' ? assessment() : worker(args) }, ...overrides });
+  const app = createApp({
+    dataDir: directory,
+    checkCodex: async () => ({ available: true, message: 'Test adapter' }),
+    getModels: async () => testModels,
+    workers: {
+      codex: args => (args.run.type === 'decision' ? assessment() : worker(args)),
+      deepseek: args => (args.run.type === 'decision' ? assessment() : worker(args))
+    },
+    ...overrides
+  });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   const state = await (await fetch(`${origin}/api/state`)).json();
   const request = async (path, body, method = 'POST', headers = {}) => {
-    const response = await fetch(origin + path, { method, headers: body === undefined ? headers : { 'Content-Type': 'application/json', 'X-Peyton-Token': state.csrf, ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const response = await fetch(origin + path, {
+      method,
+      headers:
+        body === undefined ? headers : { 'Content-Type': 'application/json', 'X-Peyton-Token': state.csrf, ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    });
     return { status: response.status, data: await response.json() };
   };
-  const project = (await request('/api/projects', { name: 'Test project', workspace: 'work', brief: 'Only use this project context.' })).data;
-  const ticket = async (overrides = {}) => (await request('/api/tickets', { projectId: project.id, title: 'Test task', requirements: 'Produce a document.', acceptance: 'A reviewed document exists.', ...overrides })).data;
+  const project = (
+    await request('/api/projects', { name: 'Test project', workspace: 'work', brief: 'Only use this project context.' })
+  ).data;
+  const ticket = async (overrides = {}) =>
+    (
+      await request('/api/tickets', {
+        projectId: project.id,
+        title: 'Test task',
+        requirements: 'Produce a document.',
+        acceptance: 'A reviewed document exists.',
+        ...overrides
+      })
+    ).data;
   const wait = async runId => {
     for (let i = 0; i < 200; i++) {
       const { data } = await request('/api/state', undefined, 'GET');
@@ -36,7 +66,10 @@ async function fixture(t, worker = async () => completed, overrides = {}) {
     }
     throw new Error('Test worker did not finish.');
   };
-  t.after(async () => { await app.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(async () => {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
   return { app, request, ticket, project, wait, origin, directory };
 }
 
@@ -56,11 +89,24 @@ test('phase execution, human acceptance, persistence, and locked requirements af
   }
   assert.equal(f.app.store.get('tickets', ticket.id).status, 'review');
   const current = f.app.store.get('tickets', ticket.id);
-  assert.equal((await f.request(`/api/tickets/${ticket.id}/review`, { decision: 'accept', revision: current.revision, expectedUpdatedAt: current.updatedAt })).data.status, 'done');
+  assert.equal(
+    (
+      await f.request(`/api/tickets/${ticket.id}/review`, {
+        decision: 'accept',
+        revision: current.revision,
+        expectedUpdatedAt: current.updatedAt
+      })
+    ).data.status,
+    'done'
+  );
   const secondConnection = createStore(f.directory);
   assert.equal(secondConnection.get('tickets', ticket.id).status, 'done');
   secondConnection.close();
-  const updated = await f.request(`/api/tickets/${ticket.id}`, { requirements: 'Produce a different document.' }, 'PATCH');
+  const updated = await f.request(
+    `/api/tickets/${ticket.id}`,
+    { requirements: 'Produce a different document.' },
+    'PATCH'
+  );
   assert.equal(updated.status, 409);
   assert.equal(f.app.store.get('tickets', ticket.id).revision, 1);
   assert.equal(f.app.store.get('tickets', ticket.id).baseline.requirements, ticket.requirements);
@@ -88,14 +134,22 @@ test('questions stay in ticket, block reruns, and answers reach the next worker'
 });
 
 test('scoping produces editable drafts, imports atomically and only once', async t => {
-  const f = await fixture(t, async () => ({ summary: 'A focused plan.', tickets: [{ title: 'Draft task', requirements: 'Original scope', acceptance: 'Observable result', phases: ['Draft'] }] }));
-  const run = (await f.request('/api/runs', { type: 'scope', projectId: f.project.id, brief: 'Plan an outcome.' })).data;
+  const f = await fixture(t, async () => ({
+    summary: 'A focused plan.',
+    tickets: [
+      { title: 'Draft task', requirements: 'Original scope', acceptance: 'Observable result', phases: ['Draft'] }
+    ]
+  }));
+  const run = (await f.request('/api/runs', { type: 'scope', projectId: f.project.id, brief: 'Plan an outcome.' }))
+    .data;
   await f.wait(run.id);
   assert.equal(f.app.store.all('tickets').length, 0);
   const invalid = await f.request(`/api/runs/${run.id}/import`, { tickets: [{ title: 'Bad', phases: [] }] });
   assert.equal(invalid.status, 400);
   assert.equal(f.app.store.all('tickets').length, 0);
-  const edits = [{ title: 'Edited draft', requirements: 'Refined scope', acceptance: 'A clear result', phases: ['Draft', 'Review'] }];
+  const edits = [
+    { title: 'Edited draft', requirements: 'Refined scope', acceptance: 'A clear result', phases: ['Draft', 'Review'] }
+  ];
   const imported = await f.request(`/api/runs/${run.id}/import`, { tickets: edits });
   assert.equal(imported.status, 200);
   assert.equal(imported.data.tickets[0].title, 'Edited draft');
@@ -105,15 +159,25 @@ test('scoping produces editable drafts, imports atomically and only once', async
 });
 
 test('concurrent starts are serialized, running specifications are locked, cancellation is recorded', async t => {
-  const f = await fixture(t, ({ signal }) => new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(new Error('Cancelled'));
-    signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true });
-  }));
+  const f = await fixture(
+    t,
+    ({ signal }) =>
+      new Promise((resolve, reject) => {
+        if (signal.aborted) return reject(new Error('Cancelled'));
+        signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true });
+      })
+  );
   const ticket = await f.ticket();
-  const starts = await Promise.all([f.request('/api/runs', { type: 'execute', ticketId: ticket.id }), f.request('/api/runs', { type: 'execute', ticketId: ticket.id })]);
+  const starts = await Promise.all([
+    f.request('/api/runs', { type: 'execute', ticketId: ticket.id }),
+    f.request('/api/runs', { type: 'execute', ticketId: ticket.id })
+  ]);
   assert.deepEqual(starts.map(r => r.status).sort(), [200, 409]);
   const run = starts.find(r => r.status === 200).data;
-  assert.equal((await f.request(`/api/tickets/${ticket.id}`, { requirements: 'Changed mid-run' }, 'PATCH')).status, 409);
+  assert.equal(
+    (await f.request(`/api/tickets/${ticket.id}`, { requirements: 'Changed mid-run' }, 'PATCH')).status,
+    409
+  );
   assert.equal((await f.request(`/api/runs/${run.id}/cancel`, {})).status, 200);
   const finished = await f.wait(run.id);
   assert.equal(finished.run.status, 'cancelled');
@@ -123,17 +187,28 @@ test('concurrent starts are serialized, running specifications are locked, cance
 
 test('CSRF, cross-origin requests, hostile hosts, traversal, and invalid data are rejected', async t => {
   const f = await fixture(t);
-  assert.equal((await f.request('/api/projects', { name: 'Bad', workspace: 'work' }, 'POST', { 'X-Peyton-Token': 'wrong' })).status, 403);
+  assert.equal(
+    (await f.request('/api/projects', { name: 'Bad', workspace: 'work' }, 'POST', { 'X-Peyton-Token': 'wrong' }))
+      .status,
+    403
+  );
   assert.equal((await f.request('/api/state', undefined, 'GET', { Origin: 'https://other.example' })).status, 403);
   const hostileStatus = await new Promise((resolve, reject) => {
-    http.get(`${f.origin}/api/state`, { headers: { Host: 'attacker.example' } }, response => { response.resume(); resolve(response.statusCode); }).on('error', reject);
+    http
+      .get(`${f.origin}/api/state`, { headers: { Host: 'attacker.example' } }, response => {
+        response.resume();
+        resolve(response.statusCode);
+      })
+      .on('error', reject);
   });
   assert.equal(hostileStatus, 403);
   assert.equal((await f.request('/api/projects', { name: '', workspace: 'work' })).status, 400);
   assert.equal((await f.request('/api/projects', { name: 'Test', workspace: 'other' })).status, 400);
   assert.equal((await fetch(f.origin + '/data/peyton.sqlite')).status, 404);
   assert.equal((await fetch(f.origin + '/%2e%2e/.env')).status, 404);
-  const privateProject = (await f.request('/api/projects', { name: 'Personal', workspace: 'personal', brief: 'PRIVATE PERSONAL CONTEXT' })).data;
+  const privateProject = (
+    await f.request('/api/projects', { name: 'Personal', workspace: 'personal', brief: 'PRIVATE PERSONAL CONTEXT' })
+  ).data;
   const workTicket = await f.ticket();
   const run = (await f.request('/api/runs', { type: 'execute', ticketId: workTicket.id })).data;
   await f.wait(run.id);
@@ -142,7 +217,10 @@ test('CSRF, cross-origin requests, hostile hosts, traversal, and invalid data ar
 
 test('invalid worker output fails without completing a phase, with no automatic retry', async t => {
   let calls = 0;
-  const f = await fixture(t, async () => { calls++; return { outcome: 'completed', summary: 'Claimed complete' }; });
+  const f = await fixture(t, async () => {
+    calls++;
+    return { outcome: 'completed', summary: 'Claimed complete' };
+  });
   const ticket = await f.ticket();
   const run = (await f.request('/api/runs', { type: 'execute', ticketId: ticket.id })).data;
   const result = await f.wait(run.id);
@@ -160,18 +238,26 @@ test('restart marks unfinished runs interrupted without retrying', async () => {
     const ticket = first.newTicket(project, { title: 'Recovery task' });
     first.put('tickets', { ...ticket, status: 'in_progress' });
     const run = { id: id(), ticketId: ticket.id, status: 'running', startedAt: now() };
-    first.put('runs', run); first.close();
+    first.put('runs', run);
+    first.close();
     const reopened = createStore(directory);
     assert.equal(reopened.get('runs', run.id).status, 'interrupted');
     assert.equal(reopened.get('tickets', ticket.id).condition, 'interrupted');
     reopened.close();
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('structured outputs and read-only handoff constraints are explicit', () => {
-  assert.equal(validateResult({ ...completed, outcome: 'needs_input', questions: [] }, 'execute').outcome,'blocked');
-  assert.throws(() => validateResult({...completed,outcome:'unknown'},'execute'));
-  const prompt = buildPrompt({ type: 'scope', project: { name: 'One project', brief: 'Context' }, brief: 'Scope it', allowEdits: false });
+  assert.equal(validateResult({ ...completed, outcome: 'needs_input', questions: [] }, 'execute').outcome, 'blocked');
+  assert.throws(() => validateResult({ ...completed, outcome: 'unknown' }, 'execute'));
+  const prompt = buildPrompt({
+    type: 'scope',
+    project: { name: 'One project', brief: 'Context' },
+    brief: 'Scope it',
+    allowEdits: false
+  });
   assert.match(prompt, /Do not create or modify any files/);
   assert.match(prompt, /Do not execute the work/);
   assert.match(prompt, /Do not invoke other agents/);
@@ -193,10 +279,14 @@ test('a provider issue preserves the active attempt until cancelled; model retry
     calls++;
     if (calls > 1) return Promise.resolve(completed);
     onEvent({ type: 'error', text: 'Selected model is at capacity. Please try a different model.' });
-    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true }));
+    return new Promise((resolve, reject) =>
+      signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true })
+    );
   });
   const ticket = await f.ticket({ phases: ['Draft'] });
-  const first = (await f.request('/api/runs', { type: 'execute', ticketId: ticket.id, model: 'model-a', effort: 'low' })).data;
+  const first = (
+    await f.request('/api/runs', { type: 'execute', ticketId: ticket.id, model: 'model-a', effort: 'low' })
+  ).data;
   await new Promise(resolve => setTimeout(resolve, 10));
   const source = f.app.store.get('runs', first.id);
   assert.equal(source.status, 'running');
@@ -224,7 +314,9 @@ test('a provider issue preserves the active attempt until cancelled; model retry
 });
 
 test('model retry rejects an edited ticket and never changes the original task or provider', async t => {
-  const f = await fixture(t, async () => { throw new Error('Provider failed'); });
+  const f = await fixture(t, async () => {
+    throw new Error('Provider failed');
+  });
   const ticket = await f.ticket();
   const run = (await f.request('/api/runs', { type: 'execute', ticketId: ticket.id })).data;
   await f.wait(run.id);
@@ -232,7 +324,10 @@ test('model retry rejects an edited ticket and never changes the original task o
   const other = await f.ticket({ title: 'Different task' });
   assert.equal((await f.request('/api/runs', { ...retry, ticketId: other.id })).status, 400);
   assert.equal((await f.request('/api/runs', { ...retry, provider: 'deepseek' })).status, 400);
-  assert.equal((await f.request(`/api/tickets/${ticket.id}`, { requirements: 'New requirements' }, 'PATCH')).status, 409);
+  assert.equal(
+    (await f.request(`/api/tickets/${ticket.id}`, { requirements: 'New requirements' }, 'PATCH')).status,
+    409
+  );
   // An approved new revision also invalidates a retry of the original revision.
   f.app.store.put('tickets', { ...f.app.store.get('tickets', ticket.id), revision: 2 });
   assert.equal((await f.request('/api/runs', retry)).status, 409);
@@ -243,14 +338,19 @@ test('provider alerts distinguish capacity and connection errors, and clear afte
   assert.equal(providerIssue({ status: 'running', events: [error] }).capacity, true);
   assert.equal(providerIssue({ status: 'cancelled', events: [error] }).capacity, true);
   assert.equal(providerIssue({ status: 'succeeded', events: [error] }), null);
-  assert.equal(providerIssue({ status: 'running', events: [error, { type: 'agent_message', text: 'Working again' }] }), null);
+  assert.equal(
+    providerIssue({ status: 'running', events: [error, { type: 'agent_message', text: 'Working again' }] }),
+    null
+  );
   assert.equal(providerIssue({ status: 'running', events: [{ ...error, text: 'Connection lost' }] }).capacity, false);
   assert.equal(providerIssue({ status: 'running', events: [] }), null);
 });
 
 test('live command and plan events persist for polling and reloads, including long event histories', async t => {
   let release;
-  const waiting = new Promise(resolve => { release = resolve; });
+  const waiting = new Promise(resolve => {
+    release = resolve;
+  });
   t.after(() => release());
   const f = await fixture(t, async ({ onEvent }) => {
     onEvent({ type: 'todo_list', items: [{ text: 'Check the document', completed: false }] });
@@ -283,9 +383,14 @@ test('live command and plan events persist for polling and reloads, including lo
 
 test('model catalog uses reported model and effort values, excluding hidden or incompatible entries', () => {
   const models = normalizeModels([
-    { model: 'visible', displayName: 'Visible', supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'unknown' }] },
+    {
+      model: 'visible',
+      displayName: 'Visible',
+      supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'unknown' }]
+    },
     { model: 'hidden', hidden: true, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] },
-    { model: 'no-efforts' }, null
+    { model: 'no-efforts' },
+    null
   ]);
   assert.equal(models.length, 1);
   assert.equal(models[0].model, 'visible');
@@ -294,28 +399,84 @@ test('model catalog uses reported model and effort values, excluding hidden or i
 
 test('workspace policies independently enforce assignments, scoping, execution, and spoofed workspace requests', async t => {
   const dispatched = [];
-  const f = await fixture(t, async ({ run }) => { dispatched.push(run.provider); return completed; });
+  const f = await fixture(t, async ({ run }) => {
+    dispatched.push(run.provider);
+    return completed;
+  });
   await f.request('/api/connections/deepseek', { apiKey: 'fake-key-for-test-only' });
   const policies = { work: ['codex'], personal: ['deepseek'] };
   assert.equal((await f.request('/api/provider-policies', policies)).status, 200);
   assert.deepEqual((await f.request('/api/state', undefined, 'GET')).data.providerPolicies, policies);
   const personal = (await f.request('/api/projects', { name: 'Personal', workspace: 'personal' })).data;
-  assert.equal((await f.request('/api/tickets', { projectId: f.project.id, title: 'Forbidden', provider: 'deepseek' })).status, 403);
-  assert.equal((await f.request('/api/tickets', { projectId: personal.id, title: 'Forbidden', provider: 'codex' })).status, 403);
+  assert.equal(
+    (await f.request('/api/tickets', { projectId: f.project.id, title: 'Forbidden', provider: 'deepseek' })).status,
+    403
+  );
+  assert.equal(
+    (await f.request('/api/tickets', { projectId: personal.id, title: 'Forbidden', provider: 'codex' })).status,
+    403
+  );
   const workTicket = await f.ticket();
-  const personalTicket = (await f.request('/api/tickets', { projectId: personal.id, title: 'Personal task', requirements: 'Write text', acceptance: 'Text produced', provider: 'deepseek' })).data;
-  assert.equal((await f.request('/api/runs', { type: 'scope', projectId: f.project.id, provider: 'deepseek', workspace: 'personal', brief: 'Scope it' })).status, 403);
-  assert.equal((await f.request('/api/runs', { type: 'scope', projectId: personal.id, provider: 'codex', brief: 'Scope it' })).status, 403);
-  assert.equal((await f.request('/api/runs', { type: 'execute', ticketId: workTicket.id, provider: 'deepseek', workspace: 'personal' })).status, 403);
-  assert.equal((await f.request('/api/runs', { type: 'execute', ticketId: personalTicket.id, provider: 'codex', workspace: 'work' })).status, 403);
+  const personalTicket = (
+    await f.request('/api/tickets', {
+      projectId: personal.id,
+      title: 'Personal task',
+      requirements: 'Write text',
+      acceptance: 'Text produced',
+      provider: 'deepseek'
+    })
+  ).data;
+  assert.equal(
+    (
+      await f.request('/api/runs', {
+        type: 'scope',
+        projectId: f.project.id,
+        provider: 'deepseek',
+        workspace: 'personal',
+        brief: 'Scope it'
+      })
+    ).status,
+    403
+  );
+  assert.equal(
+    (await f.request('/api/runs', { type: 'scope', projectId: personal.id, provider: 'codex', brief: 'Scope it' }))
+      .status,
+    403
+  );
+  assert.equal(
+    (
+      await f.request('/api/runs', {
+        type: 'execute',
+        ticketId: workTicket.id,
+        provider: 'deepseek',
+        workspace: 'personal'
+      })
+    ).status,
+    403
+  );
+  assert.equal(
+    (
+      await f.request('/api/runs', {
+        type: 'execute',
+        ticketId: personalTicket.id,
+        provider: 'codex',
+        workspace: 'work'
+      })
+    ).status,
+    403
+  );
   assert.equal(dispatched.length, 0);
   await f.request('/api/billing/rates', { rates: [{ model: 'deepseek-flash', inputUsd: 1, outputUsd: 1 }] });
   await f.request(`/api/tickets/${personalTicket.id}/budget`, { budgetUsd: 1 });
   for (const ticket of [workTicket, personalTicket]) {
     const input = { type: 'execute', ticketId: ticket.id };
-    if (ticket.provider === 'deepseek') { const quote = (await f.request('/api/runs/quote', input)).data; Object.assign(input, { approvePaid: true, approvedMaxUsd: quote.reservationUsd, quoteKey: quote.quoteKey }); }
+    if (ticket.provider === 'deepseek') {
+      const quote = (await f.request('/api/runs/quote', input)).data;
+      Object.assign(input, { approvePaid: true, approvedMaxUsd: quote.reservationUsd, quoteKey: quote.quoteKey });
+    }
     const run = await f.request('/api/runs', input);
-    assert.equal(run.status, 200); await f.wait(run.data.id);
+    assert.equal(run.status, 200);
+    await f.wait(run.data.id);
   }
   assert.deepEqual(dispatched, ['codex', 'deepseek']);
   const reopened = createStore(f.directory);
@@ -334,7 +495,14 @@ test('manual-only workspaces still support ticket capture, editing, manual phase
   assert.equal((await f.request(`/api/tickets/${manual.id}`, { provider: 'codex' }, 'PATCH')).status, 403);
   assert.equal((await f.request('/api/runs', { type: 'execute', ticketId: old.id })).status, 403);
   assert.equal((await f.request('/api/runs', { type: 'scope', projectId: f.project.id, brief: 'Try it' })).status, 403);
-  assert.equal((await f.request(`/api/tickets/${manual.id}/phases/${manual.phases[0].id}/complete`, { evidence: 'Completed by the user' })).status, 200);
+  assert.equal(
+    (
+      await f.request(`/api/tickets/${manual.id}/phases/${manual.phases[0].id}/complete`, {
+        evidence: 'Completed by the user'
+      })
+    ).status,
+    200
+  );
   const saved = await f.request('/api/backups', {});
   assert.equal(saved.status, 200);
   const backup = (await f.request(`/api/backups/${saved.data.id}/download`, undefined, 'GET')).data;
@@ -345,31 +513,73 @@ test('manual-only workspaces still support ticket capture, editing, manual phase
 });
 
 test('a provider disabled after a previous attempt cannot be used for a model retry', async t => {
-  const f = await fixture(t, async () => { throw new Error('Capacity error'); });
+  const f = await fixture(t, async () => {
+    throw new Error('Capacity error');
+  });
   const ticket = await f.ticket();
   const run = (await f.request('/api/runs', { type: 'execute', ticketId: ticket.id })).data;
   await f.wait(run.id);
   await f.request('/api/provider-policies', { work: ['deepseek'], personal: ['codex'] });
-  assert.equal((await f.request('/api/runs', { type: 'execute', ticketId: ticket.id, retryOf: run.id, model: 'model-b', effort: 'low' })).status, 403);
+  assert.equal(
+    (
+      await f.request('/api/runs', {
+        type: 'execute',
+        ticketId: ticket.id,
+        retryOf: run.id,
+        model: 'model-b',
+        effort: 'low'
+      })
+    ).status,
+    403
+  );
 });
 
 test('provider policy updates reject malformed settings atomically and require active runs to finish', async t => {
-  const f = await fixture(t, ({ signal }) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true })));
+  const f = await fixture(
+    t,
+    ({ signal }) =>
+      new Promise((resolve, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true })
+      )
+  );
   assert.equal((await f.request('/api/provider-policies', { work: [], personal: ['unknown'] })).status, 400);
   assert.deepEqual(f.app.store.get('workspace_policies', 'work').providers, ['codex', 'deepseek']);
   assert.equal((await f.request('/api/provider-policies', { work: ['codex', 'codex'], personal: [] })).status, 400);
   const ticket = await f.ticket();
   const run = (await f.request('/api/runs', { type: 'execute', ticketId: ticket.id })).data;
   assert.equal((await f.request('/api/provider-policies', { work: [], personal: [] })).status, 409);
-  await f.request(`/api/runs/${run.id}/cancel`, {}); await f.wait(run.id);
+  await f.request(`/api/runs/${run.id}/cancel`, {});
+  await f.wait(run.id);
   assert.equal((await f.request('/api/provider-policies', { work: [], personal: [] })).status, 200);
 });
 
 test('dispatch rechecks workspace permission after pending authentication completes', async t => {
-  let gateEnabled = false, release, entered, calls = 0;
-  const gate = new Promise(resolve => { release = resolve; });
-  const authenticating = new Promise(resolve => { entered = resolve; });
-  const f = await fixture(t, async () => { calls++; return completed; }, { checkCodex: async () => { if (gateEnabled) { entered(); await gate; } return { available: true }; } });
+  let gateEnabled = false,
+    release,
+    entered,
+    calls = 0;
+  const gate = new Promise(resolve => {
+    release = resolve;
+  });
+  const authenticating = new Promise(resolve => {
+    entered = resolve;
+  });
+  const f = await fixture(
+    t,
+    async () => {
+      calls++;
+      return completed;
+    },
+    {
+      checkCodex: async () => {
+        if (gateEnabled) {
+          entered();
+          await gate;
+        }
+        return { available: true };
+      }
+    }
+  );
   const ticket = await f.ticket();
   gateEnabled = true;
   const pending = f.request('/api/runs', { type: 'execute', ticketId: ticket.id });
@@ -381,9 +591,11 @@ test('dispatch rechecks workspace permission after pending authentication comple
   assert.equal(f.app.store.all('runs').length, 0);
 });
 
-
 test('ChatGPT picker uses a valid installed catalog instead of custom local-provider entries', () => {
-  const official = { models: [{ slug: 'gpt-test', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }] }] };
+  const official = {
+    models: [{ slug: 'gpt-test', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }] }]
+  };
   assert.deepEqual(parseBundledCatalog(JSON.stringify(official)), official);
-  for (const raw of ['{', '{}', '{"models":[]}', '{"models":[{"model":"hf.co/custom"}]}']) assert.throws(() => parseBundledCatalog(raw), /bundled model catalog/);
+  for (const raw of ['{', '{}', '{"models":[]}', '{"models":[{"model":"hf.co/custom"}]}'])
+    assert.throws(() => parseBundledCatalog(raw), /bundled model catalog/);
 });

@@ -1,35 +1,61 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#12221e">
-  <meta name="description" content="Peyton is your local workspace for projects, focused AI work, and decisions that stay with the ticket.">
-  <title>Peyton · Your work, in motion</title>
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
-</head>
-<body>
-  <a class="skip-link" href="#page-title">Skip to board</a>
-  <div class="app-shell">
-    <aside class="sidebar" aria-label="Workspace navigation">
-      <a class="brand" href="/" aria-label="Peyton home"><span class="brand-mark" aria-hidden="true">p</span><span>peyton<span class="brand-period">.</span></span></a>
-      <div id="spaces" class="space-picker"></div>
-      <div class="project-heading"><p class="sidebar-caption">RECENT PROJECTS</p><button class="icon-button" data-action="new-project" aria-label="Create project">+</button></div>
-      <nav id="projects" aria-label="Recent projects"></nav>
-      <div class="sidebar-rule"></div>
-      <p class="sidebar-caption" id="workspace-heading">WORKSPACE</p>
-      <nav id="views" aria-label="Space views"></nav>
-      <details class="sidebar-tools"><summary>Settings & tools</summary><nav id="tools" aria-label="Settings and tools"></nav><p class="shared-settings-hint">iCloud and backups apply to both Spaces.</p></details>
-      <div class="sidebar-footer"><div class="local-indicator"><span aria-hidden="true"></span> Stored on this Mac</div><p>One place for the work.<br>Room for your own thinking.</p><span class="version" id="build-version">Peyton</span></div>
-    </aside>
-    <div class="main-shell">
-      <header class="topbar"><div id="breadcrumb">Workspace / Work</div><div class="topbar-right"><button class="button capture-topbar" data-action="capture">+ Capture idea</button><button class="text-button" data-action="connections">Connections <span id="connection-count"></span></button><span class="avatar" aria-label="Your local profile">You</span></div></header>
-      <main id="main"><p class="loading">Opening your workspace…</p></main>
-      <footer class="page-footer"><span>Private by default. Deliberate by design.</span><span>You approve changes before work proceeds.</span></footer>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#12221e" />
+    <meta
+      name="description"
+      content="Peyton is your local workspace for projects, focused AI work, and decisions that stay with the ticket."
+    />
+    <title>Peyton · Your work, in motion</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#page-title">Skip to board</a>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Workspace navigation">
+        <a class="brand" href="/" aria-label="Peyton home"
+          ><span class="brand-mark" aria-hidden="true">p</span><span>peyton<span class="brand-period">.</span></span></a
+        >
+        <div id="spaces" class="space-picker"></div>
+        <div class="project-heading">
+          <p class="sidebar-caption">RECENT PROJECTS</p>
+          <button class="icon-button" data-action="new-project" aria-label="Create project">+</button>
+        </div>
+        <nav id="projects" aria-label="Recent projects"></nav>
+        <div class="sidebar-rule"></div>
+        <p class="sidebar-caption" id="workspace-heading">WORKSPACE</p>
+        <nav id="views" aria-label="Space views"></nav>
+        <details class="sidebar-tools">
+          <summary>Settings & tools</summary>
+          <nav id="tools" aria-label="Settings and tools"></nav>
+          <p class="shared-settings-hint">iCloud and backups apply to both Spaces.</p>
+        </details>
+        <div class="sidebar-footer">
+          <div class="local-indicator"><span aria-hidden="true"></span> Stored on this Mac</div>
+          <p>One place for the work.<br />Room for your own thinking.</p>
+          <span class="version" id="build-version">Peyton</span>
+        </div>
+      </aside>
+      <div class="main-shell">
+        <header class="topbar">
+          <div id="breadcrumb">Workspace / Work</div>
+          <div class="topbar-right">
+            <button class="button capture-topbar" data-action="capture">+ Capture idea</button
+            ><button class="text-button" data-action="connections">
+              Connections <span id="connection-count"></span></button
+            ><span class="avatar" aria-label="Your local profile">You</span>
+          </div>
+        </header>
+        <main id="main"><p class="loading">Opening your workspace…</p></main>
+        <footer class="page-footer">
+          <span>Private by default. Deliberate by design.</span><span>You approve changes before work proceeds.</span>
+        </footer>
+      </div>
     </div>
-  </div>
-  <dialog id="modal" aria-labelledby="dialog-title"></dialog>
-  <div id="toast" role="status" aria-live="polite" hidden></div>
-</body>
+    <dialog id="modal" aria-labelledby="dialog-title"></dialog>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+  </body>
 </html>

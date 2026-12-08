@@ -1,0 +1,11 @@
+package-lock.json
+build-info.json
+build-history.json
+data/
+dist/
+.cache/
+coverage/
+node_modules/
+*.md
+test/fixtures/
+evals/tasks/
