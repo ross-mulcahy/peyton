@@ -1,6 +1,6 @@
 {
   "name": "peyton",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "private": true,
   "type": "module",
   "description": "A local project board with bounded Codex and DeepSeek workers",
@@ -17,7 +17,8 @@
     "desktop:package": "node scripts/package-desktop.mjs",
     "eval:offline": "node scripts/run-prompt-evals.mjs",
     "preeval:offline": "node scripts/update-build.mjs",
-    "validate": "npm run check && npm test && npm run eval:offline"
+    "validate": "npm run check && npm test && npm run eval:offline",
+    "release:publish": "node scripts/release-publish.mjs"
   },
   "dependencies": {
     "playwright-core": "1.65.2"

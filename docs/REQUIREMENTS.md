@@ -1,0 +1,144 @@
+# Peyton product requirements
+
+Maintained baseline · 8 December 2026
+
+This document consolidates the agreed product scope and implemented contracts. It is a maintained requirements baseline, not a verbatim transcript of the development conversation or a claim that every external integration has been independently verified. Update it when behavior or scope changes. The [user guide](USER_GUIDE.md) describes operating details; [AGENTS.md](../AGENTS.md) defines release practices.
+
+## Purpose and boundaries
+
+Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.
+
+The owner retains control of product decisions, additional external permissions, paid usage and final acceptance. Autonomy must not invent approval, bypass a sandbox, conceal missing capabilities, or treat a successful worker response as proof that the product works.
+
+The browser UI and native Mac shell share one external workspace. Peyton is intended for a trusted single-user Mac and loopback service, not an unauthenticated public server. Remote access uses the owner's existing private connectivity; iCloud capture can queue ideas without opening the whole app.
+
+## 1. Spaces, projects and planning
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| SP-01 | Maintain separate Work and Personal boards. Selecting a Space limits project navigation, captures, tasks and provider choices to that Space. Show its five recent projects below the Space selector. |
+| SP-02 | Keep project-scoped navigation. New suggestions and tickets created within a project inherit that project without a second selection. Workspace navigation returns to Space-wide views. |
+| SP-03 | Store each project's brief, goals, constraints, reference notes, decisions, optional local folder and scoped permissions. Include relevant current project context in planning and execution. |
+| SP-04 | Scope an idea into a project map and small draft tickets with explicit requirements, observable acceptance criteria, phase order and appropriate model/effort recommendations. The owner reviews drafts before import; drafting does not execute them. |
+| SP-05 | Support ticket dependencies. A blocked ticket cannot execute until its prerequisites have been accepted; the queue can continue with other eligible tickets. |
+| SP-06 | Capture informal ideas without an AI call. iCloud ideas create new projects, rather than routing into existing project tickets. Preserve the original idea and conversion link. |
+| SP-07 | Support deleting and restoring projects, tickets and ideas through Trash, preserving associated history. Prevent deletion from disrupting an active run. |
+
+## 2. Ticket requirements and decisions
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| TK-01 | Each ticket records its title, requirements, acceptance criteria, priority, project/Space, dependencies, ordered phases and assignments. |
+| TK-02 | The first execution attempt or manual phase completion establishes an immutable baseline. Direct edits to baselined scope and assignments are rejected; approved changes preserve earlier revisions and evidence. |
+| TK-03 | Keep questions, answers, decisions and their provenance inside the ticket. A saved answer or decision triggers a bounded Peyton assessment, preserving the original text and any superseded decision. |
+| TK-04 | Decision reviews propose a concrete next action: clarification, permission, scope revision, follow-up ticket, resume or review. Applying a recommendation is atomic and cannot fabricate completion or final acceptance. |
+| TK-05 | Use authoritative saved permissions and settled project decisions. Do not ask the owner to look up Peyton's own state, manually copy context between project tickets, or re-answer a settled question. |
+| TK-06 | Questions must ask for a real owner choice or simple observation, explain why it matters and use plain language. Technical fault injection, test setup and local engineering work belong to Peyton. |
+| TK-07 | Ticket updates clearly separate Done, Still pending, Evidence and who acts next. Distinguish proposed, queued, running, blocked, awaiting verification and awaiting acceptance. |
+| TK-08 | Keep ticket layout readable: title first, project and ticket ID in the eyebrow, fresh/actionable sections prominent, older details collapsible. Highlight new information without overwriting typed answers or repeatedly opening collapsed sections. |
+
+## 3. Assignments, continuation and approvals
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| AU-01 | Support provider, model and reasoning-effort assignments per phase, with recommendations and manual overrides. Recommendations respect Space permissions, available connections and existing budgets. |
+| AU-02 | Start a bounded noninteractive worker for the current phase only. Default continuation follows saved assignments through later phases; one-phase mode pauses after the chosen phase. |
+| AU-03 | Build hands off to automated checks and the assigned verifier automatically when no genuine gate is outstanding. The owner should not repeatedly click Start or Resume for an already-approved continuous plan. |
+| AU-04 | Pause for unanswered questions, pending decisions, additional permissions, paid-call approval, manual phases, changed scope, failed checks or unavailable capabilities. Preserve explicit global and per-ticket pauses. |
+| AU-05 | Approval of a Resume recommendation queues the current phase automatically, retaining dependency, provider, folder-access and spending gates. |
+| AU-06 | Request changes saves review feedback and queues the appropriate completed Build phase immediately; reopen later phases too. Retain the rejected deliverables and feedback. |
+| AU-07 | Persist queue and run state locally. A restart must not replay interrupted work silently; keep paused explanations and clear obsolete paid approvals. |
+| AU-08 | Stop unchanged retry loops. A Peyton-owned native capability blocker can receive one app-owned recovery attempt per phase/revision/source/profile/runner version. Preserve failed evidence and do not retry an identical failure endlessly. |
+| AU-09 | Final acceptance is human. Only accept deliverables after required phases, decisions, dependencies and any real-service confirmation are satisfied. |
+
+## 4. Providers, spending and efficient context
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| AI-01 | Connect Codex using the owner's existing ChatGPT CLI sign-in and subscription allowance. Ignore custom worker provider/model configuration, keep workers bounded and retain the existing sandbox. No API-key or paid-provider fallback occurs silently. |
+| AI-02 | Offer optional DeepSeek API text work. The current adapter has no project-file editing or image-pixel input; never imply that it inspected screenshots or ran local commands. |
+| AI-03 | Enforce allowed providers independently for Work and Personal at dispatch, planning and review. A connection alone does not grant permission to use a Space's data. |
+| AI-04 | Reserve each paid call against the ticket/scoping budget using current confirmed model rates. Unknown usage retains its reservation. Require fresh paid-phase approval and never spend beyond the reviewed allowance through an automatic fallback. |
+| AI-05 | Retain actual reported token/cache usage, duration, call counts and estimated API spend. Distinguish subscription usage from dollar billing and estimates from provider-reported facts. |
+| AI-06 | Retrieve relevant same-project/Space answers, current decisions and accepted outputs with source IDs. Protect current requirements and acceptance verbatim; bound older evidence and offer narrow references rather than dumping whole histories. |
+| AI-07 | Include only the primary phase skill plus reporting, with hashes. Workers must not load arbitrary global skills/MCPs or delegate to other agents. |
+| AI-08 | Use deterministic checks and valid exact-source evidence before additional model calls. Recommendations should favor the least expensive suitable model/effort while retaining owner override and quality gates. |
+| AI-09 | Maintain synthetic offline prompt evaluations for contract regressions. Offline success does not establish live model quality; live comparisons require separately approved request/spending caps and do not change defaults automatically. |
+| AI-10 | Context7 is optional, disabled by default per Space, and receives only saved library/version/questions. Cache bounded excerpts separately by Space/key, enforce durable daily/monthly request limits, count failures and make no automatic retries. Workers reuse fresh cache without hidden lookups. |
+
+## 5. Progress, evidence and visual feedback
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| EV-01 | Show mid-task progress: current worker/model/effort, elapsed time, last update, public activity and reported steps. Persist progress; allow closing/reopening a ticket without losing it. Silence is not proof of failure. |
+| EV-02 | Preserve run summaries, exact revision/build context, bounded file snapshots/diffs, source/target fingerprints, logs and available test artifacts. Label worker-reported, simulated, app-owned and real-service evidence accurately. |
+| EV-03 | Support screenshot selection, paste and drop, preview and caption in tickets and deliverable review. Preserve written review feedback when attachments are saved. Uploading alone makes no AI call. |
+| EV-04 | Validate image content independently on the server, strip ancillary metadata, reject unsafe paths/symlinks and cap image dimensions, file size and per-ticket storage. Six active/24 historical screenshots and 8 MiB total per ticket are the current bounds. |
+| EV-05 | Supply the newest three active screenshots as image inputs to Codex, with captions and hashes. DeepSeek receives captions only and is told pixels are unavailable. Keep screenshots ticket-scoped; never send them to Context7 or every project ticket. |
+| EV-06 | Preserve immutable screenshot references in deliverable reviews and old runs. Removal excludes an image from future prompts without erasing historical review evidence. |
+| EV-07 | Preserve evidence when a phase is blocked or failed. A completed worker turn must not be presented as a completed ticket or independently verified claim. |
+
+## 6. Project access and verification
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| VF-01 | Authorize folder read/write once for the exact project folder; inherit it across phases and models. Read-only assessments and text-only adapters remain read-only. Folder access does not imply broader external permissions. |
+| VF-02 | Store scoped project capabilities with resource, allowed actions and limits. A clear approval records the grant and continues approved work in one action. It does not create credentials or an authenticated test adapter. |
+| VF-03 | Support saved project test profiles for build/test commands, isolated browser checks and app-owned native smoke. Keep outputs project-local, filter credentials and preserve exact source/target/profile identity. |
+| VF-04 | Browser checks use fresh sessions, bounded flows and desktop/mobile viewports where configured. Retain screenshots/traces/diagnostics and distinguish mocked responses from production behavior. |
+| VF-05 | Native smoke runs through Peyton's app-owned runner with an isolated home/output directory and networking denied. A worker-shell crash or absent DISPLAY value does not establish that the Mac lacks a display. No full Xcode installation is required for supported app-owned tests. |
+| VF-06 | Reuse passing native recovery evidence across Build and Verify only while revision, plan, source and build targets still match. Hand results back to the assigned worker; passing checks alone do not declare Build complete or accept a ticket. |
+| VF-07 | For real-service acceptance, do not loop through mocks. Preserve an exact-build human confirmation gate when an authenticated adapter is unavailable. The current Gmail test gate requires real Inbox and Refresh observations on the tested build. |
+| VF-08 | Never alter the owner's Mac settings, mailbox state, credentials or account settings just to simulate failures. Build isolated fixtures/harnesses when feasible and state any remaining coverage gap. |
+| VF-09 | Peyton manages local source snapshots for authorized project folders with a declared source manifest. Use an owned nested repository instead of a protected parent repository; preserve user-owned repositories and staged edits. Git housekeeping must not block worker implementation. |
+
+## 7. Persistence, privacy and recovery
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| DT-01 | Store the workspace in a local SQLite database plus external run/image files. The native app and browser share these records; replacing the application must not initialize a new empty workspace or lose history. |
+| DT-02 | Keep connection keys local in owner-readable private settings/environment, excluded from model context, diagnostic exports, source Git and application bundles. Starting an approved worker may send selected project/task context and supported attachments to that provider. |
+| DT-03 | Back up both Spaces, projects, tickets, decisions, queue history, Trash, run artifacts and active/removed screenshots. Validate checksums, paths and relationships. Save recovery data before restoring or replacing the desktop app. |
+| DT-04 | Backups are plain JSON, currently bounded to 96 MiB. Credentials, provider policies/local settings, external project folders and vendor sign-in are separate from workspace backups. Old backups without newer fields remain restorable. |
+| DT-05 | iCloud capture must deduplicate imports, preserve receipts, quarantine/report invalid inputs and avoid replay after restore. A capture creates a new project idea, not automatic ticket execution. |
+| DT-06 | Record bounded rotating local diagnostics for request/workflow/queue/provider metadata. Exclude ticket text, answers, prompts, image contents, credentials and raw private provider output. |
+| DT-07 | Never publish the local database, project requirements, screenshots, backups, logs, credentials or packaged applications to Peyton's public source repository. |
+
+## 8. Releases and source publishing
+
+| ID | Requirement and acceptance condition |
+| --- | --- |
+| RL-01 | Use semantic versions for releases and an independent monotonically increasing build number. PATCH is for fixes, MINOR for features while pre-1.0; unchanged restarts do not allocate another build. |
+| RL-02 | Run syntax/application checks and matching offline prompt evaluations before a runtime release. Package the actual changed source, verify the signature and test the native bundle against a synthetic workspace before source publication. |
+| RL-03 | `npm run release:publish` performs the required checks, secret scans, source-only commit and normal push to the approved `ross-mulcahy/peyton` main branch. Ordinary validation is local and never publishes. |
+| RL-04 | Refuse publication if checks/scans fail, the scanner is missing, paths are unsafe, local credentials appear in current or historical source, source/index changes during checks, the branch/remote is wrong, or GitHub is ahead. Never force-push or merge automatically. |
+| RL-05 | Preserve uncommitted source on failure. A failed push leaves the checked local commit available for a reviewed retry. Store gate reports locally outside Git. |
+| RL-06 | Installing the native update remains separate from pushing source: require an idle real workspace, a verified backup and before/after history comparison. The pipeline must not interrupt running work or install over it. |
+| RL-07 | Preserve MIT licensing, public setup documentation and this requirements baseline. Update source docs when scope changes; keep real project records private. |
+
+## Data and requirements locations
+
+- **This document:** Peyton's consolidated product requirements in public source Git.
+- **User guide:** setup instructions, API/control details and known implementation limitations.
+- **Local project records:** project brief/context/decisions and ticket requirements, acceptance criteria, baselines, revisions, questions and evidence in `data/peyton.sqlite` and referenced run/image files. These are the authoritative records for each owner's projects, not public documentation.
+- **Workspace backups:** complete restorable local project/ticket records and artifacts, subject to the documented exclusions and size bound.
+- **Project-folder notes:** some generated projects also have files such as `PROJECT_CONTEXT.md`. These are project-specific, may be older than saved decisions, and are not a complete requirements archive for Peyton itself.
+- **Development conversation:** original discussion and rationale remain in the chat history. They have not been exported wholesale into this repository.
+
+## Explicit limitations and deferred scope
+
+- Claude, Claude Code, direct OpenAI API and DeepSeek coding-agent adapters are not implemented. Supported provider connections are Codex and text-only DeepSeek; Context7 supplies documentation only.
+- Existing ChatGPT/Claude chat history and account memory are not imported automatically.
+- Generic MCP browsing, arbitrary desktop control, live authenticated sessions and full Xcode UI automation are not provided merely by granting project access.
+- Native smoke and fixture success do not establish every mouse/keyboard interaction, a live Gmail connection, or unspecified production acceptance criteria.
+- Live model benchmarks require explicit budgets and call limits; synthetic offline replay cannot select a cheaper model confidently by itself.
+- Public hosting, multiple users, shared-workspace authentication and encrypted backup storage are outside the current baseline.
+
+## Release acceptance checklist
+
+1. Agreed behavior and requirements updates are reflected here and in the user guide.
+2. Existing history and permissions remain intact; new tests cover meaningful changed behavior.
+3. Validation, matching offline evaluations, native packaging/signature/smoke and source secret scans pass for the same unchanged tree.
+4. The checked source is committed and pushed automatically to the approved main branch; the remote SHA is confirmed.
+5. Any local installation waits for idle, saves a verified recovery backup and proves history preservation.
+6. Delivery names what is complete, what remains, the next actor, installed version/build and GitHub commit. Human deliverable acceptance remains human.

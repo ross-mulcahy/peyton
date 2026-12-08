@@ -1,0 +1,114 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {readFile,writeFile,mkdir,lstat,access,realpath} from 'node:fs/promises';
+import {join,dirname,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash,randomUUID} from 'node:crypto';
+import net from 'node:net';
+import {updateBuild} from './update-build.mjs';
+import {readBuildInfo} from '../lib/build-info.mjs';
+import {createStore} from '../lib/store.mjs';
+const execute=promisify(execFile),defaultRoot=dirname(dirname(fileURLToPath(import.meta.url)));
+export const publishTarget={repository:'ross-mulcahy/peyton',remote:'https://github.com/ross-mulcahy/peyton.git',branch:'main'};
+const digest=value=>createHash('sha256').update(value).digest('hex');
+const top=new Set(['.env.example','.gitignore','AGENTS.md','README.md','LICENSE','package.json','package-lock.json','build-info.json','build-history.json','server.mjs']);
+export function publishable(path){
+ if(path==='.env.example')return true;
+ if(path.split('/').some(s=>/^(?:data|node_modules|dist|coverage|\.cache|\.git|\.env(?:\..*)?|\.ssh|\.aws|\.codex|\.agents|\.promptfoo|credentials?|secrets?)$/i.test(s)))return false;
+ return top.has(path)||/^(?:lib|public|scripts|skills|test|evals|docs|\.github)\/.+\.(?:mjs|js|ts|tsx|jsx|json|swift|css|html|md|sh|toml|yml|yaml|txt)$/.test(path);
+}
+const git=(root,...args)=>execute('git',args,{cwd:root,timeout:30000,maxBuffer:128*1024*1024}).then(r=>r.stdout);
+export async function sourceManifest(root){
+ const paths=[...new Set((await git(root,'ls-files','--cached','--others','--exclude-standard','-z')).split('\0').filter(Boolean))].sort(),files=[];
+ for(const path of paths){
+  if(!publishable(path))throw Error(`Refusing unexpected or sensitive source path: ${path}`);
+  try{const info=await lstat(join(root,path));if(!info.isFile()||info.isSymbolicLink()||info.size>2*1024*1024)throw Error(`Refusing symlink, non-file or oversized source: ${path}`);
+   const bytes=await readFile(join(root,path));if(bytes.includes(0)||!Buffer.from(bytes.toString('utf8')).equals(bytes))throw Error(`Refusing binary source: ${path}`);
+   files.push({path,sha256:digest(bytes),mode:info.mode&0o111});
+  }catch(error){if(error.code!=='ENOENT')throw error;files.push({path,deleted:true});}
+ }
+ return{files,sha256:digest(JSON.stringify(files))};
+}
+function credentialValues(value,result=[]){
+ if(value&&typeof value==='object')for(const[key,v]of Object.entries(value)){if(/api.?key|token|password|secret|credential/i.test(key)&&typeof v==='string'&&v.length>=12)result.push(v);else if(v&&typeof v==='object')credentialValues(v,result);}
+ return result;
+}
+export async function knownCredentialScan(root,manifest){
+ const values=credentialValues(process.env);
+ for(const path of ['.env','data/connections.private.json']){try{const content=await readFile(join(root,path),'utf8');if(path.endsWith('.json'))credentialValues(JSON.parse(content),values);else for(const line of content.split('\n')){const match=line.match(/^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/);if(match&&/key|token|password|secret|credential/i.test(match[1])){const v=match[2].replace(/^['"]|['"]$/g,'');if(v.length>=12)values.push(v);}}}catch(error){if(error.code!=='ENOENT')throw Error('Could not inspect local credential settings; refusing to publish.');}}
+ const needles=[...new Set(values.flatMap(v=>[v,Buffer.from(v).toString('base64'),encodeURIComponent(v)]))];
+ const check=(body,path)=>{if(needles.some(value=>body.includes(value)))throw Error(`Configured credential detected in ${path}; nothing was pushed.`);};
+ for(const file of manifest.files.filter(f=>!f.deleted))check(await readFile(join(root,file.path),'utf8'),file.path);
+ // Inspect every historical blob, including credentials removed by a later commit.
+ const objects=(await git(root,'rev-list','--objects','main')).split('\n').filter(Boolean),ids=objects.map(line=>line.split(' ')[0]);
+ for(const oid of ids){const type=(await git(root,'cat-file','-t',oid)).trim();if(type==='blob')check(await git(root,'cat-file','blob',oid),'Git history');}
+ return{configuredCredentialsCompared:new Set(values).size,credentialMatches:0};
+}
+export async function repositoryChecks(root,{remoteCheck=true}={}){
+ if((await realpath(root))!==(await git(root,'rev-parse','--show-toplevel')).trim())throw Error('Run publishing from Peyton’s own repository root.');
+ if((await git(root,'branch','--show-current')).trim()!==publishTarget.branch)throw Error('Automatic publishing requires main; no branch switching or force push is performed.');
+ if((await git(root,'remote','get-url','origin')).trim()!==publishTarget.remote)throw Error('Origin must be the approved ross-mulcahy/peyton HTTPS repository.');
+ if(remoteCheck){
+  const repo=JSON.parse((await execute('gh',['repo','view',publishTarget.repository,'--json','nameWithOwner,viewerPermission'],{cwd:root,timeout:30000})).stdout);
+  if(repo.nameWithOwner!==publishTarget.repository||!['ADMIN','MAINTAIN','WRITE'].includes(repo.viewerPermission))throw Error('GitHub write access to the approved repository is unavailable.');
+  const head=(await execute('gh',['api',`repos/${publishTarget.repository}/git/ref/heads/main`,'--jq','.object.sha'],{cwd:root,timeout:30000})).stdout.trim();
+  try{await git(root,'merge-base','--is-ancestor',head,'HEAD');}catch{throw Error('GitHub main changed or is ahead. Fetch and review/merge it first; publishing will not overwrite remote work.');}
+ }
+}
+async function scanner(root){
+ if(process.env.GITLEAKS_BIN){await access(process.env.GITLEAKS_BIN);return process.env.GITLEAKS_BIN;}
+ try{await execute('gitleaks',['version']);return'gitleaks';}catch{}
+ const cached=join(root,'.cache/tools/gitleaks');try{await access(cached);return cached;}catch{throw Error('Install Gitleaks or set GITLEAKS_BIN. Secret scanning is required; no scan is skipped.');}
+}
+async function secretChecks(root,output,step){
+ const bin=await scanner(root),config=join(output,'gitleaks.toml');await writeFile(config,'[extend]\nuseDefault = true\n',{mode:0o600});
+ for(const scope of ['history','staged'])await step(`secret-${scope}`,bin,['git','.',...(scope==='history'?['--log-opts=main']:['--staged']),'--config',config,'--gitleaks-ignore-path','/dev/null','--ignore-gitleaks-allow','--redact=100','--no-banner','--report-format','json','--report-path',join(output,`secret-${scope}.json`)]);
+}
+async function nativeChecks(root,output,step){
+ if(process.platform!=='darwin')throw Error('Publishing Peyton desktop updates requires macOS and native verification.');
+ await step('desktop-package','npm',['run','desktop:package']);
+ const bundle=join(root,'dist/Peyton.app');await step('codesign','/usr/bin/codesign',['--verify','--deep','--strict',bundle]);
+ const fixture=join(output,'smoke-data');const store=createStore(fixture);
+ try{const project=store.put('projects',{id:randomUUID(),name:'Native release fixture',workspace:'work',brief:'Synthetic smoke fixture',context:{},decisions:[],path:'',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});store.newTicket(project,{title:'Preserved native smoke ticket',requirements:'Synthetic fixture only',acceptance:'Visible in native shell'});}finally{store.close();}
+ const port=await new Promise((accept,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>accept(p));});});
+ await step('native-smoke',join(bundle,'Contents/MacOS/Peyton'),['--smoke-test'],{PEYTON_SMOKE_DATA_DIR:fixture,PEYTON_SMOKE_SUPPORT_DIR:join(output,'smoke-support'),PEYTON_SMOKE_PORT:String(port)});
+}
+export async function publishRelease({root=defaultRoot,verify=repositoryChecks,checks,scan=secretChecks,push,onStep=console.log}={}){
+ root=await realpath(root);await verify(root);
+ if((await git(root,'diff','--cached','--name-only')).trim())throw Error('The index already has staged edits. Leave release changes unstaged so they cannot be mixed with a partial commit.');
+ const output=join(root,'.cache/releases',new Date().toISOString().replaceAll(':','-')+'-'+randomUUID());await mkdir(output,{recursive:true,mode:0o700});
+ const report={version:1,repository:publishTarget.repository,branch:'main',startedAt:new Date().toISOString(),status:'checking',steps:[]};let stagedTree=null;
+ const save=()=>writeFile(join(output,'report.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
+ const step=async(name,file,args,extraEnv={})=>{onStep(`Checking ${name}…`);try{
+  const env={...process.env,...extraEnv};delete env.GITLEAKS_CONFIG;delete env.GITLEAKS_CONFIG_TOML;
+  const result=await execute(file,args,{cwd:root,env,timeout:15*60*1000,maxBuffer:8*1024*1024});await writeFile(join(output,name+'.log'),result.stdout+result.stderr,{mode:0o600});report.steps.push({name,passed:true});await save();return result;
+ }catch(error){await writeFile(join(output,name+'.log'),String(error.stdout??'')+String(error.stderr??''),{mode:0o600});report.steps.push({name,passed:false});throw Error(`${name} failed. See ${join(output,name+'.log')}. Nothing was pushed.`);}};
+ try{
+  // Generate release metadata before freezing the checked source tree.
+  await updateBuild(root);const before=await sourceManifest(root),head=(await git(root,'rev-parse','HEAD')).trim();
+  report.release=readBuildInfo(root);report.source=before.sha256;await save();
+  report.credentials=await knownCredentialScan(root,before);
+  if(checks)await checks({root,output,step});else{await step('validation','npm',['run','validate']);await nativeChecks(root,output,step);}
+  if((await sourceManifest(root)).sha256!==before.sha256||(await git(root,'rev-parse','HEAD')).trim()!==head)throw Error('Source changed while checks ran. Rerun the release command; nothing was committed or pushed.');
+  await verify(root);if((await git(root,'diff','--cached','--name-only')).trim())throw Error('The index changed while checks ran; refusing to mix staged work.');await git(root,'add','--all','--',...before.files.map(f=>f.path));stagedTree=(await git(root,'write-tree')).trim();
+  await scan(root,output,step);
+  if((await sourceManifest(root)).sha256!==before.sha256||(await git(root,'write-tree')).trim()!==stagedTree||(await git(root,'rev-parse','HEAD')).trim()!==head)throw Error('Source or index changed during secret scanning. Rerun checks; nothing was pushed.');
+  const names=(await git(root,'diff','--cached','--name-only')).split('\n').filter(Boolean);if(names.some(p=>!publishable(p)))throw Error('Unexpected staged path; refusing publication.');
+  if(names.length){onStep('Checks passed. Committing source…');await git(root,'commit','-m',`Release Peyton v${report.release.version} · Build ${report.release.build}`);stagedTree=null;}
+  const commit=(await git(root,'rev-parse','HEAD')).trim();report.commit=commit;report.status='committed';await save();
+  await verify(root);if((await sourceManifest(root)).sha256!==before.sha256||(await git(root,'rev-parse','HEAD')).trim()!==commit||(await git(root,'diff','--cached','--name-only')).trim())throw Error('Source, index or HEAD changed after commit; review it before publishing.');
+  onStep('Pushing checked main to ross-mulcahy/peyton…');
+  if(push)await push({root,commit});else{
+   await execute('git',['-c','credential.helper=','-c','credential.helper=!gh auth git-credential','push','--set-upstream','origin','main'],{cwd:root,timeout:120000,maxBuffer:1000000});
+   const remote=(await execute('gh',['api',`repos/${publishTarget.repository}/git/ref/heads/main`,'--jq','.object.sha'],{cwd:root,timeout:30000})).stdout.trim();if(remote!==commit)throw Error('Remote commit confirmation did not match. Review GitHub before retrying.');
+  }
+  report.status='pushed';report.endedAt=new Date().toISOString();await save();onStep(`Published ${commit.slice(0,8)}. Report: ${join(output,'report.json')}`);return report;
+ }catch(error){
+  if(stagedTree&&stagedTree===(await git(root,'write-tree').catch(()=>'' )).trim())await git(root,'reset','HEAD','--','.').catch(()=>{});
+  report.status='failed';report.error=error.message;report.endedAt=new Date().toISOString();await save();throw error;
+ }
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+ if(process.argv.length>2){console.error('This release command accepts no skip-check or force-push flags.');process.exitCode=1;}
+ else await publishRelease().catch(error=>{console.error(error.message);process.exitCode=1;});
+}

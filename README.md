@@ -35,7 +35,9 @@ npm run desktop:package  # macOS; produces dist/Peyton.app
 
 Validation includes application tests and offline prompt contract evaluations. Offline evaluations make no AI calls. The Mac app is locally signed; it is not a notarized public installer.
 
-See the [user guide](docs/USER_GUIDE.md) for setup, providers, permissions, backups and testing. Release/build conventions are in [AGENTS.md](AGENTS.md).
+See the [user guide](docs/USER_GUIDE.md) for setup, providers, permissions, backups and testing. Product requirements are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). Release/build conventions are in [AGENTS.md](AGENTS.md).
+
+For maintainers, `npm run release:publish` runs all release checks, a synthetic native smoke, and required secret scans before committing and pushing `main` to `ross-mulcahy/peyton`. It requires macOS, GitHub CLI write access and Gitleaks (on PATH, in `.cache/tools/gitleaks`, or via `GITLEAKS_BIN`). Reports stay under `.cache/releases/`. Ordinary validation never publishes.
 
 ## Licence
 
