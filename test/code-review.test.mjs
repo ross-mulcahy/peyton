@@ -248,3 +248,43 @@ test('a blocker that names no requirement is a follow-up and does not block', ()
   assert.equal(tied.verdict, 'changes_requested');
   assert.match(reviewFeedback(tied), /Do not add handling for other inputs/);
 });
+
+test('later review rounds see their own earlier blocking items', () => {
+  const earlier = [
+    validateReview({
+      verdict: 'changes_requested',
+      summary: 'Accents',
+      criteria: [{ id: 'AC1', status: 'met', evidence: 'x' }],
+      findings: [
+        {
+          severity: 'major',
+          breaks: 'AC1',
+          file: 'name.js',
+          line: 2,
+          issue: 'Combining accents are kept.',
+          fix: 'NFD.'
+        },
+        { severity: 'minor', breaks: '', file: 'name.js', line: 3, issue: 'Rename var.', fix: 'Rename.' }
+      ]
+    })
+  ];
+  const prompt = reviewPrompt({
+    ticket: { title: 'T', requirements: 'R', acceptance: 'AC1' },
+    change: { text: 'diff', attempts: 2, truncated: false },
+    checks: 'passed',
+    earlier,
+    canReadProject: false
+  });
+  assert.match(prompt, /YOUR EARLIER REVIEWS/);
+  assert.match(prompt, /Combining accents are kept/);
+  assert.doesNotMatch(prompt, /Rename var/);
+  assert.match(prompt, /Never object to a change your earlier review asked for/);
+  assert.match(prompt, /every problem you find in this one pass/);
+  const first = reviewPrompt({
+    ticket: { title: 'T', requirements: 'R', acceptance: 'AC1' },
+    change: { text: 'diff', attempts: 1, truncated: false },
+    checks: 'passed',
+    canReadProject: false
+  });
+  assert.doesNotMatch(first, /EARLIER REVIEWS/);
+});
