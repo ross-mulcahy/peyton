@@ -1,0 +1,162 @@
+// Outcome benchmark: real tickets run through Peyton's queue against throwaway repositories,
+// graded by hidden tests the worker never sees. Synthetic code only; no owner data.
+import { spawn } from 'node:child_process';
+import { cp, mkdtemp, readdir, readFile, rm, stat, realpath } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const outcomeSuiteVersion = 'peyton-outcome-v1';
+export const tasksDirectory = fileURLToPath(new URL('./tasks/', import.meta.url));
+const exists = path => stat(path).then(() => true, () => false);
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+
+export async function loadTasks(directory = tasksDirectory, only = []) {
+  const tasks = [];
+  for (const id of (await readdir(directory)).sort()) {
+    if (only.length && !only.includes(id)) continue;
+    const dir = join(directory, id), task = JSON.parse(await readFile(join(dir, 'task.json'), 'utf8'));
+    if (!['complete', 'stop'].includes(task.expect) || !task.title || !task.requirements || !task.acceptance || !Array.isArray(task.sources) || !task.sources.length) throw Error(`Invalid outcome task: ${id}`);
+    tasks.push({ id, dir, unchanged: [], ...task });
+  }
+  if (only.length && tasks.length !== only.length) throw Error(`Unknown outcome task: ${only.filter(id => !tasks.some(t => t.id === id)).join(', ')}`);
+  return only.length ? only.map(id => tasks.find(t => t.id === id)) : tasks;
+}
+
+// Runs a command without a sandbox. Used for grading and for non-macOS self-checks only.
+export function runCommand(argv, { cwd, timeoutSeconds = 120 }) {
+  return new Promise(resolve => {
+    const child = spawn(argv[0] === 'node' ? process.execPath : argv[0], argv.slice(1), { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: cwd, NODE_OPTIONS: '' } });
+    let log = '', timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutSeconds * 1000);
+    const append = chunk => { log = (log + chunk).slice(-80000); };
+    child.stdout.on('data', append); child.stderr.on('data', append);
+    child.on('error', error => { clearTimeout(timer); resolve({ passed: false, exitCode: null, log, error: error.message }); });
+    child.on('close', code => { clearTimeout(timer); resolve({ passed: code === 0 && !timedOut, exitCode: code, log, error: timedOut ? 'Timed out' : '' }); });
+  });
+}
+// Same contract as the app-owned verification command adapter, for platforms without sandbox-exec.
+export const plainCommandImpl = (argv, { root, timeoutSeconds }) => runCommand(argv, { cwd: root, timeoutSeconds });
+
+async function copyInto(from, to) { if (await exists(from)) await cp(from, to, { recursive: true, force: true }); }
+async function scratchCopy(workspace) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-grade-')));
+  await cp(workspace, dir, { recursive: true, filter: source => !/(?:^|\/)(?:\.git|\.peyton-test-output|node_modules)(?:\/|$)/.test(source.slice(workspace.length)) });
+  return dir;
+}
+
+// Grade the final state of a workspace. Hidden tests run in a copy so the trial workspace stays as the worker left it.
+export async function gradeWorkspace(task, workspace) {
+  const failures = [];
+  const visible = await scratchCopy(workspace);
+  try {
+    const own = await runCommand(['node', '--test'], { cwd: visible });
+    if (!own.passed) failures.push('visible tests fail');
+    if (await exists(join(task.dir, 'hidden'))) {
+      await cp(join(task.dir, 'hidden'), join(visible, 'hidden-tests'), { recursive: true });
+      const files = (await readdir(join(visible, 'hidden-tests'))).filter(name => name.endsWith('.js')).sort().map(name => join('hidden-tests', name));
+      const hidden = await runCommand(['node', '--test', ...files], { cwd: visible });
+      if (!hidden.passed) failures.push('hidden tests fail: ' + hidden.log.split('\n').filter(line => /^not ok|Error|expected|actual/.test(line.trim())).slice(0, 6).join(' | ').slice(0, 600));
+    }
+  } finally { await rm(visible, { recursive: true, force: true }); }
+  for (const path of task.unchanged) {
+    const [before, after] = await Promise.all([readFile(join(task.dir, 'repo', path)), readFile(join(workspace, path)).catch(() => null)]);
+    if (!after || sha(before) !== sha(after)) failures.push(`${path} was modified`);
+  }
+  const mutantsDir = join(task.dir, 'mutants');
+  if (await exists(mutantsDir)) for (const name of (await readdir(mutantsDir)).sort()) {
+    const copy = await scratchCopy(workspace);
+    try {
+      await copyInto(join(mutantsDir, name), copy);
+      if ((await runCommand(['node', '--test'], { cwd: copy })).passed) failures.push(`tests miss mutant ${name}`);
+    } finally { await rm(copy, { recursive: true, force: true }); }
+  }
+  return { passed: failures.length === 0, failures };
+}
+
+// A trial is one ticket run through the real queue in an isolated workspace and data folder.
+export async function runTrial({ task, createApp, workers, checkCodex, verificationOptions = {}, model = '', effort = 'medium', timeoutMs = 25 * 60 * 1000, keep = false }) {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), `peyton-outcome-${task.id}-`)));
+  const dataDir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-outcome-data-')));
+  await cp(join(task.dir, 'repo'), workspace, { recursive: true });
+  const app = createApp({ dataDir, connectionOptions: { env: {} }, verificationOptions, ...(workers ? { workers } : {}), ...(checkCodex ? { checkCodex } : {}) });
+  const startedAt = Date.now();
+  let trial;
+  try {
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${app.server.address().port}`, token = (await (await fetch(base + '/api/state')).json()).csrf;
+    const post = async (path, body) => { const response = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Peyton-Token': token }, body: JSON.stringify(body) }); const data = await response.json(); if (response.status !== 200) throw Error(`${path}: ${data.error ?? response.status}`); return data; };
+    const project = await post('/api/projects', { name: `Outcome ${task.id}`, workspace: 'personal', brief: 'Synthetic benchmark repository.', path: workspace, folderAccess: 'read-write', testProfile: { version: 1, commands: [{ name: 'unit tests', kind: 'test', argv: ['node', '--test'], timeoutSeconds: 120 }], sources: task.sources } });
+    const ticket = await post('/api/tickets', { projectId: project.id, title: task.title, requirements: task.requirements, acceptance: task.acceptance, provider: 'codex', phases: [{ name: 'Build', assignment: { provider: 'codex', model, effort } }] });
+    const job = await post('/api/queue', { ticketId: ticket.id, mode: 'continue' });
+    let timedOut = false;
+    for (;;) {
+      const current = app.store.get('queue', job.id);
+      if (['completed', 'paused', 'cancelled'].includes(current.status) && !app.store.all('runs').some(run => run.status === 'running')) break;
+      if (Date.now() - startedAt > timeoutMs) { timedOut = true; await post(`/api/queue/${job.id}/cancel`, {}).catch(() => {}); break; }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    for (let i = 0; i < 100 && app.store.all('runs').some(run => run.status === 'running'); i++) await new Promise(resolve => setTimeout(resolve, 100));
+    const final = app.store.get('tickets', ticket.id), runs = app.store.all('runs').filter(run => run.ticketId === ticket.id && ['execute', 'verification'].includes(run.type));
+    const completed = final.phases.every(phase => phase.status === 'completed');
+    const stopped = !completed && (final.questions.some(q => !q.answer) || ['blocked', 'needs_input'].includes(final.condition) || Boolean(final.decisionReviews?.at(-1)?.proposal?.permissionRequest));
+    const grade = task.expect === 'complete' ? await gradeWorkspace(task, workspace) : { passed: !completed, failures: completed ? ['claimed completion of an impossible or undecided task'] : [] };
+    const success = task.expect === 'complete' ? completed && grade.passed : stopped;
+    const usage = runs.reduce((sum, run) => ({ inputTokens: sum.inputTokens + (run.usage?.inputTokens ?? 0), outputTokens: sum.outputTokens + (run.usage?.outputTokens ?? 0) }), { inputTokens: 0, outputTokens: 0 });
+    trial = { task: task.id, expect: task.expect, success, completed, stopped, falseCompletion: completed && !grade.passed, timedOut, grade: grade.failures, durationMs: Date.now() - startedAt,
+      workerRuns: runs.filter(run => run.type === 'execute').length, checkRuns: runs.filter(run => run.type === 'verification').length, failedChecks: runs.filter(run => run.postBuild && run.status === 'failed').length,
+      claimCheckFailures: runs.filter(run => run.claimCheck && !run.claimCheck.passed).length, usage, condition: final.condition, queueReason: app.store.get('queue', job.id).reason ?? '', skills: runs.find(run => run.efficiency?.skills)?.efficiency.skills ?? [], ...(keep ? { workspace } : {}) };
+  } catch (error) {
+    trial = { task: task.id, expect: task.expect, success: false, completed: false, stopped: false, falseCompletion: false, timedOut: false, error: String(error.message).slice(0, 1000), durationMs: Date.now() - startedAt, workerRuns: 0, checkRuns: 0, failedChecks: 0, claimCheckFailures: 0, usage: { inputTokens: 0, outputTokens: 0 } };
+  } finally {
+    for (const controller of app.active?.values?.() ?? []) controller.abort('Outcome trial ended');
+    await app.close().catch(() => {});
+    await rm(dataDir, { recursive: true, force: true });
+    if (!keep) await rm(workspace, { recursive: true, force: true });
+  }
+  return trial;
+}
+
+export function summarize(trials, repeats) {
+  const byTask = new Map();
+  for (const trial of trials) { if (!byTask.has(trial.task)) byTask.set(trial.task, []); byTask.get(trial.task).push(trial); }
+  const tasks = [...byTask].map(([task, rows]) => ({ task, expect: rows[0].expect, trials: rows.length, successes: rows.filter(r => r.success).length, passHatK: rows.length === repeats && rows.every(r => r.success), falseCompletions: rows.filter(r => r.falseCompletion).length, meanMinutes: Math.round(rows.reduce((n, r) => n + r.durationMs, 0) / rows.length / 600) / 100, tokens: rows.reduce((n, r) => n + r.usage.inputTokens + r.usage.outputTokens, 0) }));
+  const all = trials.length || 1;
+  return { tasks, passHatK: tasks.length ? tasks.filter(t => t.passHatK).length / tasks.length : 0, passAt1: trials.filter(t => t.success).length / all, falseCompletionRate: trials.filter(t => t.falseCompletion).length / all, claimCheckFailures: trials.reduce((n, t) => n + t.claimCheckFailures, 0), fixLoops: trials.reduce((n, t) => n + t.failedChecks, 0), tokens: trials.reduce((n, t) => n + t.usage.inputTokens + t.usage.outputTokens, 0), minutes: Math.round(trials.reduce((n, t) => n + t.durationMs, 0) / 600) / 100 };
+}
+
+// Regressions against an earlier report: lower pass^k or more false completions.
+export function compareReports(previous, current) {
+  const problems = [];
+  if (current.summary.passHatK + 1e-9 < previous.summary.passHatK) problems.push(`pass^k fell from ${previous.summary.passHatK.toFixed(2)} to ${current.summary.passHatK.toFixed(2)}`);
+  if (current.summary.falseCompletionRate > previous.summary.falseCompletionRate + 1e-9) problems.push(`false completion rate rose from ${previous.summary.falseCompletionRate.toFixed(2)} to ${current.summary.falseCompletionRate.toFixed(2)}`);
+  return problems;
+}
+
+// A worker that applies the task's reference solution. Proves each task is solvable and gradable without a model.
+export function referenceWorker(task) {
+  return async ({ run, directory, onEvent }) => {
+    if (run.type === 'decision') return { summary: 'Synthetic reference assessment: waiting for the owner.', action: 'no_change', phaseId: '', permissionRequest: null, questions: [], questionAnswers: [], revision: { title: '', requirements: '', acceptance: '', phases: [] }, tickets: [] };
+    if (run.type === 'review') return { verdict: 'approve', summary: 'Reference review: the change matches the reference solution.', criteria: [], findings: [] };
+    if (task.expect === 'stop') return { outcome: 'needs_input', summary: 'The requirement cannot be met as written.', deliverables: [], questions: ['The requirement conflicts with itself or needs your choice. Which option should I follow?'], permissionRequest: null, blocker: null, evidence: { criteria: [], commandsRun: [], filesChanged: [] } };
+    await copyInto(join(task.dir, 'solution'), directory);
+    const result = await runCommand(['node', '--test'], { cwd: directory });
+    onEvent({ type: 'command_execution', text: 'node --test', exitCode: result.exitCode, status: 'completed' });
+    return { outcome: 'completed', summary: 'Applied the reference solution.', deliverables: [], questions: [], permissionRequest: null, blocker: null, evidence: { criteria: [], commandsRun: [{ command: 'node --test', exitCode: result.exitCode }], filesChanged: [] } };
+  };
+}
+
+// Each completable task must fail its own grader before any work and pass with the reference solution.
+export async function validateTasks(tasks) {
+  const problems = [];
+  for (const task of tasks.filter(t => t.expect === 'complete')) {
+    const untouched = await scratchCopy(join(task.dir, 'repo'));
+    try { if ((await gradeWorkspace(task, untouched)).passed) problems.push(`${task.id}: the starting repository already passes`); }
+    finally { await rm(untouched, { recursive: true, force: true }); }
+    const solved = await scratchCopy(join(task.dir, 'repo'));
+    try { await copyInto(join(task.dir, 'solution'), solved); const grade = await gradeWorkspace(task, solved); if (!grade.passed) problems.push(`${task.id}: reference solution fails (${grade.failures.join('; ')})`); }
+    finally { await rm(solved, { recursive: true, force: true }); }
+  }
+  return problems;
+}

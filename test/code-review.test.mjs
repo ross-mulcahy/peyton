@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createApp } from '../server.mjs';
+import { validateReview, reviewFeedback, reviewPrompt } from '../lib/code-review.mjs';
+
+const approve = { verdict: 'approve', summary: 'Each criterion is shown by the change.', criteria: [{ id: 'AC1', status: 'met', evidence: 'app.js:1 returns 2' }], findings: [{ severity: 'minor', file: 'app.js', line: 1, issue: 'Name could be clearer.', fix: 'Rename.' }] };
+const reject = { verdict: 'approve', summary: 'Looks fine overall.', criteria: [{ id: 'AC1', status: 'not_met', evidence: 'value is still 1' }], findings: [{ severity: 'major', file: 'test/app.test.js', line: 3, issue: 'Test asserts nothing.', fix: 'Assert the value.' }] };
+
+test('the verdict follows from findings, and feedback carries only blocking items', () => {
+  assert.equal(validateReview(approve).verdict, 'approve');
+  const review = validateReview(reject);
+  assert.equal(review.verdict, 'changes_requested'); assert.equal(review.reviewerVerdict, 'approve');
+  const feedback = reviewFeedback(review);
+  assert.match(feedback, /AC1 not met/); assert.match(feedback, /major test\/app\.test\.js:3/); assert.doesNotMatch(feedback, /Rename/);
+  assert.throws(() => validateReview({ ...approve, findings: [{ severity: 'urgent', file: '', line: 0, issue: '', fix: '' }] }));
+  const prompt = reviewPrompt({ ticket: { title: 'T', requirements: 'R', acceptance: 'AC1' }, change: { text: 'diff', attempts: 1, truncated: false }, checks: 'passed', canReadProject: false });
+  assert.match(prompt, /find reasons it should not be accepted/); assert.match(prompt, /only have the text above/);
+});
+
+async function fixture(t, { reviews, deepseek = false }) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-review-')));
+  await writeFile(join(root, 'app.js'), 'export const value = 1;\n');
+  const prompts = [], reviewers = [];
+  let builds = 0;
+  const build = async ({ run, prompt, directory, onEvent }) => {
+    if (run.type === 'review') { reviewers.push({ provider: run.provider, prompt }); return reviews(reviewers.length); }
+    if (run.type === 'decision') return { summary: 'No change.', action: 'no_change', phaseId: '', permissionRequest: null, questions: [], questionAnswers: [], revision: { title: '', requirements: '', acceptance: '', phases: [] }, tickets: [] };
+    builds++; prompts.push(prompt);
+    await writeFile(join(directory, 'app.js'), `export const value = ${builds + 1};\n`);
+    onEvent({ type: 'file_change', changes: [{ path: 'app.js' }], status: 'completed' });
+    return { outcome: 'completed', summary: 'BUILDER-ONLY SUMMARY: I am confident this is perfect.', deliverables: [], questions: [], permissionRequest: null, blocker: null, evidence: { criteria: [], commandsRun: [], filesChanged: ['app.js'] } };
+  };
+  const app = createApp({ dataDir: root + '-data', connectionOptions: { env: {} }, checkCodex: async () => ({ available: true }), workers: { codex: build, deepseek: build }, verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: 'ok', error: '' }) } });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); await rm(root + '-data', { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${app.server.address().port}`, token = (await (await fetch(base + '/api/state')).json()).csrf;
+  const post = async (path, body, status = 200) => { const r = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Peyton-Token': token }, body: JSON.stringify(body) }); const data = await r.json(); assert.equal(r.status, status, JSON.stringify(data)); return data; };
+  if (deepseek) { await post('/api/connections/deepseek', { apiKey: 'fake-test-only', model: 'test-paid' }); await post('/api/billing/rates', { rates: [{ model: 'test-paid', inputUsd: 1, outputUsd: 1 }] }); }
+  const project = await post('/api/projects', { name: 'Review fixture', workspace: 'personal', path: root, folderAccess: 'read-write', testProfile: { version: 1, commands: [{ name: 'unit tests', kind: 'test', argv: ['/usr/bin/true'] }], sources: ['app.js'] } });
+  const ticket = await post('/api/tickets', { projectId: project.id, title: 'Change the value', requirements: 'Set value to 2.', acceptance: 'AC1: value is 2.', provider: 'codex', phases: ['Build'] });
+  const until = async fn => { for (let i = 0; i < 600; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 10)); } throw Error('Timed out'); };
+  const queue = async () => { const job = await post('/api/queue', { ticketId: ticket.id, mode: 'continue' }); await until(() => ['completed', 'paused'].includes(app.store.get('queue', job.id).status) && !app.store.all('runs').some(r => r.status === 'running')); return app.store.get('queue', job.id); };
+  return { app, post, ticket, queue, prompts, reviewers, get builds() { return builds; } };
+}
+
+test('a passing change is reviewed in a fresh context before Build completes', async t => {
+  const f = await fixture(t, { reviews: () => approve });
+  const job = await f.queue();
+  assert.equal(job.status, 'completed');
+  assert.deepEqual(f.app.store.all('runs').map(r => r.type), ['execute', 'verification', 'review']);
+  const review = f.app.store.all('runs')[2], ticket = f.app.store.get('tickets', f.ticket.id);
+  assert.equal(review.provider, 'codex'); assert.equal(review.allowEdits, false); assert.equal(review.review.verdict, 'approve');
+  assert.match(f.reviewers[0].prompt, /value = 2/); assert.match(f.reviewers[0].prompt, /Automated checks passed/);
+  assert.doesNotMatch(f.reviewers[0].prompt, /BUILDER-ONLY SUMMARY/);
+  assert.equal(ticket.phases[0].status, 'completed'); assert.match(ticket.phases[0].evidence, /Independent review approved/);
+});
+
+test('requested changes go back to the worker with the findings, then pause after two rounds', async t => {
+  const f = await fixture(t, { reviews: n => n === 1 ? reject : approve });
+  assert.equal((await f.queue()).status, 'completed');
+  assert.equal(f.builds, 2); assert.match(f.prompts[1], /Test asserts nothing/);
+  assert.match(f.reviewers[1].prompt, /attempt 2/);
+
+  const g = await fixture(t, { reviews: () => reject });
+  const job = await g.queue();
+  assert.equal(job.status, 'paused'); assert.match(job.reason, /requested changes 3 times/);
+  assert.equal(g.builds, 3); assert.equal(g.app.store.get('tickets', g.ticket.id).phases[0].status, 'pending');
+});
+
+test('DeepSeek reviews run automatically only within the per-ticket allowance, then Codex reviews', async t => {
+  const f = await fixture(t, { reviews: () => approve, deepseek: true });
+  assert.equal((await f.queue()).status, 'completed');
+  const paid = f.app.store.all('runs').find(r => r.type === 'review');
+  assert.equal(paid.provider, 'deepseek'); assert.equal(paid.billing.approval, 'automatic-review-allowance'); assert.ok(paid.billing.reservationUsd > 0);
+
+  const g = await fixture(t, { reviews: () => approve, deepseek: true });
+  await g.post('/api/review/settings', { enabled: true, provider: 'auto', deepseekMaxUsdPerTicket: 0 });
+  assert.equal((await g.queue()).status, 'completed');
+  const free = g.app.store.all('runs').find(r => r.type === 'review');
+  assert.equal(free.provider, 'codex'); assert.equal(free.billing, undefined); assert.match(free.reviewOf.fallback, /allowance/);
+  await g.post('/api/review/settings', { enabled: true, provider: 'auto', deepseekMaxUsdPerTicket: 9 }, 400);
+});
+
+test('turning review off completes Build after the checks alone', async t => {
+  const f = await fixture(t, { reviews: () => reject });
+  await f.post('/api/review/settings', { enabled: false, provider: 'auto', deepseekMaxUsdPerTicket: 0.25 });
+  assert.equal((await f.queue()).status, 'completed');
+  assert.deepEqual(f.app.store.all('runs').map(r => r.type), ['execute', 'verification']);
+});

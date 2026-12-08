@@ -1,6 +1,6 @@
 {
   "name": "peyton",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "private": true,
   "type": "module",
   "description": "A local project board with bounded Codex and DeepSeek workers",
@@ -16,6 +16,7 @@
     "check": "node scripts/check-syntax.mjs",
     "desktop:package": "node scripts/package-desktop.mjs",
     "eval:offline": "node scripts/run-prompt-evals.mjs",
+    "eval:outcome": "node scripts/run-outcome-evals.mjs",
     "preeval:offline": "node scripts/update-build.mjs",
     "validate": "npm run check && npm test && npm run eval:offline",
     "release:publish": "node scripts/release-publish.mjs"
