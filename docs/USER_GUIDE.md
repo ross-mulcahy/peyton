@@ -1,5 +1,7 @@
 # Peyton
 
+[REQUIREMENTS.md](REQUIREMENTS.md) is the product baseline. This guide covers operating detail; where the two disagree, the requirements win and this guide should be corrected.
+
 A local, single-user project board for Work and Personal. Tickets keep requirements, acceptance criteria, ordered phases, clarifications, decisions, and worker outputs together.
 
 ## Start
@@ -99,11 +101,11 @@ Permissions are stored locally in SQLite separately from workspace records. Port
 
 ## Data, boundaries, and recovery
 
-- The HTTP server binds to `127.0.0.1` only. Keep it local; it has no multi-user authentication or remote hosting support. Requests have host/origin checks, a CSRF token for writes, bounded request bodies, and a restrictive Content Security Policy.
+- The HTTP server binds to `127.0.0.1` only and rejects requests whose Host is not `127.0.0.1` or `localhost`, so a Tailscale or LAN address cannot reach it directly. Use an SSH tunnel (`ssh -L 4310:127.0.0.1:4310 your-mac`) if you need it from another device. It has no multi-user authentication or remote hosting support. Requests have host/origin checks, a CSRF token for writes, bounded request bodies, and a restrictive Content Security Policy.
 - SQLite records live in `data/peyton.sqlite` (WAL enabled). Run schemas and final JSON outputs live in `data/runs/<run-id>/`. Text-only Codex projects use `data/scratch/<project-id>/` as their working folder. All `data/` is gitignored.
 - **Work and Personal are organizational boundaries, not independent security environments.** They share a database and process. Only the chosen project's context is assembled into a worker prompt, but Codex is not restricted from reading every other file on your Mac merely by a workspace label. The Codex sandbox controls execution; a Git worktree alone would not provide read isolation.
-- Outputs and questions render as escaped plain text, not executable HTML or Markdown. Artifacts are text/path references in this build; no arbitrary local-file serving is exposed.
-- One run can be active globally. There is no automatic scheduling, app-level retry, provider fallback, model escalation, or spending loop. Codex CLI may perform its own connection retries; reported provider errors appear in the run. A run times out after 15 minutes. DeepSeek output tokens are bounded, but this is not a monetary budget system. Token usage is recorded if supplied; exact cost and subscription allowance are not calculated.
+- Outputs and questions render as escaped plain text, not executable HTML or Markdown. Review files are served only from Peyton's saved snapshots, by run and artifact ID (see Deliverable review); arbitrary local paths are never served.
+- One run can be active globally. Work starts automatically only in these cases: the queue continuing an approved plan through its phases, a read-only Peyton assessment after you save an answer or decision (using permitted Codex), and one app-owned recovery check for a Peyton-owned blocker. There is no app-level retry of failures, provider fallback, model escalation, or paid call without fresh approval. Codex CLI may perform its own connection retries; reported provider errors appear in the run. A run times out after 15 minutes. DeepSeek output tokens are bounded, but this is not a monetary budget system. Token usage is recorded if supplied; exact cost and subscription allowance are not calculated.
 - Cancellation terminates the worker process group (or aborts the API request). Cancellation does not undo actions or guarantee that a provider will not bill work already performed.
 - Closing the tab does not stop a run while the Node server is alive. Stopping the server or sleeping the Mac interrupts progress. Incomplete runs are marked interrupted on startup and are never automatically retried. Inspect file changes before retrying.
 - A server lock prevents two Peyton servers from sharing the same data folder. Normal shutdown cancels its workers. Force-killing the server can leave a detached Codex worker running; inspect and stop any orphaned worker before retrying interrupted work. This prototype does not provide crash-proof process supervision.
@@ -125,15 +127,9 @@ The tests use temporary SQLite databases and injected test workers. They make **
 
 UI verification and any actual provider smoke tests are separate from these deterministic tests.
 
-## Next increments
+## Not yet implemented
 
-- Codex App Server integration for resumable sessions and approvals inside tickets.
-- Explicit dependencies and scheduling eligibility (currently dependency notes are text, phases are sequential).
-- Per-phase worker presets and actual token/cost budgets.
-- Isolated coding worktrees and diff/artifact previews.
-- Keychain-backed secrets, scheduled backups, archive/delete workflows.
-
-The board intentionally has no automated multi-agent routing, Claude integration, third-party connectors, or remote synchronization yet.
+See **Explicit limitations and deferred scope** in [REQUIREMENTS.md](REQUIREMENTS.md). In short: Codex App Server sessions with in-ticket approvals, isolated coding worktrees, Keychain-backed secrets, Claude and direct OpenAI adapters, and remote synchronization are not implemented. Context7 is the only documentation connector.
 
 ## Ticket dependencies and phase assignments
 
@@ -220,7 +216,7 @@ Set a ticket’s **estimated API budget** from **Queue & spending → Set API bu
 
 Usage and estimated cost are saved per run and aggregated per ticket, including attempts in Trash. Reported usage replaces a reservation using the confirmed rate snapshot. Missing usage keeps the full reservation; failures and cancellations never silently refund it. Unpriced older runs are flagged separately. These are local dispatch controls and estimates, **not an enforceable provider billing cap**. Actual prices, tokenization and billing are controlled by the vendor; confirm costs in its dashboard. Backups retain ticket budgets, run usage/cost snapshots, queue history and Updates, but local price confirmations remain on this Mac and restored queue approvals are revoked.
 
-**Updates** persistently records finished phases, deliverables awaiting review, questions, stopped runs, and queue approval/pause reasons. Read receipts persist in the workspace. Optional **Enable desktop alerts** requests browser permission only when clicked. Alerts use generic workspace text, not ticket contents. Desktop delivery requires a supported secure browser context and an open Peyton tab; remote HTTP/Tailscale IP tabs may not support it. Closed-browser push, SMS and email are not configured. Missed events remain in Updates when you return.
+**Updates** persistently records finished phases, deliverables awaiting review, questions, stopped runs, and queue approval/pause reasons. Read receipts persist in the workspace. Optional **Enable desktop alerts** requests browser permission only when clicked. Alerts use generic workspace text, not ticket contents. Desktop delivery requires a supported secure browser context and an open Peyton tab on `127.0.0.1` or `localhost`. Closed-browser push, SMS and email are not configured. Missed events remain in Updates when you return.
 
 ### Working inside a project
 
@@ -287,7 +283,7 @@ Run **Peyton.app** from `dist/` or copy it to Applications. This local build is 
 
 The initial workspace location is recorded in the bundle's `desktop-defaults.json`. An optional override is read from `~/Library/Application Support/Peyton/desktop.json` (`dataDirectory`, optional `environmentFile`, optional `port`). **File → Choose Existing Workspace** records an override after verifying that the selected folder contains `peyton.sqlite`; reopening the app applies it. It does not move or merge data. If a configured database is missing, Peyton reports an error instead of silently creating a new empty workspace.
 
-The service binds to loopback only, normally port 4310. Its identity must match the configured workspace and release. A same-workspace, same-release service already running can be reused; the app never kills an unrelated or older service. Stop the old terminal service after its work finishes before the first desktop launch. The existing database lock prevents two services writing the same workspace. Browser/Tailscale access can continue to use the same local service while the app runs.
+The service binds to loopback only, normally port 4310. Its identity must match the configured workspace and release. A same-workspace, same-release service already running can be reused; the app never kills an unrelated or older service. Stop the old terminal service after its work finishes before the first desktop launch. The existing database lock prevents two services writing the same workspace. A browser on this Mac can use the same local service while the app runs.
 
 Closing the window keeps the app and service running for queue work, notifications and iCloud imports. Click its Dock icon to reopen. **Quit Peyton** stops a service that the app started, and asks for confirmation if work or maintenance is active or cannot be checked. An externally started service is left running. No background login item is installed; reopen Peyton after restarting your Mac. Logs are owner-only at `~/Library/Application Support/Peyton/service.log`. The app supports native backup/restore file selection and Save dialogs for downloads; existing files are not silently overwritten. **File → Back Up Now** uses the existing full-backup flow, including configured iCloud backup behavior. Backups exclude API credentials as before; preserve the workspace folder to retain those settings.
 
@@ -403,7 +399,7 @@ A repeated answered question without demonstrated new build evidence, or the sam
 
 ### Local source history, phase skills and prompt evaluations
 
-The source checkout uses local Git with a baseline commit and reviewable follow-up commits. Workspace history remains in the external data directory and backups; it is not part of Git. No remote or publishing is configured. Review with `git status`, `git diff` and `git log`; use a new revert commit for a reviewed rollback rather than rewriting history.
+The source checkout uses local Git with a baseline commit and reviewable follow-up commits. Workspace history remains in the external data directory and backups; it is not part of Git. The public repository is `ross-mulcahy/peyton`; updates reach it only through `npm run release:publish` (see [AGENTS.md](../AGENTS.md)). Review with `git status`, `git diff` and `git log`; use a new revert commit for a reviewed rollback rather than rewriting history.
 
 Six bundled skills live under `skills/`: Scope, Build, Verify, Diagnose, Review and Report. Peyton selects one primary skill and Report for each worker prompt. The selected IDs and content hashes are recorded under the run's efficiency metadata. Skills are part of the release fingerprint and native package, so editing an instruction requires a new build. The explicit loader works with the existing isolated worker configuration and does not enable globally installed MCPs or skills.
 
