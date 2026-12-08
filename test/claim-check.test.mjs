@@ -301,3 +301,15 @@ test('shell-wrapped, escaped commands match the command the worker reports', asy
   };
   assert.equal(checkClaims({ result: paraphrase, ledger, provider: 'codex', allowEdits: true }).passed, false);
 });
+
+test('backslashes inside the command survive; only the shell wrapper quoting is undone', async () => {
+  const { commandText } = await import('../lib/claim-check.mjs');
+  const claim = String.raw`node -e 'console.log(["\tada king\nlovelace\r\n", "al"])'`;
+  const recorded = String.raw`/bin/zsh -lc "node -e 'console.log([\"\\tada king\\nlovelace\\r\\n\", \"al\"])'"`;
+  assert.equal(commandText(recorded), commandText(claim));
+  assert.match(commandText(claim), /\\n/);
+  assert.equal(commandText(String.raw`/bin/zsh -lc 'echo '\''hi'\'' $HOME'`), commandText(`echo 'hi' $HOME`));
+  const heredoc = "node <<'NODE'\nconsole.log(`$" + '{1}\\n`)\nNODE';
+  const wrapped = '/bin/zsh -lc "' + heredoc.replace(/([\\"$`])/g, '\\$1') + '"';
+  assert.equal(commandText(wrapped), commandText(heredoc));
+});
