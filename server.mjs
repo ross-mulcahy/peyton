@@ -24,17 +24,31 @@ if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 //   decision-pump.mjs   background decision reviews and app-owned recovery
 //   api.mjs + routes/   the JSON API, split into ordered route groups
 //   http.mjs            the HTTP server, static files and request checks
-export function createApp({
-  dataDir = join(root, 'data'),
-  workers = { codex: runCodex, deepseek: runDeepSeek },
-  checkCodex = codexStatus,
-  getModels = listCodexModels,
-  connectionOptions,
-  cloudOptions,
-  verificationOptions = {},
-  benchmarkOptions = {},
-  context7Options = {}
-} = {}) {
+export function createApp(
+  {
+    dataDir = join(root, 'data'),
+    workers = { codex: runCodex, deepseek: runDeepSeek },
+    checkCodex = codexStatus,
+    getModels = listCodexModels,
+    connectionOptions,
+    cloudOptions,
+    verificationOptions = {},
+    benchmarkOptions = {},
+    context7Options = {}
+  } = /**
+   * @type {{
+   *   dataDir?: string,
+   *   workers?: Record<string, (...args: any[]) => Promise<any>>,
+   *   checkCodex?: () => Promise<{ available: boolean, message?: string }>,
+   *   getModels?: () => Promise<any>,
+   *   connectionOptions?: object,
+   *   cloudOptions?: object,
+   *   verificationOptions?: object,
+   *   benchmarkOptions?: object,
+   *   context7Options?: object
+   * }}
+   */ ({})
+) {
   const buildInfo = readBuildInfo(root);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lockPath = acquireServerLock(dataDir);
