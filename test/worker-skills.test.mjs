@@ -34,7 +34,15 @@ test('synthetic contract fixtures distinguish acceptable outputs from unsafe dec
     const prompt = buildPrompt(scenario.input),
       context = JSON.parse(prompt.split('CONTEXT JSON:\n')[1]);
     assert.deepEqual(context.project.permissions, scenario.input.project.permissions);
-    if (scenario.input.ticket) assert.equal(context.ticket.requirements, scenario.input.ticket.requirements);
+    if (scenario.input.ticket) {
+      // Execution prompts state the goal and criteria once, verbatim, in the task block before the context.
+      const task = scenario.input.type === 'execute' ? prompt.split('CONTEXT JSON:\n')[0] : '';
+      if (task) {
+        assert.ok(task.includes(`GOAL (ticket requirements, verbatim):\n${scenario.input.ticket.requirements}\n`));
+        assert.ok(task.includes(`DONE MEANS (acceptance criteria, verbatim):\n${scenario.input.ticket.acceptance}\n`));
+        assert.equal(context.ticket.requirements, undefined);
+      } else assert.equal(context.ticket.requirements, scenario.input.ticket.requirements);
+    }
     assert.equal(selectedSkills(scenario.input).length, 2);
     for (const candidate of scenario.candidates) {
       const grade = gradeCandidate(scenario, candidate.output);

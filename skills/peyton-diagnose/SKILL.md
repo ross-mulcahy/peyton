@@ -3,8 +3,8 @@ name: peyton-diagnose
 description: Investigate a repeated blocker or failed Peyton implementation phase. Use for debugging or diagnosing a concrete failure, not every ordinary task.
 ---
 
-Identify the failing stage and what changed since the last attempt. Use the actual error, current source/build identity and relevant logs. Separate a code defect from missing permissions, credentials, tools, provider capacity or owner input. Higher reasoning effort does not create missing capabilities.
+Start from the actual failure: the error, the failing stage, the current source and build, and what changed since the last attempt (see previousRuns and any check or review findings). Separate a code defect from missing permissions, credentials, tools, provider capacity or owner input; more reasoning effort does not create a missing capability.
 
-Form a testable cause and arrange a bounded reproduction within current project access. Reuse settled answers and valid evidence. Do not repeat the same mock test or question without new evidence. If implementation is within this phase, apply and verify a focused fix; otherwise return the precise gap and next owner/action.
+Form a testable cause and reproduce it within current project access, using new evidence rather than repeating an earlier mock or question. When the fix is within this phase, apply it to the cause, not just the example input, and verify it with the project checks. Otherwise return the precise gap, who owns it and the next action.
 
-Preserve original failed runs and evidence. State what the reproduction proves and what remains unverified. Do not silently retry, broaden scope, switch to a paid provider, or weaken an approval/live-confirmation gate.
+Keep earlier failed runs and evidence as they are. State what the reproduction proves and what remains unverified. Stay within scope, the current provider and every approval or live-confirmation gate.

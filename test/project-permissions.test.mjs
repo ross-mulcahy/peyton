@@ -129,7 +129,7 @@ test('permissions inherit across tickets, remain informational for scoping, and 
     const r = f.app.store.get('runs', started.data.id);
     assert.equal(r.context.projectPermissions[0].id, grant.id);
     assert.equal(r.context.projectPermissions[0].executable, true);
-    assert.match(f.seen.at(-1).prompt, /Use inherited project permissions/);
+    assert.match(f.seen.at(-1).prompt, /use a matching grant without asking for it again/);
   }
   const scope = await f.req('/api/runs', { type: 'scope', projectId: f.p.id, brief: 'Plan only' });
   assert.equal(scope.status, 200);

@@ -259,7 +259,7 @@ test('resuming passing local checks hands evidence to the verifier, while change
   );
   assert.equal(f.modelCalls(), 1);
   assert.match(prompt, /"coverage":"command-tests"/);
-  assert.match(prompt, /do not ask for those confirmations again/);
+  assert.match(prompt, /Saved owner confirmations count for the checks they cover/);
   assert.equal(f.app.store.get('tickets', f.ticket.id).status, 'review');
 });
 test('a decision saved during local verification prevents automatic phase completion', async t => {
