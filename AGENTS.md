@@ -17,6 +17,10 @@ For each delivered update that changes runtime source (`server.mjs`, `lib/`, `pu
 - Preserve the separate package release version; update it intentionally for a semantic release, not for each restart.
 - When the running app must restart, check that it is idle first and preserve existing workspace data. Report the resulting version/build when delivering the update.
 
+## Model providers
+
+- Workers run through the provider registry in `lib/providers.mjs`: each provider is a `run(request)` function plus capabilities (`localFiles`, `commandLog`, `images`, `reasoningEffort`, `sessions`, `billing`). Branch on capabilities, not on provider names, in new code; a new backend is a new registry entry. Providers with sessions report `{ type: 'session', text: id }`, which Peyton keeps as `run.providerSession` for a later resume.
+
 ## Browser UI
 
 - `public/` is plain ES modules with no build step. Build new or changed views with the `html` tagged template in `public/html.js`, which escapes every interpolated value, instead of string concatenation with manual `escape()` calls. Keep one module per view (`public/run-record.js` is the pattern: a `create…` factory taking its dependencies) rather than growing `public/app.js`.

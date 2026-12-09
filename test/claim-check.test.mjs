@@ -330,3 +330,18 @@ test('a long inline check script is kept by its start, not rejected', async () =
   const other = recordActivity(null, { type: 'command_execution', text: '/bin/zsh -lc "node --test"', exitCode: 0 });
   assert.equal(checkClaims({ result, ledger: other, provider: 'codex', allowEdits: true }).passed, false);
 });
+
+test("a run keeps the provider's resumable session id", async t => {
+  const f = await fixture(t, {
+    worker: args => {
+      args.onEvent({ type: 'session', text: 'thread-123' });
+      args.onEvent({ type: 'session', text: 'thread-ignored' });
+      return honest(args);
+    },
+    checks: () => pass
+  });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'one' });
+  await f.until(() => f.app.store.get('queue', job.id).status === 'completed');
+  const run = f.app.store.all('runs').find(r => r.type === 'execute');
+  assert.deepEqual(run.providerSession, { provider: 'codex', id: 'thread-123' });
+});
