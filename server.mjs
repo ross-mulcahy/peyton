@@ -9,6 +9,7 @@ import { createStore } from './lib/store.mjs';
 import { codexStatus, runCodex, runDeepSeek, listCodexModels } from './lib/workers.mjs';
 import { acquireServerLock } from './lib/server/lock.mjs';
 import { instrumentStore } from './lib/server/store-diagnostics.mjs';
+import { createChangeFeed } from './lib/server/changes.mjs';
 import { createServices } from './lib/server/services.mjs';
 import { createRunner } from './lib/server/runs.mjs';
 import { createDecisionPump } from './lib/server/decision-pump.mjs';
@@ -88,8 +89,9 @@ export function createApp(
   Object.assign(app, createRunner(app));
   Object.assign(app, createDecisionPump(app));
   const { quoteRun, startRun, kickDecisionReviews } = app;
-  const reviewTimer = setInterval(kickDecisionReviews, 250);
-  reviewTimer.unref();
+  // The decision pump runs when the workspace changes, and at least once a
+  // second for reviews that become due with time.
+  app.changes = createChangeFeed(store, { onChange: kickDecisionReviews });
 
   app.queue = createQueue({
     store,
@@ -120,7 +122,7 @@ export function createApp(
   });
   async function close() {
     app.closing = true;
-    clearInterval(reviewTimer);
+    app.changes.close();
     app.queue.close();
     for (const controller of active.values()) controller.abort('Peyton is shutting down');
     await new Promise(resolve => server.close(resolve));
@@ -137,7 +139,7 @@ export function createApp(
       /* Already removed. */
     }
   }
-  return { server, store, cloud: app.cloud, close };
+  return { server, store, cloud: app.cloud, changes: app.changes, close };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
