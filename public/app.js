@@ -1115,14 +1115,55 @@ async function poll() {
     progressDisconnected = true;
     updateProgressPanels();
     if (modal.open) syncRunOptions(); /* Preserve local form input while reconnecting. */
-  } finally {
-    setTimeout(poll, state.data?.active ? 1500 : 5000);
   }
+}
+
+// The server pushes a notice over /api/events whenever the workspace changes;
+// each notice triggers one refresh. Without a live connection the board falls
+// back to polling. A slow poll continues regardless, as a safety net.
+const updates = { timer: 0, running: false, again: false, live: false };
+function schedulePoll(delay) {
+  clearTimeout(updates.timer);
+  updates.timer = setTimeout(runPoll, delay);
+}
+async function runPoll() {
+  if (updates.running) {
+    updates.again = true;
+    return;
+  }
+  updates.running = true;
+  try {
+    await poll();
+  } finally {
+    updates.running = false;
+    if (updates.again) {
+      updates.again = false;
+      schedulePoll(0);
+    } else schedulePoll(updates.live ? 30000 : state.data?.active ? 1500 : 5000);
+  }
+}
+function listenForChanges() {
+  if (typeof EventSource !== 'function') return;
+  const source = new EventSource('/api/events');
+  source.addEventListener('open', () => {
+    updates.live = true;
+  });
+  source.addEventListener('change', () => {
+    updates.live = true;
+    schedulePoll(0);
+  });
+  // EventSource reconnects by itself; poll in the meantime.
+  source.addEventListener('error', () => {
+    if (!updates.live) return;
+    updates.live = false;
+    schedulePoll(1500);
+  });
 }
 
 try {
   await refresh();
-  poll();
+  listenForChanges();
+  runPoll();
 } catch (error) {
   $('#main').innerHTML =
     `<div class="error" role="alert">Could not open Peyton. ${escape(error.message)} Reload after checking the server.</div>`;
