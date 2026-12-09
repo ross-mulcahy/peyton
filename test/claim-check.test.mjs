@@ -115,7 +115,7 @@ test('completion with an unmet criterion and impossible claims fail; unseen file
   assert.match(files.warnings[0], /src\/c\.js/);
 });
 
-async function fixture(t, { worker, checks }) {
+async function fixture(t, { worker, checks, resumeSessions }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-claims-')));
   await writeFile(join(root, 'app.js'), 'export const value = 1;\n');
   let workerCalls = 0,
@@ -125,6 +125,7 @@ async function fixture(t, { worker, checks }) {
     dataDir: root + '-data',
     connectionOptions: { env: {} },
     checkCodex: async () => ({ available: true }),
+    ...(resumeSessions === undefined ? {} : { resumeSessions }),
     workers: {
       codex: async input => {
         workerCalls++;
@@ -344,4 +345,74 @@ test("a run keeps the provider's resumable session id", async t => {
   await f.until(() => f.app.store.get('queue', job.id).status === 'completed');
   const run = f.app.store.all('runs').find(r => r.type === 'execute');
   assert.deepEqual(run.providerSession, { provider: 'codex', id: 'thread-123' });
+});
+
+const sessionWorker = requests => (input, call) => {
+  requests.push({ prompt: input.prompt, resume: input.resume ?? null });
+  input.onEvent({ type: 'session', text: `thread-${call}` });
+  return honest(input);
+};
+
+test('a fix attempt continues the worker session with only the check feedback', async t => {
+  const requests = [];
+  const f = await fixture(t, { worker: sessionWorker(requests), checks: n => (n === 2 ? pass : failing) });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', job.id).status === 'completed');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].resume, null);
+  assert.deepEqual(requests[1].resume, { session: 'thread-1' });
+  assert.match(requests[1].prompt, /reran the project checks on your final source and they failed/);
+  assert.match(requests[1].prompt, /expected 2, got 1/);
+  assert.match(requests[1].prompt, /evidence covers this attempt only/);
+  assert.doesNotMatch(requests[1].prompt, /CONTEXT JSON/);
+  assert.ok(requests[1].prompt.length < requests[0].prompt.length / 3);
+  const [first, second] = f.app.store.all('runs').filter(r => r.type === 'execute');
+  assert.equal(second.resumeOf.runId, first.id);
+  assert.equal(second.resumeOf.session, 'thread-1');
+  assert.equal(second.efficiency.promptBytes, Buffer.byteLength(requests[1].prompt));
+  assert.equal(second.claimCheck.passed, true);
+  assert.equal(f.app.store.get('tickets', f.ticket.id).phases[0].status, 'completed');
+});
+
+test('a session that cannot be resumed falls back to a fresh session with the full prompt', async t => {
+  const requests = [];
+  const record = sessionWorker(requests);
+  const f = await fixture(t, {
+    worker: (input, call) => {
+      if (input.resume) {
+        requests.push({ prompt: input.prompt, resume: input.resume });
+        throw new Error('no rollout found for thread id thread-1');
+      }
+      return record(input, call);
+    },
+    checks: n => (n === 2 ? pass : failing)
+  });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', job.id).status === 'completed');
+  assert.deepEqual(
+    requests.map(r => Boolean(r.resume)),
+    [false, true, false]
+  );
+  assert.match(requests[2].prompt, /CONTEXT JSON/);
+  assert.match(requests[2].prompt, /expected 2, got 1/);
+  const second = f.app.store.all('runs').filter(r => r.type === 'execute')[1];
+  assert.equal(second.resumeOf.fellBack, true);
+  assert.equal(second.status, 'succeeded');
+  assert.ok(second.events.some(e => /Could not continue the earlier session/.test(e.text)));
+});
+
+test('resuming can be turned off', async t => {
+  const requests = [];
+  const f = await fixture(t, {
+    worker: sessionWorker(requests),
+    checks: n => (n === 2 ? pass : failing),
+    resumeSessions: false
+  });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', job.id).status === 'completed');
+  assert.deepEqual(
+    requests.map(r => r.resume),
+    [null, null]
+  );
+  assert.equal(f.app.store.all('runs').filter(r => r.type === 'execute')[1].resumeOf, undefined);
 });

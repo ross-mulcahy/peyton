@@ -35,7 +35,9 @@ export function createApp(
     cloudOptions,
     verificationOptions = {},
     benchmarkOptions = {},
-    context7Options = {}
+    context7Options = {},
+    // Fix attempts continue the worker's own session. PEYTON_RESUME_SESSIONS=0 turns this off.
+    resumeSessions = process.env.PEYTON_RESUME_SESSIONS !== '0'
   } = /**
    * @type {{
    *   dataDir?: string,
@@ -46,7 +48,8 @@ export function createApp(
    *   cloudOptions?: object,
    *   verificationOptions?: object,
    *   benchmarkOptions?: object,
-   *   context7Options?: object
+   *   context7Options?: object,
+   *   resumeSessions?: boolean
    * }}
    */ ({})
 ) {
@@ -85,6 +88,7 @@ export function createApp(
     diagnostics,
     requestContext
   });
+  app.resumeSessions = resumeSessions;
   const { active, backups, hasActive, notifyUpdate } = app;
   Object.assign(app, createRunner(app));
   Object.assign(app, createDecisionPump(app));
