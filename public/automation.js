@@ -1,5 +1,6 @@
 import { benchmarkMarkup } from './benchmarks.js';
 import { usageMarkup } from './usage.js';
+import { projectAutonomy } from './autonomy.js';
 const usd = value =>
   `$${Number(value ?? 0)
     .toFixed(6)
@@ -147,11 +148,12 @@ export function createAutomationUI({
   }
   function queueDialog(key) {
     const ticket = state.data.tickets.find(t => t.id === key);
+    const ask = projectAutonomy(state.data.projects.find(p => p.id === ticket.projectId)) === 'L0';
     openDialog(
       'queue-ticket',
       key,
       `Queue: ${ticket.title}`,
-      `<form id="queue-form" action="/api/queue" method="post"><fieldset><legend>How far should Peyton continue?</legend><div class="checkbox"><input id="queue-one" type="radio" name="mode" value="one"><label for="queue-one">Run the next phase only</label></div><div class="checkbox"><input id="queue-continue" type="radio" name="mode" value="continue" checked><label for="queue-continue">Continue through the assigned phases</label></div></fieldset><ol>${ticket.phases
+      `<form id="queue-form" action="/api/queue" method="post"><fieldset><legend>How far should Peyton continue?</legend><div class="checkbox"><input id="queue-one" type="radio" name="mode" value="one" ${ask ? 'checked' : ''}><label for="queue-one">Run the next phase only</label></div><div class="checkbox"><input id="queue-continue" type="radio" name="mode" value="continue" ${ask ? 'disabled' : 'checked'}><label for="queue-continue">Continue through the assigned phases</label></div>${ask ? '<p class="hint">This project is set to L0 · Ask, so Peyton pauses after every phase. Change it in Project context.</p>' : ''}</fieldset><ol>${ticket.phases
         .filter(phase => phase.status !== 'completed')
         .map(
           phase =>
