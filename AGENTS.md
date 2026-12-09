@@ -17,6 +17,12 @@ For each delivered update that changes runtime source (`server.mjs`, `lib/`, `pu
 - Preserve the separate package release version; update it intentionally for a semantic release, not for each restart.
 - When the running app must restart, check that it is idle first and preserve existing workspace data. Report the resulting version/build when delivering the update.
 
+## Browser UI
+
+- `public/` is plain ES modules with no build step. Build new or changed views with the `html` tagged template in `public/html.js`, which escapes every interpolated value, instead of string concatenation with manual `escape()` calls. Keep one module per view (`public/run-record.js` is the pattern: a `create…` factory taking its dependencies) rather than growing `public/app.js`.
+- Prettier leaves template contents alone (`embeddedLanguageFormatting: off`); keep whitespace in templates between block elements only.
+- Adopt Preact with htm (vendored, no bundler) only for a new view that outgrows a single panel; do not convert existing views for its own sake.
+
 ## Native app packaging
 
 - Deliver desktop changes using `npm run desktop:package` after checks and final build metadata. Desktop source is under `scripts/desktop/` and is included in the release fingerprint.

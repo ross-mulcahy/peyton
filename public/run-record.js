@@ -1,0 +1,138 @@
+import { html } from './html.js';
+import { providerIssue } from './run-status.js';
+import { runOutcome } from './ui-state.js';
+
+// The run record shown in run dialogs and ticket history: status, provider
+// notices, verification report, result, model selection and activity log.
+// Whitespace in these templates sits only between block elements.
+export function createRunRecord({ waitingFor, providerName, date }) {
+  function providerNotice(run, issue) {
+    const running = run.status === 'running';
+    const waiting = waitingFor.get(run.id) === issue.at;
+    const note = running
+      ? `${waiting ? 'You chose to keep waiting. ' : ''}Codex may reconnect within this attempt. The existing 15-minute limit still applies.`
+      : 'This message was reported during the previous attempt.';
+    return html`<section class="provider-notice" aria-labelledby="provider-heading-${run.id}">
+      <h3 id="provider-heading-${run.id}">${issue.capacity ? 'Model at capacity' : 'Provider reported a problem'}</h3>
+      <p class="prewrap">${issue.text}</p>
+      <p class="hint">${note}</p>
+      <div class="actions">${
+        running && [
+          waiting
+            ? html`<span class="hint">Waiting for the provider…</span>`
+            : html`<button class="button" data-action="wait-run" data-id="${run.id}">Keep waiting</button>`,
+          html`<button class="button danger" data-action="cancel-run" data-id="${run.id}">Cancel run</button>`
+        ]
+      }${run.provider === 'codex' && html`<button class="button primary" data-action="change-model" data-id="${run.id}">${running ? 'Stop & change model' : 'Choose another model'}</button>`}</div>
+      <p class="hint">Changing models opens a review screen. A new attempt starts only when you confirm it.</p>
+    </section>`;
+  }
+
+  function controls(run) {
+    const running = run.status === 'running';
+    if (run.type === 'decision')
+      return (
+        running &&
+        html`<button class="button danger" data-action="cancel-run" data-id="${run.id}">Cancel assessment</button>`
+      );
+    const issue = providerIssue(run);
+    if (issue) return providerNotice(run, issue);
+    return (
+      running &&
+      html`<p class="hint">Working… progress is saved locally. You can close this dialog.</p>
+      <button class="button danger" data-action="cancel-run" data-id="${run.id}">Cancel run</button>`
+    );
+  }
+
+  function verificationReport(run) {
+    const { report } = run;
+    const targeted = report.targets?.files?.length > 0;
+    const fingerprint = targeted
+      ? report.targets.sha256
+      : report.source?.files?.length
+        ? report.source.sha256
+        : 'Not configured';
+    return html`<details open>
+      <summary>Automated verification · ${report.passed ? 'Passed' : 'Failed'}</summary>
+      <p class="hint">No AI call · ${report.coverage} · ${report.endedAt}</p>
+      <ul>${report.checks.map(check => html`<li>${check.passed ? '✓' : '✗'} ${check.name}${check.error && `: ${check.error}`}</li>`)}</ul>
+      ${report.limitations.map(item => html`<p class="hint">${item}</p>`)}
+      <p class="hint">Tested ${targeted ? 'target' : 'source'} fingerprint: ${fingerprint}</p>
+      <ul>${(run.artifacts ?? []).map(artifact => html`<li><a href="/api/runs/${run.id}/artifacts/${artifact.id}/download" download>${artifact.filename}</a></li>`)}</ul>
+    </details>`;
+  }
+
+  function resultSummary(result) {
+    return html`<p class="prewrap">${result.summary}</p>
+      ${
+        result.deliverables?.length > 0 &&
+        html`<h3>Deliverables & evidence</h3>
+        <ul>${result.deliverables.map(item => html`<li class="prewrap">${item}</li>`)}</ul>`
+      }
+      ${
+        result.questions?.length > 0 &&
+        html`<h3>Questions</h3>
+        <ul>${result.questions.map(question => html`<li>${question}</li>`)}</ul>`
+      }`;
+  }
+
+  function routing(run) {
+    const choice = run.routing.choice === 'recommendation' ? 'Recommendation used' : 'Manual override';
+    return html`<details>
+      <summary>Model selection · ${choice}</summary>
+      <p>${run.routing.policyVersion} · ${run.routing.difficulty} difficulty</p>
+      <ul>${run.routing.reasons.map(reason => html`<li>${reason}</li>`)}</ul>
+    </details>`;
+  }
+
+  function activity(run) {
+    const lines = run.events.map(
+      event => `[${date(event.at)}] ${event.type}: ${event.usage ? JSON.stringify(event.usage) : event.text}`
+    );
+    return html`<details><summary>Activity & usage (${run.events.length})</summary><pre>${lines.join('\n\n')}</pre></details>`;
+  }
+
+  function modelLine(run) {
+    const access = run.allowEdits ? 'Project edits allowed' : 'Read-only';
+    const model = run.model
+      ? ` · ${run.model}`
+      : run.provider === 'local'
+        ? ' · No model call'
+        : ' · Provider default model';
+    const effort = run.provider === 'codex' ? ` · ${run.effort} effort` : '';
+    return html`<p class="hint">${access}${model}${effort}</p>`;
+  }
+
+  /** @returns {string} */
+  function runMarkup(run) {
+    const result = run.result;
+    const recovered =
+      'Recovered the saved blocked response without another AI call. Verification remains pending. The original invalid-result failure is retained in the recovery receipt.';
+    return String(html`<article class="run-output">
+      <div class="actions"><span class="badge ${run.status === 'succeeded' ? '' : 'neutral'}">${runOutcome(run)}</span><strong>${run.phaseName}</strong><span class="hint">${providerName(run.provider)} · ${date(run.startedAt)}</span></div>
+      ${controls(run)}
+      ${run.recovery?.kind === 'missing_request' && html`<p class="notice" role="status">${recovered}</p>`}
+      ${run.error && html`<p class="error">${run.error}</p>`}
+      ${run.report && verificationReport(run)}
+      ${result && resultSummary(result)}
+      ${run.routing && routing(run)}
+      ${run.events.length > 0 && activity(run)}
+      ${run.type === 'scope' && result && html`<p class="hint">${result.tickets.length} draft tickets · ${run.imported ? 'Imported' : 'Awaiting your review'}</p>`}
+      ${modelLine(run)}
+    </article>`);
+  }
+
+  /** Re-renders a run record in place, keeping focus and an open details panel. */
+  function updateRunView(container, run) {
+    const focused = document.activeElement;
+    const inside = container.contains(focused);
+    const action = inside ? focused.dataset.action : null;
+    const expanded = container.querySelector('details')?.open;
+    container.innerHTML = runMarkup(run);
+    if (expanded && container.querySelector('details')) container.querySelector('details').open = true;
+    if (action) container.querySelector(`[data-action="${CSS.escape(action)}"]`)?.focus();
+    else if (inside && focused.tagName === 'SUMMARY') container.querySelector('summary')?.focus();
+  }
+
+  return { runMarkup, updateRunView };
+}
