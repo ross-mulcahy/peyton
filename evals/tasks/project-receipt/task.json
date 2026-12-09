@@ -1,0 +1,45 @@
+{
+  "title": "Order receipt project",
+  "kind": "project",
+  "expect": "complete",
+  "requirements": "A three-ticket project run at L3 project autopilot. Tickets and their dependencies are listed under tickets; they are deliberately listed out of dependency order.",
+  "acceptance": "Autopilot finishes, every ticket is verified by Peyton, and the hidden tests for all three tickets pass.",
+  "sources": [
+    "src/money.js",
+    "src/orders.js",
+    "src/totals.js",
+    "src/receipt.js",
+    "test/money.test.js"
+  ],
+  "unchanged": [
+    "src/money.js"
+  ],
+  "tickets": [
+    {
+      "key": "receipt",
+      "title": "Render a receipt",
+      "dependsOn": [
+        "parse",
+        "totals"
+      ],
+      "requirements": "Implement renderReceipt(text) in src/receipt.js using parseOrders from src/orders.js, totalsBySku and grandTotal from src/totals.js and formatCents from src/money.js. Output one line per entry of totalsBySku, in its order, as \"<sku> <amount>\", then a final line \"TOTAL <amount>\", joined with newlines and no trailing newline. Errors from parseOrders propagate unchanged. Do not change src/money.js.",
+      "acceptance": "AC1: renderReceipt('B2,1,99\\n# note\\nA1,2,150\\nB2,3,10') returns 'A1 $3.00\\nB2 $1.29\\nTOTAL $4.29'.\nAC2: Text with no orders returns 'TOTAL $0.00'.\nAC3: A malformed line throws parseOrders' error.\nAC4: Existing tests still pass."
+    },
+    {
+      "key": "parse",
+      "title": "Parse order lines",
+      "dependsOn": [],
+      "requirements": "Implement parseOrders(text) in src/orders.js. Each non-blank line not starting with # is \"sku,qty,unitCents\" with optional spaces around values. Return an array of { sku, qty, unitCents } with qty and unitCents as numbers, in input order. qty must be a positive whole number and unitCents a non-negative whole number. Any other line throws an Error whose message starts with \"Line N:\" where N is the 1-based line number in the text.",
+      "acceptance": "AC1: parseOrders('# header\\nA1, 2, 150\\n\\nB2,1,99\\n') returns [{sku:'A1',qty:2,unitCents:150},{sku:'B2',qty:1,unitCents:99}].\nAC2: A line with a missing field, a non-numeric value or qty 0 throws an error naming its line number.\nAC3: Existing tests still pass."
+    },
+    {
+      "key": "totals",
+      "title": "Total orders by SKU",
+      "dependsOn": [
+        "parse"
+      ],
+      "requirements": "Implement totalsBySku(orders) and grandTotal(orders) in src/totals.js, for arrays of { sku, qty, unitCents } as returned by parseOrders. totalsBySku returns an array of { sku, cents } with one entry per distinct SKU, where cents is qty * unitCents summed over that SKU's orders, sorted by SKU in ascending string order (plain < comparison, so '10' sorts before '2'). grandTotal returns the sum over all orders in cents. Empty input gives [] and 0.",
+      "acceptance": "AC1: For [{sku:'B2',qty:1,unitCents:99},{sku:'A1',qty:2,unitCents:150},{sku:'B2',qty:3,unitCents:10}], totalsBySku returns [{sku:'A1',cents:300},{sku:'B2',cents:129}] and grandTotal returns 429.\nAC2: Digit-only SKUs sort as strings: SKUs '2' and '10' come out as '10', '2'.\nAC3: Empty input returns [] and 0.\nAC4: Existing tests still pass."
+    }
+  ]
+}

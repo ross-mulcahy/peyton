@@ -333,3 +333,68 @@ test('at L2 a verified ticket unblocks its dependants but still waits for the ow
     assert.match(JSON.stringify(refused), /accepted prerequisites/);
   }
 });
+
+test('L3 autopilot runs a project in dependency order and finishes with a report for batch review', async t => {
+  const f = await fixture(t, { reviews: () => approve, autonomy: 'L3' });
+  const second = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Build on the value',
+    requirements: 'Use value.',
+    acceptance: 'AC1: uses value.',
+    provider: 'codex',
+    phases: ['Build'],
+    dependencies: [f.ticket.id]
+  });
+  // Reorder so the dependant comes first in the project: autopilot still runs the prerequisite first.
+  const state = await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'start' });
+  assert.equal(state.status, 'running');
+  assert.deepEqual(state.ticketIds, [f.ticket.id, second.id]);
+  await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'start' }, 409);
+  await f.until(() => f.app.store.get('local_settings', `autopilot:${f.project.id}`).status !== 'running');
+  const done = f.app.store.get('local_settings', `autopilot:${f.project.id}`);
+  assert.equal(done.status, 'finished', done.stopReason);
+  assert.deepEqual(
+    done.report.tickets.map(ticket => [ticket.title, ticket.verified, ticket.status]),
+    [
+      ['Change the value', true, 'review'],
+      ['Build on the value', true, 'review']
+    ]
+  );
+  const executes = f.app.store.all('runs').filter(run => run.type === 'execute');
+  assert.deepEqual(
+    executes.map(run => run.ticketId),
+    [f.ticket.id, second.id]
+  );
+  assert.ok(f.app.store.all('notifications').some(n => n.title === 'Project autopilot finished'));
+});
+
+test('L3 autopilot stops the whole project the first time a ticket needs the owner', async t => {
+  const f = await fixture(t, { reviews: () => reject, autonomy: 'L3' });
+  const other = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Independent work',
+    requirements: 'Set value to 3.',
+    acceptance: 'AC1: value is 3.',
+    provider: 'codex',
+    phases: ['Build']
+  });
+  await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'start' });
+  await f.until(
+    () =>
+      f.app.store.get('local_settings', `autopilot:${f.project.id}`).status !== 'running' &&
+      !f.app.store.all('runs').some(run => run.status === 'running')
+  );
+  const stopped = f.app.store.get('local_settings', `autopilot:${f.project.id}`);
+  assert.equal(stopped.status, 'stopped');
+  assert.match(stopped.stopReason, /Change the value needs you\. The independent review requested changes 3 times/);
+  const job = f.app.store.all('queue').find(item => item.ticketId === other.id);
+  assert.equal(job.status, 'paused');
+  assert.equal(job.autopilotPaused, true);
+  assert.equal(f.app.store.all('runs').filter(run => run.ticketId === other.id).length, 0);
+  await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'stop' }, 409);
+});
+
+test('autopilot needs an L3 project', async t => {
+  const f = await fixture(t, { reviews: () => approve, autonomy: 'L2' });
+  await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'start' }, 409);
+});
