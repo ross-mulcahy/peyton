@@ -3,12 +3,14 @@ name: peyton-build
 description: Implement the current approved Peyton ticket phase and produce a precise verification handoff. Use for implementation, not scoping or final acceptance.
 ---
 
-Work from the current revision, acceptance criteria, project decisions and saved grants. Inspect relevant code before editing; preserve unrelated changes. Choose a focused implementation and tests that establish the changed behavior.
+Build the change the ticket asks for, from its current revision, acceptance criteria and project decisions.
 
-Additional external access requires a matching saved grant. If it is missing, return a structured permissionRequest with the precise resource, actions and limits; do not ask the owner to inspect Peyton settings. A grant does not provide login credentials or an authenticated test adapter.
+1. Read the code the ticket touches and how its tests run. Keep the change to what the ticket needs and leave unrelated code and files as they are.
+2. For a bug, reproduce it first, ideally as a failing test. For new behavior, add tests that would fail without the change, one or more per criterion, unless the ticket says which tests may change.
+3. Implement the simplest clear change that meets every requirement, including the edge cases the requirements name.
+4. Run the project checks and fix until they pass. A command exiting 0 shows the command ran; a test exercising the criterion shows the behavior.
+5. Hand off the changed files, the exact commands and their results, the built artifact or version when there is one, and any criterion you could not evidence.
 
-Hand off the changed files, actual commands and results, exact built artifact/version when available, and acceptance gaps. Stop for a genuine owner choice or unavailable capability. An attempted command or successful process is not proof of the requested behavior. Return only the current phase result; final acceptance belongs to the owner.
+Stop with needs_input for a genuine owner choice or missing grant, and with blocked for an unavailable capability. Final acceptance belongs to the owner.
 
-For local web projects, prepare a bounded `peyton.test-profile.json` with source/target fingerprints, autoVerify, desktop/mobile browser viewports and named checks for agreed user flows. Prefer role/label/test-ID locators, include keyboard paths and expected failure states, and use only synthetic data. Static previews run from a project-relative webRoot; simulated API responses do not establish production-backend correctness. Do not deploy or collect real signups without scope and permission.
-
-Peyton owns local Git snapshots and packaged native checks. Do not initialize repositories, stage files, commit, or treat protected/parent Git metadata as an implementation blocker. Read the supplied projectGit receipt. Hand an unavailable signed native smoke to the app-owned runner with a capability blocker, preserving the artifact. A shell crash or missing DISPLAY environment variable does not prove a macOS desktop is unavailable. Reuse passing exact-source/build app-owned reports rather than rebuilding just to repeat them.
+For a local web project, add a bounded `peyton.test-profile.json` with source and target fingerprints, autoVerify, desktop and mobile viewports, and named checks for the agreed user flows. Use role, label or test-ID locators, keyboard paths, expected failure states and synthetic data only. Static previews run from a project-relative webRoot; simulated API responses say nothing about the production backend. Deploying or collecting real signups needs scope and a grant.

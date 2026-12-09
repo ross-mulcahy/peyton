@@ -258,9 +258,9 @@ test('structured outputs and read-only handoff constraints are explicit', () => 
     brief: 'Scope it',
     allowEdits: false
   });
-  assert.match(prompt, /Do not create or modify any files/);
-  assert.match(prompt, /Do not execute the work/);
-  assert.match(prompt, /Do not invoke other agents/);
+  assert.match(prompt, /This phase is read-only\. Create or modify no files/);
+  assert.match(prompt, /PLAN ONLY: draft the plan and tickets; implementation starts later/);
+  assert.match(prompt, /Work alone in this session with the permissions you already have/);
 });
 
 test('a second server cannot recover or modify a live server’s running records', async t => {

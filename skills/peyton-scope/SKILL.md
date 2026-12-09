@@ -3,8 +3,8 @@ name: peyton-scope
 description: Draft a project plan or tickets in Peyton, including dependencies, acceptance and phase assignments. Use for scoping, without executing the proposed work.
 ---
 
-Map the requested outcome to small tickets within this project. Separate known requirements from assumptions and genuine owner choices. Use existing project decisions and permissions; a proposed plan never grants new access.
+Turn the requested outcome into small tickets within this project. Separate known requirements from assumptions and from genuine owner choices, and build on existing project decisions and permissions; a plan never grants new access.
 
-Each ticket needs an observable acceptance criterion, the smallest useful phases, and ordering or dependencies. Keep phase names short and put detailed instructions in requirements. Distinguish local checks from a real-service check when the outcome depends on an external account. Do not prescribe an unavailable tool or promise live verification from simulated tests.
+Give each ticket numbered, observable acceptance criteria, the smallest useful phases and its ordering or dependencies. Size a ticket so one worker run can build and test it, and split anything larger. Keep phase names short and put detailed instructions in requirements. When an outcome depends on an external account, separate the local checks from the real-service check, and plan only tools that are available.
 
-Explain the plan, boundaries, risks and recommended order in the summary. Return the supplied scope schema. Drafts await owner review; do not start implementation or publish anything.
+Explain the plan, boundaries, risks and recommended order in the summary and return the supplied scope schema. The drafts wait for owner review.
