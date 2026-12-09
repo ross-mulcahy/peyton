@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { readBuildInfo } from './lib/build-info.mjs';
 import { createDiagnostics } from './lib/diagnostics.mjs';
 import { createQueue } from './lib/queue.mjs';
+import { createAutopilot } from './lib/autopilot.mjs';
 import { createStore } from './lib/store.mjs';
 import { codexStatus, runCodex, runDeepSeek, listCodexModels } from './lib/workers.mjs';
 import { acquireServerLock } from './lib/server/lock.mjs';
@@ -91,7 +92,12 @@ export function createApp(
   const { quoteRun, startRun, kickDecisionReviews } = app;
   // The decision pump runs when the workspace changes, and at least once a
   // second for reviews that become due with time.
-  app.changes = createChangeFeed(store, { onChange: kickDecisionReviews });
+  app.changes = createChangeFeed(store, {
+    onChange: () => {
+      kickDecisionReviews();
+      app.autopilot?.kick();
+    }
+  });
 
   app.queue = createQueue({
     store,
@@ -102,6 +108,7 @@ export function createApp(
     notify: notifyUpdate
   });
   app.queue.reconcileCompleted();
+  app.autopilot = createAutopilot({ store, queue: app.queue, notify: notifyUpdate });
   for (const run of store.all('runs').filter(run => run.status === 'interrupted')) {
     const project = store.get('projects', run.projectId);
     notifyUpdate({
@@ -124,6 +131,7 @@ export function createApp(
     app.closing = true;
     app.changes.close();
     app.queue.close();
+    app.autopilot.close();
     for (const controller of active.values()) controller.abort('Peyton is shutting down');
     await new Promise(resolve => server.close(resolve));
     const deadline = Date.now() + 5000;

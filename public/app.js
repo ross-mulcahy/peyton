@@ -13,7 +13,7 @@ import { createAutomationUI } from '/automation.js';
 import { createPlanningUI } from '/planning.js';
 import { createDraftReviewUI } from '/draft-review.js';
 import { createRunRecord } from '/run-record.js';
-import { autonomyField } from '/autonomy.js';
+import { autonomyField, autopilotBanner } from '/autonomy.js';
 
 const $ = selector => document.querySelector(selector);
 const escape = value =>
@@ -357,7 +357,7 @@ function boardView() {
       .join('')}</div>` +
     `<div class="brief-panel"><span class="brief-icon" aria-hidden="true">p</span><div class="brief-copy"><h2>Start with the outcome. Peyton can help with the steps.</h2><p>Turn an idea into focused draft tickets, with requirements and a plan you can review.</p></div><button class="button primary" data-action="scope">Scope with Peyton</button></div>` +
     (selectedProject
-      ? `<div class="project-banner"><div><h2>Project context</h2><p class="prewrap">${escape(selectedProject.brief || 'Add the goals and conventions Peyton should use when scoping work.')}</p><p>${escape(selectedProject.path || 'No project folder · text work only')}</p><p class="hint">${(selectedProject.decisions ?? []).filter(d => !(selectedProject.decisions ?? []).some(other => other.supersedes === d.id)).length} current project decisions · included in every run</p></div><button class="button" data-action="view" data-id="inbox">Project Inbox (${scopedCaptures(state).filter(pendingIdea).length})</button><button class="text-button" data-action="edit-project" data-id="${escape(selectedProject.id)}">Edit project</button></div>`
+      ? `<div class="project-banner"><div><h2>Project context</h2><p class="prewrap">${escape(selectedProject.brief || 'Add the goals and conventions Peyton should use when scoping work.')}</p><p>${escape(selectedProject.path || 'No project folder · text work only')}</p><p class="hint">${(selectedProject.decisions ?? []).filter(d => !(selectedProject.decisions ?? []).some(other => other.supersedes === d.id)).length} current project decisions · included in every run</p></div><button class="button" data-action="view" data-id="inbox">Project Inbox (${scopedCaptures(state).filter(pendingIdea).length})</button><button class="text-button" data-action="edit-project" data-id="${escape(selectedProject.id)}">Edit project</button></div>${autopilotBanner(selectedProject, state.data)}`
       : '') +
     projectPlanMarkup(selectedProject) +
     `<div class="toolbar"><div class="board-label"><strong>All tickets</strong><span class="muted">${filtered.length}</span></div><div class="toolbar-controls"><label class="visually-hidden" for="project-filter">Filter by project</label><select id="project-filter"><option value="">All projects</option>${projectOptions(state.projectId)}</select><search class="search-box"><label class="visually-hidden" for="ticket-search">Search tickets</label><input id="ticket-search" type="search" value="${escape(state.search)}" placeholder="Search tickets…" autocomplete="off"></search></div></div>` +
@@ -735,6 +735,12 @@ document.addEventListener('click', async event => {
   if (!button || button.disabled) return;
   const { action, id: key } = button.dataset;
   try {
+    if (action === 'autopilot-start' || action === 'autopilot-stop') {
+      await api(`/api/projects/${key}/autopilot`, { action: action === 'autopilot-start' ? 'start' : 'stop' });
+      await refresh();
+      notify(action === 'autopilot-start' ? 'Project autopilot started.' : 'Project autopilot stopped.');
+      return;
+    }
     if (await screenshotUI.handleAction(action, key, button)) return;
     if (await ticketControls.handleAction(action, key)) return;
     if (await benchmarkUI.handleAction(action, key)) return;

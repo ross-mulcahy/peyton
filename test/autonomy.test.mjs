@@ -13,12 +13,13 @@ import {
   verificationStamp
 } from '../lib/autonomy.mjs';
 import { suspendRestoredAuthority } from '../lib/backups.mjs';
+import { dependencyOrder } from '../lib/autopilot.mjs';
 import { autonomyLevels as uiLevels, autonomyField, projectAutonomy } from '../public/autonomy.js';
 import { assessment } from './decision-helpers.mjs';
 
 const result = { outcome: 'completed', summary: 'Done.', deliverables: ['A document.'], questions: [] };
 
-test('autonomy levels default to L1 and reject levels that are not available yet', () => {
+test('autonomy levels default to L1 and reject unknown levels', () => {
   assert.equal(autonomyLevel({}), 'L1');
   assert.equal(autonomyLevel({ autonomy: 'L9' }), 'L1');
   assert.equal(autonomyLevel({ autonomy: 'L0' }), 'L0');
@@ -26,7 +27,7 @@ test('autonomy levels default to L1 and reject levels that are not available yet
   assert.equal(validateAutonomy('L0'), 'L0');
   assert.throws(() => validateAutonomy('L9'), /L0 to L3/);
   assert.equal(validateAutonomy('L2'), 'L2');
-  assert.throws(() => validateAutonomy('L3'), /not available yet/);
+  assert.equal(validateAutonomy('L3'), 'L3');
   assert.equal(queueMode({ autonomy: 'L0' }, 'continue'), 'one');
   assert.equal(queueMode({ autonomy: 'L1' }, 'one'), 'one');
   assert.equal(queueMode({}, undefined), 'continue');
@@ -37,7 +38,7 @@ test('the browser copy of the levels matches the server', () => {
   assert.equal(projectAutonomy(null), 'L1');
   const markup = String(autonomyField({ autonomy: 'L0' }));
   assert.match(markup, /<option value="L0" selected/);
-  assert.match(markup, /<option value="L3" {2}disabled>/);
+  assert.doesNotMatch(markup, /disabled/);
 });
 
 test('a restored backup drops autopilot levels back to L1', () => {
@@ -95,7 +96,7 @@ const twoPhases = projectId => ({
 
 test('an L0 project pauses after each phase even when the queue entry asked to continue', async t => {
   const { request, until } = await fixture(t, args => (args.run.type === 'decision' ? assessment() : result));
-  const rejected = await request('/api/projects', { name: 'Too far', workspace: 'personal', autonomy: 'L3' });
+  const rejected = await request('/api/projects', { name: 'Too far', workspace: 'personal', autonomy: 'L9' });
   assert.equal(rejected.status, 400);
   const project = (await request('/api/projects', { name: 'Ask first', workspace: 'personal', autonomy: 'L0' })).data;
   assert.equal(project.autonomy, 'L0');
@@ -194,4 +195,17 @@ test('at L2 Peyton applies its own Resume assessment after the owner answers, an
     assert.equal(review.appliedBy, 'peyton');
     assert.equal(s.tickets[0].status, 'review');
   }
+});
+
+test('autopilot orders tickets prerequisites first and keeps project order otherwise', () => {
+  const tickets = [
+    { id: 'c', dependencies: ['b'] },
+    { id: 'a', dependencies: [] },
+    { id: 'b', dependencies: ['a', 'gone'] },
+    { id: 'd' }
+  ];
+  assert.deepEqual(
+    dependencyOrder(tickets).map(ticket => ticket.id),
+    ['a', 'b', 'c', 'd']
+  );
 });

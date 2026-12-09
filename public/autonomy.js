@@ -20,8 +20,9 @@ export const autonomyLevels = [
   {
     id: 'L3',
     label: 'L3 · Project autopilot',
-    summary: 'After you import the scoped tickets, Peyton runs the whole project and stops on the first gate.',
-    available: false
+    summary:
+      'L2, plus: once you import the scoped tickets (or press Start), Peyton runs every open ticket in dependency order within a time and token cap, stops the whole project the first time anything needs you, and finishes with a report for your batch review.',
+    available: true
   }
 ];
 export const projectAutonomy = project =>
@@ -39,4 +40,39 @@ export function autonomyField(project) {
       )}</select>
       <ul class="hint">${autonomyLevels.map(level => html`<li><strong>${level.label}</strong>: ${level.summary}</li>`)}</ul>
     </div>`;
+}
+
+/** Project autopilot status, controls and the last report, shown on an L3 project's board. */
+export function autopilotBanner(project, data) {
+  if (projectAutonomy(project) !== 'L3') return '';
+  const run = (data.autopilot ?? []).find(item => item.projectId === project.id);
+  const running = run?.status === 'running';
+  const report = run?.report;
+  const verified = report?.tickets.filter(ticket => ticket.verified).length ?? 0;
+  return html`<section class="project-banner" aria-labelledby="autopilot-heading">
+      <div>
+        <h2 id="autopilot-heading">Project autopilot</h2>
+        <p>${
+          running
+            ? `Running since ${new Date(run.startedAt).toLocaleString()} · caps ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens. Peyton stops the whole project the first time anything needs you.`
+            : run?.status === 'stopped'
+              ? `Stopped: ${run.stopReason}`
+              : run?.status === 'finished'
+                ? `Finished: ${verified} of ${report.tickets.length} tickets verified by Peyton, ${report.minutes} min, ${report.tokens.toLocaleString()} tokens. Review and accept them, prerequisites first.`
+                : 'Start runs every open ticket in dependency order. Importing reviewed draft tickets starts it too.'
+        }</p>
+        ${
+          report &&
+          html`<ul>${report.tickets.map(
+            ticket =>
+              html`<li>${ticket.title} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}${ticket.followUps ? ` · ${ticket.followUps} reviewer follow-up(s)` : ''}</li>`
+          )}</ul>`
+        }
+      </div>
+      ${
+        running
+          ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>`
+          : html`<button class="button primary" type="button" data-action="autopilot-start" data-id="${project.id}">${run ? 'Start again' : 'Start autopilot'}</button>`
+      }
+    </section>`;
 }
