@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
+/** @type {[string, RegExp, boolean][]} */
 const patterns = [
   ['.', /^server\.mjs$/, false],
   ['lib', /\.mjs$/, true],

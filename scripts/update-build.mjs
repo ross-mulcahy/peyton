@@ -7,7 +7,9 @@ export async function updateBuild(root, clock = () => new Date()) {
   const lock = await open(lockPath, 'wx', 0o600);
   try {
     const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-    let previous = { build: 0 },
+    let previous = /** @type {{ version?: string, build: number, builtAt?: string, sourceSha256?: string }} */ ({
+        build: 0
+      }),
       history = [];
     try {
       previous = JSON.parse(await readFile(join(root, 'build-info.json'), 'utf8'));

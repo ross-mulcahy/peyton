@@ -13,7 +13,7 @@ export async function startDesktopServer({ dataDir, port = 4310, environmentFile
   try {
     await new Promise((accept, reject) => {
       app.server.once('error', reject);
-      app.server.listen(port, '127.0.0.1', accept);
+      app.server.listen(port, '127.0.0.1', () => accept(undefined));
     });
   } catch (error) {
     await app.close();

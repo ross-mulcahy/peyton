@@ -9,6 +9,7 @@ import { createStore } from './lib/store.mjs';
 import { codexStatus, runCodex, runDeepSeek, listCodexModels } from './lib/workers.mjs';
 import { acquireServerLock } from './lib/server/lock.mjs';
 import { instrumentStore } from './lib/server/store-diagnostics.mjs';
+import { createChangeFeed } from './lib/server/changes.mjs';
 import { createServices } from './lib/server/services.mjs';
 import { createRunner } from './lib/server/runs.mjs';
 import { createDecisionPump } from './lib/server/decision-pump.mjs';
@@ -24,17 +25,31 @@ if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 //   decision-pump.mjs   background decision reviews and app-owned recovery
 //   api.mjs + routes/   the JSON API, split into ordered route groups
 //   http.mjs            the HTTP server, static files and request checks
-export function createApp({
-  dataDir = join(root, 'data'),
-  workers = { codex: runCodex, deepseek: runDeepSeek },
-  checkCodex = codexStatus,
-  getModels = listCodexModels,
-  connectionOptions,
-  cloudOptions,
-  verificationOptions = {},
-  benchmarkOptions = {},
-  context7Options = {}
-} = {}) {
+export function createApp(
+  {
+    dataDir = join(root, 'data'),
+    workers = { codex: runCodex, deepseek: runDeepSeek },
+    checkCodex = codexStatus,
+    getModels = listCodexModels,
+    connectionOptions,
+    cloudOptions,
+    verificationOptions = {},
+    benchmarkOptions = {},
+    context7Options = {}
+  } = /**
+   * @type {{
+   *   dataDir?: string,
+   *   workers?: Record<string, (...args: any[]) => Promise<any>>,
+   *   checkCodex?: () => Promise<{ available: boolean, message?: string }>,
+   *   getModels?: () => Promise<any>,
+   *   connectionOptions?: object,
+   *   cloudOptions?: object,
+   *   verificationOptions?: object,
+   *   benchmarkOptions?: object,
+   *   context7Options?: object
+   * }}
+   */ ({})
+) {
   const buildInfo = readBuildInfo(root);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lockPath = acquireServerLock(dataDir);
@@ -74,8 +89,9 @@ export function createApp({
   Object.assign(app, createRunner(app));
   Object.assign(app, createDecisionPump(app));
   const { quoteRun, startRun, kickDecisionReviews } = app;
-  const reviewTimer = setInterval(kickDecisionReviews, 250);
-  reviewTimer.unref();
+  // The decision pump runs when the workspace changes, and at least once a
+  // second for reviews that become due with time.
+  app.changes = createChangeFeed(store, { onChange: kickDecisionReviews });
 
   app.queue = createQueue({
     store,
@@ -106,7 +122,7 @@ export function createApp({
   });
   async function close() {
     app.closing = true;
-    clearInterval(reviewTimer);
+    app.changes.close();
     app.queue.close();
     for (const controller of active.values()) controller.abort('Peyton is shutting down');
     await new Promise(resolve => server.close(resolve));
@@ -123,7 +139,7 @@ export function createApp({
       /* Already removed. */
     }
   }
-  return { server, store, cloud: app.cloud, close };
+  return { server, store, cloud: app.cloud, changes: app.changes, close };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

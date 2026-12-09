@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["server.mjs", "lib/**/*.mjs", "scripts/**/*.mjs"],
+  "exclude": ["scripts/run-outcome-evals.mjs", "scripts/run-prompt-evals.mjs"]
+}

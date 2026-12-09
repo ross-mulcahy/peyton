@@ -233,7 +233,7 @@ async function nativeChecks(root, output, step) {
     const s = net.createServer();
     s.once('error', reject);
     s.listen(0, '127.0.0.1', () => {
-      const p = s.address().port;
+      const p = /** @type {import('node:net').AddressInfo} */ (s.address()).port;
       s.close(() => accept(p));
     });
   });
@@ -243,14 +243,18 @@ async function nativeChecks(root, output, step) {
     PEYTON_SMOKE_PORT: String(port)
   });
 }
-export async function publishRelease({
-  root = defaultRoot,
-  verify = repositoryChecks,
-  checks,
-  scan = secretChecks,
-  push,
-  onStep = console.log
-} = {}) {
+export async function publishRelease(
+  { root = defaultRoot, verify = repositoryChecks, checks, scan = secretChecks, push, onStep = console.log } = /**
+   * @type {{
+   *   root?: string,
+   *   verify?: (root: string) => Promise<void>,
+   *   checks?: (options: { root: string, output: string, step: Function, docsOnly: boolean }) => Promise<void>,
+   *   scan?: (root: string, output: string, step: Function) => Promise<void>,
+   *   push?: Function,
+   *   onStep?: (message: string) => void
+   * }}
+   */ ({})
+) {
   root = await realpath(root);
   await verify(root);
   if ((await git(root, 'diff', '--cached', '--name-only')).trim())
@@ -272,6 +276,7 @@ export async function publishRelease({
   const step = async (name, file, args, extraEnv = {}) => {
     onStep(`Checking ${name}…`);
     try {
+      /** @type {NodeJS.ProcessEnv} */
       const env = { ...process.env, ...extraEnv };
       delete env.GITLEAKS_CONFIG;
       delete env.GITLEAKS_CONFIG_TOML;

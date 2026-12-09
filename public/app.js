@@ -1,13 +1,6 @@
 import { createScreenshotUI } from './screenshots.js';
 import { createBenchmarkUI } from './benchmarks.js';
-import {
-  recentProjects,
-  rememberProject,
-  recentIds,
-  runOutcome,
-  ticketQueueAttention,
-  ticketNeedsAttention
-} from '/ui-state.js';
+import { recentProjects, rememberProject, recentIds, ticketQueueAttention, ticketNeedsAttention } from '/ui-state.js';
 import { createTicketControls, unresolved } from '/ticket-controls.js';
 import { currentProject, pendingIdea, scopedCaptures } from '/capture-scope.js';
 import { providerIssue, runProgress } from '/run-status.js';
@@ -19,6 +12,7 @@ import { createICloudUI } from '/icloud.js';
 import { createAutomationUI } from '/automation.js';
 import { createPlanningUI } from '/planning.js';
 import { createDraftReviewUI } from '/draft-review.js';
+import { createRunRecord } from '/run-record.js';
 
 const $ = selector => document.querySelector(selector);
 const escape = value =>
@@ -95,6 +89,7 @@ const screenshotUI = createScreenshotUI({
   ticketDialog,
   reviewDialog: workflowUI.reviewDialog
 });
+const { runMarkup, updateRunView } = createRunRecord({ waitingFor, providerName, date });
 const draftReviewUI = createDraftReviewUI({ state, $, api, escape, providerName });
 const planningUI = createPlanningUI({
   state,
@@ -612,21 +607,6 @@ function scopeDialog(previous = null) {
   }
   syncRunOptions();
 }
-function runControls(run) {
-  if (run.type === 'decision')
-    return run.status === 'running'
-      ? `<button class="button danger" data-action="cancel-run" data-id="${run.id}">Cancel assessment</button>`
-      : '';
-  const issue = providerIssue(run);
-  const running = run.status === 'running';
-  if (!issue)
-    return running
-      ? `<p class="hint">Working… progress is saved locally. You can close this dialog.</p><button class="button danger" data-action="cancel-run" data-id="${escape(run.id)}">Cancel run</button>`
-      : '';
-  const waiting = waitingFor.get(run.id) === issue.at;
-  return `<section class="provider-notice" aria-labelledby="provider-heading-${escape(run.id)}"><h3 id="provider-heading-${escape(run.id)}">${issue.capacity ? 'Model at capacity' : 'Provider reported a problem'}</h3><p class="prewrap">${escape(issue.text)}</p><p class="hint">${running ? `${waiting ? 'You chose to keep waiting. ' : ''}Codex may reconnect within this attempt. The existing 15-minute limit still applies.` : 'This message was reported during the previous attempt.'}</p><div class="actions">${running ? `${waiting ? '<span class="hint">Waiting for the provider…</span>' : `<button class="button" data-action="wait-run" data-id="${escape(run.id)}">Keep waiting</button>`}<button class="button danger" data-action="cancel-run" data-id="${escape(run.id)}">Cancel run</button>` : ''}${run.provider === 'codex' ? `<button class="button primary" data-action="change-model" data-id="${escape(run.id)}">${running ? 'Stop & change model' : 'Choose another model'}</button>` : ''}</div><p class="hint">Changing models opens a review screen. A new attempt starts only when you confirm it.</p></section>`;
-}
-
 function updateRetryEfforts(preferred) {
   const model = retryCatalog.find(item => item.model === $('#retry-model')?.value);
   if (!model) return;
@@ -694,20 +674,6 @@ async function prepareModelRetry(runId) {
   $('#retry-model').focus();
 }
 
-function runMarkup(run) {
-  const result = run.result;
-  return `<article class="run-output"><div class="actions"><span class="badge ${run.status === 'succeeded' ? '' : 'neutral'}">${escape(runOutcome(run))}</span><strong>${escape(run.phaseName)}</strong><span class="hint">${providerName(run.provider)} · ${date(run.startedAt)}</span></div>${runControls(run)}${run.recovery?.kind === 'missing_request' ? '<p class="notice" role="status">Recovered the saved blocked response without another AI call. Verification remains pending. The original invalid-result failure is retained in the recovery receipt.</p>' : ''}${run.error ? `<p class="error">${escape(run.error)}</p>` : ''}${run.report ? `<details open><summary>Automated verification · ${run.report.passed ? 'Passed' : 'Failed'}</summary><p class="hint">No AI call · ${escape(run.report.coverage)} · ${escape(run.report.endedAt)}</p><ul>${run.report.checks.map(check => `<li>${check.passed ? '✓' : '✗'} ${escape(check.name)}${check.error ? `: ${escape(check.error)}` : ''}</li>`).join('')}</ul>${run.report.limitations.map(item => `<p class="hint">${escape(item)}</p>`).join('')}<p class="hint">Tested ${run.report.targets?.files?.length ? 'target' : 'source'} fingerprint: ${escape(run.report.targets?.files?.length ? run.report.targets.sha256 : run.report.source?.files?.length ? run.report.source.sha256 : 'Not configured')}</p><ul>${(run.artifacts ?? []).map(artifact => `<li><a href="/api/runs/${run.id}/artifacts/${artifact.id}/download" download>${escape(artifact.filename)}</a></li>`).join('')}</ul></details>` : ''}${result ? `<p class="prewrap">${escape(result.summary)}</p>${result.deliverables?.length ? `<h3>Deliverables & evidence</h3><ul>${result.deliverables.map(item => `<li class="prewrap">${escape(item)}</li>`).join('')}</ul>` : ''}${result.questions?.length ? `<h3>Questions</h3><ul>${result.questions.map(q => `<li>${escape(q)}</li>`).join('')}</ul>` : ''}` : ''}${run.routing ? `<details><summary>Model selection · ${run.routing.choice === 'recommendation' ? 'Recommendation used' : 'Manual override'}</summary><p>${escape(run.routing.policyVersion)} · ${escape(run.routing.difficulty)} difficulty</p><ul>${run.routing.reasons.map(reason => `<li>${escape(reason)}</li>`).join('')}</ul></details>` : ''}${run.events.length ? `<details><summary>Activity & usage (${run.events.length})</summary><pre>${escape(run.events.map(event => `[${date(event.at)}] ${event.type}: ${event.usage ? JSON.stringify(event.usage) : event.text}`).join('\n\n'))}</pre></details>` : ''}${run.type === 'scope' && result ? `<p class="hint">${result.tickets.length} draft tickets · ${run.imported ? 'Imported' : 'Awaiting your review'}</p>` : ''}<p class="hint">${run.allowEdits ? 'Project edits allowed' : 'Read-only'}${run.model ? ` · ${escape(run.model)}` : run.provider === 'local' ? ' · No model call' : ' · Provider default model'}${run.provider === 'codex' ? ` · ${escape(run.effort)} effort` : ''}</p></article>`;
-}
-function updateRunView(container, run) {
-  const focused = document.activeElement;
-  const inside = container.contains(focused);
-  const action = inside ? focused.dataset.action : null;
-  const expanded = container.querySelector('details')?.open;
-  container.innerHTML = runMarkup(run);
-  if (expanded && container.querySelector('details')) container.querySelector('details').open = true;
-  if (action) container.querySelector(`[data-action="${CSS.escape(action)}"]`)?.focus();
-  else if (inside && focused.tagName === 'SUMMARY') container.querySelector('summary')?.focus();
-}
 function runDialog(runId) {
   const run = state.data.runs.find(r => r.id === runId);
   const review = run.type === 'scope' && run.status === 'succeeded' && !run.imported;
@@ -1115,14 +1081,55 @@ async function poll() {
     progressDisconnected = true;
     updateProgressPanels();
     if (modal.open) syncRunOptions(); /* Preserve local form input while reconnecting. */
-  } finally {
-    setTimeout(poll, state.data?.active ? 1500 : 5000);
   }
+}
+
+// The server pushes a notice over /api/events whenever the workspace changes;
+// each notice triggers one refresh. Without a live connection the board falls
+// back to polling. A slow poll continues regardless, as a safety net.
+const updates = { timer: 0, running: false, again: false, live: false };
+function schedulePoll(delay) {
+  clearTimeout(updates.timer);
+  updates.timer = setTimeout(runPoll, delay);
+}
+async function runPoll() {
+  if (updates.running) {
+    updates.again = true;
+    return;
+  }
+  updates.running = true;
+  try {
+    await poll();
+  } finally {
+    updates.running = false;
+    if (updates.again) {
+      updates.again = false;
+      schedulePoll(0);
+    } else schedulePoll(updates.live ? 30000 : state.data?.active ? 1500 : 5000);
+  }
+}
+function listenForChanges() {
+  if (typeof EventSource !== 'function') return;
+  const source = new EventSource('/api/events');
+  source.addEventListener('open', () => {
+    updates.live = true;
+  });
+  source.addEventListener('change', () => {
+    updates.live = true;
+    schedulePoll(0);
+  });
+  // EventSource reconnects by itself; poll in the meantime.
+  source.addEventListener('error', () => {
+    if (!updates.live) return;
+    updates.live = false;
+    schedulePoll(1500);
+  });
 }
 
 try {
   await refresh();
-  poll();
+  listenForChanges();
+  runPoll();
 } catch (error) {
   $('#main').innerHTML =
     `<div class="error" role="alert">Could not open Peyton. ${escape(error.message)} Reload after checking the server.</div>`;
