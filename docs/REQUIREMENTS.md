@@ -50,6 +50,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | AU-07 | Persist queue and run state locally. A restart must not replay interrupted work silently; keep paused explanations and clear obsolete paid approvals. |
 | AU-08 | Stop unchanged retry loops. A Peyton-owned native capability blocker can receive one app-owned recovery attempt per phase/revision/source/profile/runner version. Preserve failed evidence and do not retry an identical failure endlessly. |
 | AU-09 | Final acceptance is human. Only accept deliverables after required phases, decisions, dependencies and any real-service confirmation are satisfied. |
+| AU-10 | Each project has an autonomy level (`lib/autonomy.mjs`), default L1. L0 · Ask pauses after every phase whatever mode a queue entry requested. L1 · Continue is the AU-03 behaviour. L2 · Ticket autopilot and L3 · Project autopilot are defined but cannot be selected yet. At every level, new permissions, paid work beyond the owner's allowance, scope or requirement changes, answering questions, real-service confirmation and publishing wait for the owner. A restored backup drops L2/L3 projects to L1 with the other execution authority. |
 
 ## 4. Providers, spending and efficient context
 
