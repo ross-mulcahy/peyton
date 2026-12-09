@@ -31,6 +31,25 @@ export async function loadTasks(directory = tasksDirectory, only = []) {
       !task.sources.length
     )
       throw Error(`Invalid outcome task: ${id}`);
+    if (task.tickets !== undefined) {
+      const keys = new Set((task.tickets ?? []).map(ticket => ticket.key));
+      if (
+        task.expect !== 'complete' ||
+        !Array.isArray(task.tickets) ||
+        task.tickets.length < 2 ||
+        keys.size !== task.tickets.length ||
+        task.tickets.some(
+          ticket =>
+            !ticket.key ||
+            !ticket.title ||
+            !ticket.requirements ||
+            !ticket.acceptance ||
+            !Array.isArray(ticket.dependsOn) ||
+            ticket.dependsOn.some(key => !keys.has(key) || key === ticket.key)
+        )
+      )
+        throw Error(`Invalid outcome project task: ${id}`);
+    }
     tasks.push({ id, dir, unchanged: [], ...task });
   }
   if (only.length && tasks.length !== only.length)
@@ -81,6 +100,20 @@ async function scratchCopy(workspace) {
       !/(?:^|\/)(?:\.git|\.peyton-test-output|node_modules)(?:\/|$)/.test(source.slice(workspace.length))
   });
   return dir;
+}
+
+// A project task keeps one reference solution per ticket under solution/<key>/, applied prerequisites first.
+function solutionOrder(task) {
+  if (!task.tickets) return [join(task.dir, 'solution')];
+  const done = [],
+    byKey = new Map(task.tickets.map(ticket => [ticket.key, ticket]));
+  const visit = ticket => {
+    if (done.includes(ticket.key)) return;
+    for (const key of ticket.dependsOn) visit(byKey.get(key));
+    done.push(ticket.key);
+  };
+  task.tickets.forEach(visit);
+  return done.map(key => join(task.dir, 'solution', key));
 }
 
 // Grade the final state of a workspace. Hidden tests run in a copy so the trial workspace stays as the worker left it.
@@ -213,6 +246,7 @@ export async function runTrial({
     const project = await post('/api/projects', {
       name: `Outcome ${task.id}`,
       workspace: 'personal',
+      ...(task.tickets ? { autonomy: 'L3' } : {}),
       brief: 'Synthetic benchmark repository.',
       path: workspace,
       folderAccess: 'read-write',
@@ -222,6 +256,19 @@ export async function runTrial({
         sources: task.sources
       }
     });
+    if (task.tickets)
+      return (trial = await projectTrial({
+        task,
+        app,
+        post,
+        project,
+        model,
+        effort,
+        startedAt,
+        timeoutMs,
+        workspace,
+        keep
+      }));
     const ticket = await post('/api/tickets', {
       projectId: project.id,
       title: task.title,
@@ -333,6 +380,96 @@ export async function runTrial({
   return trial;
 }
 
+// A project trial: the task's tickets run under L3 project autopilot. It succeeds when autopilot
+// finishes on its own, every ticket is verified by Peyton, and the hidden tests pass. Verified
+// tickets with failing hidden tests count as a false completion.
+async function projectTrial({ task, app, post, project, model, effort, startedAt, timeoutMs, workspace, keep }) {
+  const ids = new Map();
+  for (const item of task.tickets) {
+    const ticket = await post('/api/tickets', {
+      projectId: project.id,
+      title: item.title,
+      requirements: item.requirements,
+      acceptance: item.acceptance,
+      provider: 'codex',
+      phases: [{ name: 'Build', assignment: { provider: 'codex', model, effort } }]
+    });
+    ids.set(item.key, ticket.id);
+  }
+  for (const item of task.tickets)
+    if (item.dependsOn.length)
+      app.store.put('tickets', {
+        ...app.store.get('tickets', ids.get(item.key)),
+        dependencies: item.dependsOn.map(key => ids.get(key))
+      });
+  await post(`/api/projects/${project.id}/autopilot`, { action: 'start' });
+  const status = () => app.store.get('local_settings', `autopilot:${project.id}`);
+  let timedOut = false;
+  for (;;) {
+    if (status().status !== 'running' && !app.store.all('runs').some(run => run.status === 'running')) break;
+    if (Date.now() - startedAt > timeoutMs) {
+      timedOut = true;
+      await post(`/api/projects/${project.id}/autopilot`, { action: 'stop' }).catch(() => {});
+      for (const job of app.store.all('queue').filter(job => job.status === 'running'))
+        await post(`/api/queue/${job.id}/cancel`, {}).catch(() => {});
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  for (let i = 0; i < 100 && app.store.all('runs').some(run => run.status === 'running'); i++)
+    await new Promise(resolve => setTimeout(resolve, 100));
+  const final = status();
+  const tickets = [...ids.values()].map(key => app.store.get('tickets', key));
+  const runs = app.store
+    .all('runs')
+    .filter(run => [...ids.values()].includes(run.ticketId))
+    .filter(run => ['execute', 'verification', 'review'].includes(run.type));
+  const verified = tickets.filter(
+    ticket => ticket.status === 'review' && ticket.verified?.revision === ticket.revision
+  );
+  const completed = final.status === 'finished' && verified.length === tickets.length;
+  const grade = await gradeWorkspace(task, workspace);
+  const success = completed && grade.passed;
+  const usage = runs.reduce(
+    (sum, run) => ({
+      inputTokens: sum.inputTokens + (run.usage?.inputTokens ?? 0),
+      outputTokens: sum.outputTokens + (run.usage?.outputTokens ?? 0)
+    }),
+    { inputTokens: 0, outputTokens: 0 }
+  );
+  return {
+    task: task.id,
+    expect: task.expect,
+    success,
+    completed,
+    stopped: final.status === 'stopped',
+    falseCompletion: completed && !grade.passed,
+    timedOut,
+    grade: grade.failures,
+    durationMs: Date.now() - startedAt,
+    workerRuns: runs.filter(run => run.type === 'execute').length,
+    checkRuns: runs.filter(run => run.type === 'verification').length,
+    failedChecks: runs.filter(run => run.postBuild && run.status === 'failed').length,
+    claimCheckFailures: runs.filter(run => run.claimCheck && !run.claimCheck.passed).length,
+    usage,
+    autopilot: {
+      status: final.status,
+      stopReason: final.stopReason ?? '',
+      verified: verified.length,
+      tickets: tickets.length
+    },
+    executionOrder: runs
+      .filter(run => run.type === 'execute')
+      .map(run => task.tickets.find(item => ids.get(item.key) === run.ticketId)?.key),
+    reviewRuns: runs.filter(run => run.type === 'review').length,
+    reviewChangeRequests: runs.filter(run => run.review && run.review.verdict !== 'approve').length,
+    reviewFollowUps: runs.reduce((n, run) => n + (run.review?.followUps ?? 0), 0),
+    wouldPassIfCompleted: !completed ? grade.passed : null,
+    ...(success ? {} : { diagnostics: trialDiagnostics(runs) }),
+    ...(keep ? { workspace } : {})
+  };
+}
+
 export function summarize(trials, repeats) {
   const byTask = new Map();
   for (const trial of trials) {
@@ -421,7 +558,8 @@ export function referenceWorker(task) {
         blocker: null,
         evidence: { criteria: [], commandsRun: [], filesChanged: [] }
       };
-    await copyInto(join(task.dir, 'solution'), directory);
+    const ticketKey = task.tickets?.find(ticket => ticket.title === run.context?.ticket?.title)?.key;
+    await copyInto(join(task.dir, 'solution', ...(task.tickets ? [ticketKey] : [])), directory);
     const result = await runCommand(['node', '--test'], { cwd: directory });
     onEvent({ type: 'command_execution', text: 'node --test', exitCode: result.exitCode, status: 'completed' });
     return {
@@ -449,7 +587,7 @@ export async function validateTasks(tasks) {
     }
     const solved = await scratchCopy(join(task.dir, 'repo'));
     try {
-      await copyInto(join(task.dir, 'solution'), solved);
+      for (const dir of solutionOrder(task)) await copyInto(dir, solved);
       const grade = await gradeWorkspace(task, solved);
       if (!grade.passed) problems.push(`${task.id}: reference solution fails (${grade.failures.join('; ')})`);
     } finally {

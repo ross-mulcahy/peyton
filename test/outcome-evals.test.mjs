@@ -129,3 +129,11 @@ test('failed trials keep claim-check and review details', async () => {
     ['A2']
   );
 });
+
+test('a project task runs its tickets under L3 autopilot, prerequisites first, and grades the whole project', async () => {
+  const [project] = await loadTasks(undefined, ['project-receipt']);
+  const trial = await runTrial({ task: project, workers: { codex: referenceWorker(project) }, ...options });
+  assert.equal(trial.success, true, JSON.stringify(trial));
+  assert.deepEqual(trial.autopilot, { status: 'finished', stopReason: '', verified: 3, tickets: 3 });
+  assert.deepEqual(trial.executionOrder, ['parse', 'totals', 'receipt']);
+});
