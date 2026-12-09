@@ -22,11 +22,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
 
-      # Matches the README quick start. Node 22 ships npm 10, which is stricter
-      # than npm 11 about lockfile entries, so this also catches lockfile drift.
+      # Node 26 LTS matches the runtime bundled in the desktop app
+      # (scripts/package-desktop.mjs). npm ci also catches lockfile drift.
       - name: Install dependencies
         run: npm ci --ignore-scripts
 

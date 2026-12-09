@@ -6,7 +6,7 @@ A local, single-user project board for Work and Personal. Tickets keep requireme
 
 ## Start
 
-Requirements for running from source: Node.js 22.13 or newer (Node 26 is verified). Run `npm ci --ignore-scripts` once to install the lightweight Playwright driver. Browser tests reuse installed Google Chrome; no browser binary download is needed. The packaged Mac app already includes its runtime and driver.
+Requirements for running from source: Node.js 24.11 or newer (Node 26 LTS is what CI runs and the Mac app bundles). Run `npm ci --ignore-scripts` once to install the lightweight Playwright driver. Browser tests reuse installed Google Chrome; no browser binary download is needed. The packaged Mac app already includes its runtime and driver.
 
 ```sh
 cd /path/to/peyton

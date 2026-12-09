@@ -5,7 +5,7 @@
   "type": "module",
   "description": "A local project board with bounded Codex and DeepSeek workers",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=24.11"
   },
   "scripts": {
     "prestart": "node scripts/update-build.mjs",
@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
-    "@types/node": "22.20.7",
+    "@types/node": "24.19.4",
     "eslint": "9.39.5",
     "globals": "15.15.0",
     "prettier": "3.10.2",

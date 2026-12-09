@@ -12,7 +12,7 @@ A local-first AI project manager for Work and Personal. Plan projects, review ti
 
 ## Quick start
 
-Requires Node.js 22.13+ (Node 26 is verified). Native desktop packaging and sandboxed project checks require macOS. Browser checks use installed Google Chrome.
+Requires Node.js 24.11+ (an LTS line). Node 26 LTS is what CI runs and what the desktop app bundles. Native desktop packaging and sandboxed project checks require macOS. Browser checks use installed Google Chrome.
 
 ```sh
 git clone https://github.com/ross-mulcahy/peyton.git
