@@ -50,7 +50,7 @@ test('the verdict follows from findings, and feedback carries only blocking item
   assert.match(prompt, /only have the text above/);
 });
 
-async function fixture(t, { reviews, deepseek = false }) {
+async function fixture(t, { reviews, deepseek = false, autonomy, decision = 'no_change' }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-review-')));
   await writeFile(join(root, 'app.js'), 'export const value = 1;\n');
   const prompts = [],
@@ -64,7 +64,7 @@ async function fixture(t, { reviews, deepseek = false }) {
     if (run.type === 'decision')
       return {
         summary: 'No change.',
-        action: 'no_change',
+        action: decision,
         phaseId: '',
         permissionRequest: null,
         questions: [],
@@ -118,6 +118,7 @@ async function fixture(t, { reviews, deepseek = false }) {
   const project = await post('/api/projects', {
     name: 'Review fixture',
     workspace: 'personal',
+    autonomy,
     path: root,
     folderAccess: 'read-write',
     testProfile: {
@@ -153,6 +154,8 @@ async function fixture(t, { reviews, deepseek = false }) {
   return {
     app,
     post,
+    project,
+    until,
     ticket,
     queue,
     prompts,
@@ -288,4 +291,45 @@ test('later review rounds see their own earlier blocking items', () => {
     canReadProject: false
   });
   assert.doesNotMatch(first, /EARLIER REVIEWS/);
+});
+
+test('at L2 a verified ticket unblocks its dependants but still waits for the owner to accept it', async t => {
+  for (const autonomy of ['L1', 'L2']) {
+    const f = await fixture(t, { reviews: () => approve, autonomy });
+    const dependant = await f.post('/api/tickets', {
+      projectId: f.project.id,
+      title: 'Build on the value',
+      requirements: 'Use value.',
+      acceptance: 'AC1: uses value.',
+      provider: 'codex',
+      phases: ['Build'],
+      dependencies: [f.ticket.id]
+    });
+    const later = await f.post('/api/queue', { ticketId: dependant.id, mode: 'continue' });
+    assert.equal((await f.queue()).status, 'completed');
+    const first = f.app.store.get('tickets', f.ticket.id);
+    assert.equal(first.status, 'review');
+    assert.equal(first.verified.revision, first.revision);
+    assert.equal(first.verified.followUps, 1);
+    if (autonomy === 'L1') {
+      await new Promise(r => setTimeout(r, 50));
+      assert.equal(f.app.store.get('queue', later.id).status, 'blocked');
+      continue;
+    }
+    await f.until(
+      () =>
+        f.app.store.get('queue', later.id).status === 'completed' &&
+        !f.app.store.all('runs').some(r => r.status === 'running')
+    );
+    assert.equal(f.app.store.get('tickets', dependant.id).status, 'review');
+    assert.equal(f.app.store.get('tickets', f.ticket.id).status, 'review');
+    // Acceptance stays strict: the dependant cannot be accepted before its prerequisite.
+    const fresh = f.app.store.get('tickets', dependant.id);
+    const refused = await f.post(
+      `/api/tickets/${dependant.id}/review`,
+      { decision: 'accept', revision: fresh.revision, expectedUpdatedAt: fresh.updatedAt },
+      409
+    );
+    assert.match(JSON.stringify(refused), /accepted prerequisites/);
+  }
 });

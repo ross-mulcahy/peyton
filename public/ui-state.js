@@ -106,7 +106,13 @@ export function primaryAction(ticket, data) {
       label: 'View verification blocker',
       message: 'Blocked on Peyton: ' + ticket.executionBlocker.reason
     };
-  if (ticket.dependencies?.some(id => data.tickets.find(t => t.id === id)?.status !== 'done'))
+  const autopilot = ['L2', 'L3'].includes(data.projects?.find(p => p.id === ticket.projectId)?.autonomy);
+  if (
+    ticket.dependencies?.some(id => {
+      const other = data.tickets.find(t => t.id === id);
+      return other?.status !== 'done' && !(autopilot && verifiedByPeyton(other));
+    })
+  )
     return {
       key: 'dependencies',
       label: 'View dependencies',
@@ -116,7 +122,9 @@ export function primaryAction(ticket, data) {
     return {
       key: 'review',
       label: 'Review deliverables',
-      message: 'All phases are complete. Final acceptance is yours.'
+      message: verifiedByPeyton(ticket)
+        ? 'Verified by Peyton: its checks passed and the independent review approved. Final acceptance is yours.'
+        : 'All phases are complete. Final acceptance is yours.'
     };
   if (ticket.status === 'done')
     return { key: 'results', label: 'View deliverables', message: 'This ticket has been accepted.' };
@@ -395,9 +403,11 @@ export function decisionReceipt(review, data) {
   const permission =
     review.approvedPermissionId &&
     (data.projects ?? []).flatMap(p => p.permissions ?? []).find(p => p.id === review.approvedPermissionId);
-  const prefix = permission
-    ? `${permission.status === 'approved' ? 'Permission saved' : 'Permission was saved but has since been revoked'}: ${permission.resource} — ${permission.actions.join(', ')}. `
-    : '';
+  const prefix =
+    (review.appliedBy === 'peyton' ? 'Applied by Peyton under this project’s autopilot level. ' : '') +
+    (permission
+      ? `${permission.status === 'approved' ? 'Permission saved' : 'Permission was saved but has since been revoked'}: ${permission.resource} — ${permission.actions.join(', ')}. `
+      : '');
   const job = (data.queue ?? []).find(j => j.id === review.continuationQueueId);
   if (job)
     return (
@@ -433,3 +443,6 @@ export const livePlanOf = gate =>
       { id: 'refresh', question: 'Did Refresh finish and show the Inbox without an error?' }
     ]
   };
+
+// Mirrors verifiedForDependents' core test in lib/autonomy.mjs for display.
+export const verifiedByPeyton = ticket => ticket?.status === 'review' && ticket.verified?.revision === ticket.revision;

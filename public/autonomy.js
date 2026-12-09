@@ -13,8 +13,9 @@ export const autonomyLevels = [
   {
     id: 'L2',
     label: 'L2 · Ticket autopilot',
-    summary: 'Tickets that pass every Peyton-owned check unblock dependent tickets without waiting for you.',
-    available: false
+    summary:
+      'Tickets that pass Peyton’s own checks and the independent review unblock the tickets that depend on them, and Peyton applies its own low-risk decision reviews. You still accept every ticket.',
+    available: true
   },
   {
     id: 'L3',
