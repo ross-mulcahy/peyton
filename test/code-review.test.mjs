@@ -279,7 +279,8 @@ test('later review rounds see their own earlier blocking items', () => {
   assert.match(prompt, /Combining accents are kept/);
   assert.doesNotMatch(prompt, /Rename var/);
   assert.match(prompt, /Never object to a change your earlier review asked for/);
-  assert.match(prompt, /every problem you find in this one pass/);
+  assert.match(prompt, /anything you could have raised before is a follow-up/);
+  assert.match(prompt, /Report every blocking problem in this pass/);
   const first = reviewPrompt({
     ticket: { title: 'T', requirements: 'R', acceptance: 'AC1' },
     change: { text: 'diff', attempts: 1, truncated: false },
