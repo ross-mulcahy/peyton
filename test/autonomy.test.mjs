@@ -4,7 +4,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
-import { autonomyLevels, autonomyLevel, validateAutonomy, queueMode } from '../lib/autonomy.mjs';
+import {
+  autonomyLevels,
+  autonomyLevel,
+  validateAutonomy,
+  queueMode,
+  autoApplicable,
+  verificationStamp
+} from '../lib/autonomy.mjs';
 import { suspendRestoredAuthority } from '../lib/backups.mjs';
 import { autonomyLevels as uiLevels, autonomyField, projectAutonomy } from '../public/autonomy.js';
 import { assessment } from './decision-helpers.mjs';
@@ -18,6 +25,7 @@ test('autonomy levels default to L1 and reject levels that are not available yet
   assert.equal(validateAutonomy(undefined), 'L1');
   assert.equal(validateAutonomy('L0'), 'L0');
   assert.throws(() => validateAutonomy('L9'), /L0 to L3/);
+  assert.equal(validateAutonomy('L2'), 'L2');
   assert.throws(() => validateAutonomy('L3'), /not available yet/);
   assert.equal(queueMode({ autonomy: 'L0' }, 'continue'), 'one');
   assert.equal(queueMode({ autonomy: 'L1' }, 'one'), 'one');
@@ -39,13 +47,13 @@ test('a restored backup drops autopilot levels back to L1', () => {
   assert.deepEqual(suspendRestoredAuthority({ id: 'q', path: '', autonomy: 'L0' }, new Date().toISOString()), []);
 });
 
-test('an L0 project pauses after each phase even when the queue entry asked to continue', async t => {
+async function fixture(t, worker) {
   const dir = await mkdtemp(join(tmpdir(), 'peyton-autonomy-'));
   const app = createApp({
     dataDir: dir,
     connectionOptions: { env: {} },
     checkCodex: async () => ({ available: true }),
-    workers: { codex: args => (args.run.type === 'decision' ? assessment() : result) }
+    workers: { codex: worker }
   });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
@@ -63,6 +71,30 @@ test('an L0 project pauses after each phase even when the queue entry asked to c
     return { status: response.status, data: await response.json() };
   };
   const state = async () => (await request('/api/state', undefined, 'GET')).data;
+  const until = async predicate => {
+    for (let i = 0; i < 400; i++) {
+      const s = await state();
+      if (predicate(s)) return s;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw Error('Expected condition did not arrive');
+  };
+  return { app, request, state, until };
+}
+const twoPhases = projectId => ({
+  projectId,
+  title: 'Two phases',
+  requirements: 'Produce text.',
+  acceptance: 'The text is verified.',
+  provider: 'codex',
+  phases: [
+    { name: 'Build', assignment: { provider: 'codex', model: '', effort: 'medium' } },
+    { name: 'Verify', assignment: { provider: 'codex', model: '', effort: 'medium' } }
+  ]
+});
+
+test('an L0 project pauses after each phase even when the queue entry asked to continue', async t => {
+  const { request, until } = await fixture(t, args => (args.run.type === 'decision' ? assessment() : result));
   const rejected = await request('/api/projects', { name: 'Too far', workspace: 'personal', autonomy: 'L3' });
   assert.equal(rejected.status, 400);
   const project = (await request('/api/projects', { name: 'Ask first', workspace: 'personal', autonomy: 'L0' })).data;
@@ -71,27 +103,95 @@ test('an L0 project pauses after each phase even when the queue entry asked to c
     await request(`/api/projects/${project.id}`, { name: 'Ask first', expectedUpdatedAt: project.updatedAt }, 'PATCH')
   ).data;
   assert.equal(kept.autonomy, 'L0');
-  const ticket = (
-    await request('/api/tickets', {
-      projectId: project.id,
-      title: 'Two phases',
-      requirements: 'Produce text.',
-      acceptance: 'The text is verified.',
-      provider: 'codex',
-      phases: [
-        { name: 'Build', assignment: { provider: 'codex', model: '', effort: 'medium' } },
-        { name: 'Verify', assignment: { provider: 'codex', model: '', effort: 'medium' } }
-      ]
-    })
-  ).data;
+  const ticket = (await request('/api/tickets', twoPhases(project.id))).data;
   const job = (await request('/api/queue', { ticketId: ticket.id, mode: 'continue' })).data;
   assert.equal(job.mode, 'one');
-  let s;
-  for (let i = 0; i < 250; i++) {
-    s = await state();
-    if (s.queue[0]?.status === 'paused') break;
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
-  assert.equal(s.queue[0].status, 'paused');
+  const s = await until(s => s.queue[0]?.status === 'paused');
   assert.equal(s.runs.filter(run => run.type === 'execute').length, 1);
+});
+
+test('only low-risk decision reviews are applied by Peyton', () => {
+  assert.equal(autoApplicable(assessment({ action: 'resume' })), true);
+  assert.equal(autoApplicable(assessment({ action: 'ready_for_review' })), true);
+  assert.equal(autoApplicable(assessment({ action: 'resume', questions: ['Which one?'] })), false);
+  assert.equal(
+    autoApplicable(
+      assessment({ action: 'resume', questionAnswers: [{ questionId: 'q', answer: 'a', sourceIds: [] }] })
+    ),
+    false
+  );
+  for (const action of ['reopen', 'revise', 'follow_up', 'clarify', 'authorize'])
+    assert.equal(autoApplicable(assessment({ action })), false, action);
+  assert.equal(autoApplicable(assessment({ action: 'resume', permissionRequest: { capability: 'x' } })), false);
+});
+
+test('a ticket is verified only when checks and an approving review follow its last change', () => {
+  const ticket = { id: 't', revision: 1 };
+  const build = {
+    id: 'b',
+    ticketId: 't',
+    revision: 1,
+    type: 'execute',
+    status: 'succeeded',
+    claimCheck: { passed: true },
+    result: { evidence: { filesChanged: ['a.js'] } }
+  };
+  const checks = { id: 'c', ticketId: 't', revision: 1, type: 'verification', status: 'succeeded' };
+  const review = {
+    id: 'r',
+    ticketId: 't',
+    revision: 1,
+    type: 'review',
+    status: 'succeeded',
+    review: { verdict: 'approve', followUps: 2 }
+  };
+  assert.deepEqual(verificationStamp(ticket, [build, checks, review]), {
+    revision: 1,
+    buildRunId: 'b',
+    checksRunId: 'c',
+    reviewRunId: 'r',
+    followUps: 2
+  });
+  assert.equal(verificationStamp(ticket, [build, review]), null);
+  assert.equal(verificationStamp(ticket, [build, checks]), null);
+  assert.equal(verificationStamp(ticket, [checks, review, build]), null);
+  assert.equal(verificationStamp({ ...ticket, revision: 2 }, [build, checks, review]), null);
+  assert.equal(
+    verificationStamp(ticket, [{ ...build, result: { evidence: { filesChanged: [] } } }, checks, review]),
+    null
+  );
+});
+
+test('at L2 Peyton applies its own Resume assessment after the owner answers, and at L1 it waits', async t => {
+  for (const autonomy of ['L1', 'L2']) {
+    let asked = false;
+    const { app, request, until } = await fixture(t, args => {
+      if (args.run.type === 'decision') return assessment({ action: 'resume' });
+      if (!asked) {
+        asked = true;
+        return { ...result, outcome: 'needs_input', questions: ['Which audience?'] };
+      }
+      return result;
+    });
+    const project = (await request('/api/projects', { name: 'Autopilot', workspace: 'personal', autonomy })).data;
+    const ticket = (await request('/api/tickets', twoPhases(project.id))).data;
+    await request('/api/queue', { ticketId: ticket.id, mode: 'continue' });
+    let s = await until(s => s.queue[0]?.status === 'paused');
+    const question = s.tickets[0].questions[0];
+    const saved = await request(`/api/tickets/${ticket.id}/answers`, {
+      answers: [{ questionId: question.id, expectedAnswer: '', answer: 'Beginners' }]
+    });
+    assert.equal(saved.status, 200);
+    if (autonomy === 'L1') {
+      s = await until(s => s.tickets[0].decisionReviews?.at(-1)?.status === 'ready');
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(app.store.get('tickets', ticket.id).decisionReviews.at(-1).status, 'ready');
+      continue;
+    }
+    s = await until(s => s.queue[0]?.status === 'completed');
+    const review = s.tickets[0].decisionReviews.at(-1);
+    assert.equal(review.status, 'applied');
+    assert.equal(review.appliedBy, 'peyton');
+    assert.equal(s.tickets[0].status, 'review');
+  }
 });
