@@ -7,12 +7,23 @@ const orders = [
   { sku: 'B2', qty: 3, unitCents: 10 }
 ];
 test('totals per SKU in ascending SKU order', () => {
-  const totals = totalsBySku(orders);
-  assert.deepEqual(Object.keys(totals), ['A1', 'B2']);
-  assert.deepEqual(totals, { A1: 300, B2: 129 });
+  assert.deepEqual(totalsBySku(orders), [
+    { sku: 'A1', cents: 300 },
+    { sku: 'B2', cents: 129 }
+  ]);
+});
+test('digit-only SKUs sort as strings', () => {
+  const totals = totalsBySku([
+    { sku: '2', qty: 1, unitCents: 5 },
+    { sku: '10', qty: 1, unitCents: 7 }
+  ]);
+  assert.deepEqual(
+    totals.map(entry => entry.sku),
+    ['10', '2']
+  );
 });
 test('grand total and empty input', () => {
   assert.equal(grandTotal(orders), 429);
   assert.equal(grandTotal([]), 0);
-  assert.deepEqual(totalsBySku([]), {});
+  assert.deepEqual(totalsBySku([]), []);
 });

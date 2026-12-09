@@ -1,12 +1,10 @@
-// Total cents per SKU, as an object whose keys are in ascending SKU order.
+// Total cents per SKU, as [{ sku, cents }] sorted by SKU in ascending string order.
 export function totalsBySku(orders) {
-  const totals = {};
-  for (const order of orders) totals[order.sku] = (totals[order.sku] ?? 0) + order.qty * order.unitCents;
-  return Object.fromEntries(
-    Object.keys(totals)
-      .sort()
-      .map(sku => [sku, totals[sku]])
-  );
+  const totals = new Map();
+  for (const order of orders) totals.set(order.sku, (totals.get(order.sku) ?? 0) + order.qty * order.unitCents);
+  return [...totals]
+    .map(([sku, cents]) => ({ sku, cents }))
+    .sort((a, b) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
 }
 export function grandTotal(orders) {
   return orders.reduce((sum, order) => sum + order.qty * order.unitCents, 0);

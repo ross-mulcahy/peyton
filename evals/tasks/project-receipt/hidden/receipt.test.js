@@ -10,3 +10,6 @@ test('an empty order list renders only the total', () => {
 test('a malformed line is reported, not hidden', () => {
   assert.throws(() => renderReceipt('A1,2,150\nbad'), /Line 2/);
 });
+test('digit-only SKUs keep string order on the receipt', () => {
+  assert.equal(renderReceipt('2,1,5\n10,1,7'), '10 $0.07\n2 $0.05\nTOTAL $0.12');
+});
