@@ -21,7 +21,7 @@ export const autonomyLevels = [
     id: 'L3',
     label: 'L3 · Project autopilot',
     summary:
-      'L2, plus: once you import the scoped tickets (or press Start), Peyton runs every open ticket in dependency order within a time and token cap, stops the whole project the first time anything needs you, and finishes with a report for your batch review.',
+      'L2, plus: once you import the scoped tickets (or press Start), Peyton runs every open ticket in dependency order within a time and token cap, skips tickets that need you or wait on something outside Peyton while independent tickets keep running, stops when nothing else can run or a run fails, and finishes with a report for your batch review.',
     available: true
   }
 ];
@@ -42,6 +42,12 @@ export function autonomyField(project) {
     </div>`;
 }
 
+const waitingLabels = {
+  owner: 'Needs you',
+  external: 'Blocked outside Peyton',
+  prerequisite: 'Waiting on a prerequisite'
+};
+
 /** Project autopilot status, controls and the last report, shown on an L3 project's board. */
 export function autopilotBanner(project, data) {
   if (projectAutonomy(project) !== 'L3') return '';
@@ -54,13 +60,21 @@ export function autopilotBanner(project, data) {
         <h2 id="autopilot-heading">Project autopilot</h2>
         <p>${
           running
-            ? `Running since ${new Date(run.startedAt).toLocaleString()} · caps ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens. Peyton stops the whole project the first time anything needs you.`
+            ? `Running since ${new Date(run.startedAt).toLocaleString()} · caps ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens. Tickets that need you are skipped while independent tickets keep running; Peyton stops when nothing else can run or a run fails.`
             : run?.status === 'stopped'
               ? `Stopped: ${run.stopReason}`
               : run?.status === 'finished'
                 ? `Finished: ${verified} of ${report.tickets.length} tickets verified by Peyton, ${report.minutes} min, ${report.tokens.toLocaleString()} tokens. Review and accept them, prerequisites first.`
                 : 'Start runs every open ticket in dependency order. Importing reviewed draft tickets starts it too.'
         }</p>
+        ${
+          run?.status !== 'finished' &&
+          run?.waiting?.length > 0 &&
+          html`<h3>Waiting</h3>
+            <ul>
+              ${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}
+            </ul>`
+        }
         ${
           report &&
           html`<ul>${report.tickets.map(
