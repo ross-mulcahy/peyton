@@ -91,7 +91,7 @@ test('first attempted execution freezes all definition fields and planning, incl
   ])
     assert.equal((await f.request(`/api/tickets/${f.ticket.id}`, patch, 'PATCH')).status, 409);
   assert.equal(
-    (await f.request(`/api/tickets/${f.ticket.id}/planning`, { dependencies: [], assignments: [] })).status,
+    (await f.request(`/api/tickets/${f.ticket.id}/planning`, { dependencies: [f.ticket.id], assignments: [] })).status,
     409
   );
   assert.deepEqual(f.get().baseline, frozen.baseline);
