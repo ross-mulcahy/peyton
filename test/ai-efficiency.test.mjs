@@ -249,3 +249,54 @@ test('routing evidence must belong to the accepted current revision and Space, a
   assert.equal(acceptedRunEvidence(run, [ticket], [run], 'work'), false);
   assert.equal(acceptedRunEvidence(run, [ticket], [run, { ...run, id: 'later', status: 'failed' }], 'personal'), false);
 });
+test('routing prefers the model that passes Peyton’s gates first time, then the lower token use', () => {
+  const base = {
+    ticket: {
+      id: 't',
+      title: 'Add a flag',
+      requirements: 'Add --json',
+      acceptance: 'Works',
+      revision: 1,
+      questions: []
+    },
+    project: {},
+    phase: { id: 'p', name: 'Build', assignment: {} },
+    providers: ['codex'],
+    connections: { codex: { available: true } },
+    models: [
+      { model: 'cheap', isDefault: true, efforts: ['low', 'medium', 'high'] },
+      { model: 'careful', efforts: ['low', 'medium', 'high'] }
+    ]
+  };
+  const accepted = (model, tokens) =>
+    Array.from({ length: 3 }, () => ({
+      accepted: true,
+      provider: 'codex',
+      type: 'execute',
+      phaseName: 'Build',
+      model,
+      result: { outcome: 'completed' },
+      usage: { inputTokens: tokens, outputTokens: 10 }
+    }));
+  const attempts = (model, passes, total) =>
+    Array.from({ length: total }, (_, index) => ({
+      provider: 'codex',
+      type: 'execute',
+      phaseName: 'Build',
+      model,
+      firstPass: index < passes
+    }));
+  const tokensOnly = [...accepted('cheap', 100), ...accepted('careful', 500)];
+  assert.equal(phaseRecommendation({ ...base, runs: tokensOnly }).selection.model, 'cheap');
+  const result = phaseRecommendation({
+    ...base,
+    runs: [...tokensOnly, ...attempts('cheap', 1, 4), ...attempts('careful', 4, 4)]
+  });
+  assert.equal(result.selection.model, 'careful');
+  assert.match(result.reasons.join(' '), /100% of 4 build attempts/);
+  const tie = phaseRecommendation({
+    ...base,
+    runs: [...tokensOnly, ...attempts('cheap', 4, 4), ...attempts('careful', 4, 4)]
+  });
+  assert.equal(tie.selection.model, 'cheap');
+});
