@@ -54,6 +54,9 @@ Once the owner has saved the permission, signing is part of the verification ste
 
 ## Owner decisions (2026-12-10)
 
+Later the same day: a Mac without Xcode has no Apple Development identity, so a **local self-signed** code-signing certificate is accepted too (the owner had agreed to one for the test project). It must be self-issued, self-signed, carry the code-signing usage and match the identity's SHA-1; it is labelled "trusted only by this Mac" in the review. Apple-issued names other than Apple Development stay refused.
+
+
 1. Apple Development is enough: this is for the owner's own use. Developer ID would be a separate, stricter proposal.
 2. Sign a copy, kept in Peyton's data folder (`data/signed/<project id>/`, latest only), as proposed.
 3. A saved per-project approval, as proposed.
