@@ -7,6 +7,7 @@ import {
   decisionReceipt,
   livePlanOf
 } from '/ui-state.js';
+import { reworkPlan, reworkPlanMarkup } from '/rework-plan.js';
 export const unresolved = ticket =>
   (ticket.decisionReviews ?? []).some(review =>
     ['pending', 'awaiting_provider', 'running', 'ready', 'failed', 'interrupted'].includes(review.status)
@@ -291,7 +292,14 @@ export function createTicketControls({
     live.className = 'ticket-status-summary';
     live.innerHTML = liveMarkup(ticket);
     live.hidden = !live.innerHTML;
-    body.append(summary, live, status, layout);
+    const rework = document.createElement('section');
+    rework.id = 'ticket-rework-plan';
+    rework.className = 'ticket-status-summary rework-plan';
+    const plan = reworkPlan(ticket, state.data);
+    rework.innerHTML = reworkPlanMarkup(plan);
+    rework.hidden = !plan;
+    state.dialog.reworkSignature = JSON.stringify(plan);
+    body.append(summary, rework, live, status, layout);
     state.dialog.liveSignature = JSON.stringify(ticket.liveConfirmation);
     main.append(readText('Description', ticket.requirements), readText('Acceptance criteria', ticket.acceptance));
     const screenshots = $('.ticket-screenshots');
@@ -401,6 +409,16 @@ export function createTicketControls({
         live.hidden = !live.innerHTML;
       }
       state.dialog.liveSignature = liveSignature;
+    }
+    const plan = reworkPlan(ticket, state.data),
+      reworkSignature = JSON.stringify(plan);
+    if (reworkSignature !== state.dialog.reworkSignature) {
+      const rework = $('#ticket-rework-plan');
+      if (rework) {
+        rework.innerHTML = reworkPlanMarkup(plan);
+        rework.hidden = !plan;
+      }
+      state.dialog.reworkSignature = reworkSignature;
     }
     const facts = ticketStatusSummary(ticket, state.data),
       signature = JSON.stringify(facts);
