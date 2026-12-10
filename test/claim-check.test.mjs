@@ -240,7 +240,17 @@ test('failed checks go back to the worker with their output, then pause after tw
   const g = await fixture(t, { worker: honest, checks: () => failing });
   const stuck = await g.post('/api/queue', { ticketId: g.ticket.id, mode: 'continue' });
   await g.until(() => g.app.store.get('queue', stuck.id).status === 'paused');
-  assert.equal(g.workerCalls, 3);
+  // Running out of fix attempts asks for ticket guidance: one read-only diagnosis call, never another Build.
+  // Wait for it to settle so the count does not depend on timing.
+  await g.until(
+    () =>
+      !['requested', 'running'].includes(g.app.store.get('tickets', g.ticket.id).guidance?.status) &&
+      !g.app.store.all('runs').some(r => r.status === 'running')
+  );
+  const runs = g.app.store.all('runs').map(r => r.type);
+  assert.equal(runs.filter(type => type === 'execute').length, 3, 'no Build after the pause');
+  assert.equal(runs.filter(type => type === 'guidance').length, 1);
+  assert.equal(g.workerCalls, 4, 'three Builds and one guidance diagnosis');
   assert.equal(g.checkCalls, 3);
   const ticket = g.app.store.get('tickets', g.ticket.id);
   assert.equal(ticket.phases[0].status, 'pending');
