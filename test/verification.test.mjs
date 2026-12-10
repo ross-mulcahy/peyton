@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { testProfile, runVerification, confined } from '../lib/verification.mjs';
+import { testProfile, runVerification, confined, nativeSmokeError } from '../lib/verification.mjs';
 import { createApp } from '../server.mjs';
 import { validateBackup } from '../lib/backups.mjs';
 const profile = {
@@ -78,7 +78,7 @@ test('test file confinement rejects symlinks and stale native report claims', as
     commandImpl: async () => ({ passed: true, exitCode: 0, log: 'I passed', error: '' })
   });
   assert.equal(result.report.passed, false);
-  assert.match(result.report.checks[0].error, /fresh native/);
+  assert.match(result.report.checks[0].error, /without writing a fresh report\.json/);
   assert.ok(result.report.limitations.length);
 });
 async function fixture(
@@ -352,4 +352,55 @@ test('native evidence retains exact-build report and bounded output-local screen
   assert.ok(result.artifacts.some(a => a.filename === 'native-timezone.json'));
   assert.ok(!result.artifacts.some(a => /outside|escape/.test(a.filename)));
   assert.equal(result.artifactWarnings.filter(w => /rejected/.test(w)).length, 2);
+});
+test('native smoke failure keeps the app’s own report message as the check error', async t => {
+  const root = await directory(t);
+  const result = await runVerification({
+    project: { path: root, testProfile: { version: 1, native: { executable: 'source.txt' } } },
+    outputDirectory: join(root, 'artifacts'),
+    signal: new AbortController().signal,
+    onEvent: () => {},
+    commandImpl: async (_argv, { output }) => {
+      await writeFile(
+        join(output, 'report.json'),
+        JSON.stringify({
+          format: 'peyton-native-smoke',
+          passed: false,
+          message: 'Native smoke timed out at step 9',
+          checks: [{ name: 'Inbox renders', passed: true }]
+        })
+      );
+      return { passed: false, exitCode: 1, log: 'Synthetic native failure', error: '' };
+    }
+  });
+  assert.equal(result.report.passed, false);
+  const check = result.report.checks.find(c => c.kind === 'native-smoke');
+  assert.equal(check.error, 'Native smoke failed: the app reported: Native smoke timed out at step 9');
+  assert.doesNotMatch(check.error, /No valid fresh/);
+});
+test('native smoke error explains each failure shape', () => {
+  const ok = { passed: true, exitCode: 0, error: '' };
+  const failed = { passed: false, exitCode: 2, error: '' };
+  assert.equal(nativeSmokeError(ok, { format: 'peyton-native-smoke' }, true), '');
+  assert.equal(
+    nativeSmokeError({ passed: false, exitCode: null, error: 'Timed out' }, { message: 'stuck at step 4' }, false),
+    'Timed out; the app reported: stuck at step 4'
+  );
+  assert.match(nativeSmokeError(failed, undefined, false), /exited with code 2 without writing a fresh report\.json/);
+  assert.match(nativeSmokeError(ok, undefined, false), /without writing a fresh report\.json/);
+  assert.match(nativeSmokeError(ok, { format: 'other' }, false), /not in the "peyton-native-smoke" format/);
+  assert.equal(
+    nativeSmokeError(
+      failed,
+      { format: 'peyton-native-smoke', passed: false, checks: [{ name: 'Sends mail', passed: false }] },
+      false
+    ),
+    'Native smoke failed: the app’s check "Sends mail" failed'.replace('’', "'")
+  );
+  assert.match(nativeSmokeError(ok, { format: 'peyton-native-smoke', passed: true, checks: [] }, false), /no checks/);
+  assert.match(
+    nativeSmokeError(ok, { format: 'peyton-native-smoke', passed: false, checks: [] }, false),
+    /without a message/
+  );
+  assert.equal(nativeSmokeError(ok, { message: 'x'.repeat(900) }, false).length < 560, true);
 });
