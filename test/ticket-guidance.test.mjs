@@ -351,3 +351,39 @@ test('a second owner rejection holds the queued rework until the owner reads the
   assert.ok(['requested', 'running', 'ready'].includes(f.get(f.ticket.id).guidance.status));
   await f.until(() => f.get(f.ticket.id).guidance?.status === 'ready');
 });
+
+test('on-screen acceptance that a configuration check or stand-in could satisfy is named, not triggered', async () => {
+  const { indirectEvidence } = await import('../public/acceptance-evidence.js');
+  const { troubleSignals, guidancePrompt } = await import('../lib/ticket-guidance.mjs');
+  const { isTroubled } = await import('../lib/server/guidance.mjs');
+  const { guidanceMarkup } = await import('../public/ticket-guidance.js');
+  const ticket = {
+    id: 't',
+    title: 'Stop the Keychain prompt',
+    status: 'review',
+    revision: 1,
+    requirements: 'Sign the app so the Keychain prompt stops.',
+    acceptance:
+      'AC1: The Keychain access prompt no longer appears; `codesign -d -r-` shows the designated requirement.\nAC2: Unit tests pass.\nAC3: Notifications render real emails in a screenshot of the running app, and not with the old build (negative control).',
+    phases: [{ id: 'p', name: 'Build', status: 'completed' }],
+    reviews: []
+  };
+  assert.deepEqual(
+    indirectEvidence(ticket).map(g => [g.label, g.visible, g.indirect]),
+    [['AC1', 'prompt', 'codesign']]
+  );
+  const signals = troubleSignals(ticket, []);
+  assert.deepEqual(
+    signals.map(s => s.kind),
+    ['indirect_os_evidence']
+  );
+  assert.match(signals[0].text, /AC1 is about something you see on screen/);
+  assert.match(signals[0].text, /negative control/);
+  assert.equal(isTroubled(signals), false, 'a hint, never an automatic AI call');
+  assert.match(guidancePrompt({ ticket, project: { name: 'P' }, runs: [], signals }), /negative control/);
+  const notice = guidanceMarkup(ticket, {});
+  assert.match(notice, /Check how this will be verified/);
+  assert.match(notice, /data-action="guidance-ask"/);
+  assert.equal(guidanceMarkup({ ...ticket, acceptance: 'AC1: Unit tests pass.' }, {}), '');
+  assert.equal(guidanceMarkup({ ...ticket, status: 'done' }, {}), '');
+});
