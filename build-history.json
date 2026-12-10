@@ -694,5 +694,11 @@
     "build": 116,
     "builtAt": "2026-12-10T22:36:09.794Z",
     "sourceSha256": "2bc830a7fa50a58e084d46e3f3a18bd7f60e2c6cd336182b8b7ddffba26ac2a7"
+  },
+  {
+    "version": "0.39.2",
+    "build": 117,
+    "builtAt": "2026-12-10T23:27:15.720Z",
+    "sourceSha256": "0caa8926126fbb7766c52d02693f46825bc76dedb7c96c11f349d7e801f5ac9e"
   }
 ]

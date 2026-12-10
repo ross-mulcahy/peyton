@@ -701,3 +701,16 @@ test('the same-folder hold ignores tickets that work in their own copy', () => {
   const copied = { ...pending, workCopy: { status: 'active', path: '/work/.peyton-tickets/app/a' } };
   assert.equal(folderHolder(waiting, shared, [copied, waiting], [shared]), null);
 });
+
+test('starting autopilot resumes entries that were paused only because the plan changed', async t => {
+  const f = await fixture(t, { reviews: () => approve, autonomy: 'L3' });
+  const { planChangedReason } = await import('../lib/queue.mjs');
+  await f.post('/api/queue/settings', { paused: true });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  f.app.store.put('queue', { ...f.app.store.get('queue', job.id), status: 'paused', reason: planChangedReason });
+  await f.post('/api/queue/settings', { paused: false });
+  await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'start' });
+  await f.until(() => f.app.store.get('local_settings', `autopilot:${f.project.id}`).status !== 'running');
+  assert.equal(f.app.store.get('tickets', f.ticket.id).status, 'review');
+  assert.equal(f.app.store.get('queue', job.id).status, 'completed');
+});

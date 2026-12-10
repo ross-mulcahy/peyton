@@ -113,3 +113,18 @@ test('a paused "Blocked on Peyton" entry whose plan changed says it needs review
   await until(() => f.app.store.get('queue', job.id).reason === planChangedReason);
   assert.equal(f.app.store.get('queue', job.id).status, 'paused');
 });
+
+test('run settings are not a plan change, and entries signed over the whole project still match', () => {
+  const job = { signature: planSignature(ticket, project) };
+  for (const change of [
+    { isolation: 'ticket' },
+    { runTimeLimitMinutes: 45 },
+    { signing: { status: 'approved' } },
+    { autonomy: 'L3' },
+    { updatedAt: '2026-12-10T23:00:00Z' }
+  ])
+    assert.ok(planUnchanged(job, ticket, { ...project, ...change }), JSON.stringify(change));
+  assert.ok(!planUnchanged(job, ticket, { ...project, brief: 'New goal' }));
+  const legacy = { signature: planSignature(ticket, { ...project, isolation: 'shared' }, { legacy: true }) };
+  assert.ok(planUnchanged(legacy, ticket, { ...project, isolation: 'shared' }));
+});
