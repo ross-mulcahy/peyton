@@ -1,6 +1,6 @@
 # Proposal: optional code signing after Peyton's checks
 
-Status: **proposal for the owner's review. Nothing here is built.**
+Status: **built** (v0.36.0, `lib/code-signing.mjs`). The owner chose: Apple Development only (personal use), sign a copy in Peyton's data folder, saved per-project approval.
 
 ## Problem
 
@@ -44,16 +44,21 @@ Not allowed:
 
 1. Project settings → Checks → "Sign the build after checks" (off by default).
 2. Peyton lists Apple Development identities from the keychain; the owner picks one, picks the target from the test profile, and optionally an entitlements file (shown, with risky keys highlighted).
-3. A confirmation card states exactly what will run. Saving stores a project permission `code-signing` with identity SHA-1, target path and entitlements hash.
+3. A review step shows exactly what will run. Approving stores `project.signing` with identity SHA-1 and name, bundle path, entitlements path and hash, and the project folder it applies to.
 4. The first real signing triggers the macOS keychain prompt; the owner chooses Allow or Always Allow.
 5. Every signing is recorded on the verification run: identity name and SHA-1, target SHA-256 before, cdhash after, and the verify output. Revoking the permission takes effect on the next run.
 
 ## Autonomy
 
-Once the owner has saved the permission, signing is part of the verification step, so autopilot does not stop for it. If the identity, target or entitlements hash no longer match, the run pauses for the owner (waiting on the owner, not a failure).
+Once the owner has saved the permission, signing is part of the verification step, so autopilot does not stop for it. If the identity is gone or the entitlements file no longer matches its pinned hash, the signing check fails with a message that the owner must review signing in Edit project.
 
-## Questions for the owner
+## Owner decisions (2026-12-10)
 
-1. Is Apple Development enough for the Gmail client's needs, or is a Developer ID build needed too (that would be a separate, stricter proposal)?
-2. Sign a copy in Peyton's run output (proposed), or is an in-place signed `.app` in the project folder required?
-3. Should signing need a fresh approval per ticket, or is a saved project permission enough (proposed)?
+1. Apple Development is enough: this is for the owner's own use. Developer ID would be a separate, stricter proposal.
+2. Sign a copy, kept in Peyton's data folder (`data/signed/<project id>/`, latest only), as proposed.
+3. A saved per-project approval, as proposed.
+
+## As built, differences from the proposal
+
+- Build targets in a test profile are files, not bundles, so the bundle is named separately. Its whole tree is hashed before copying and the copy is checked against that hash.
+- The signed copy is kept in Peyton's data folder (denied to sandboxed checks); a second copy goes into the sandboxed test output for the native smoke test, which uses it when the profile's native executable is inside the bundle.
