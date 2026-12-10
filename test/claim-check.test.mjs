@@ -345,3 +345,24 @@ test("a run keeps the provider's resumable session id", async t => {
   const run = f.app.store.all('runs').find(r => r.type === 'execute');
   assert.deepEqual(run.providerSession, { provider: 'codex', id: 'thread-123' });
 });
+
+test("zsh's '\"'...'\"' quoting of embedded single quotes reads back as the command that ran", async () => {
+  const { checkClaims, recordActivity, commandText, firstShellWord } = await import('../lib/claim-check.mjs');
+  // As Codex recorded it on a real run: the -lc argument is '...' "..." '...' joined into one word.
+  const recorded = String.raw`/bin/zsh -lc 'scratch=$(mktemp -d) && printf '"'%s\\n' \""'$scratch" > out.txt'`;
+  const claim = String.raw`scratch=$(mktemp -d) && printf '%s\n' "$scratch" > out.txt`;
+  assert.equal(firstShellWord(recorded.slice('/bin/zsh -lc '.length)), claim);
+  assert.equal(commandText(recorded), commandText(claim));
+  const ledger = recordActivity(null, { type: 'command_execution', text: recorded, exitCode: 0 });
+  const result = {
+    outcome: 'completed',
+    evidence: { criteria: [], commandsRun: [{ command: claim, exitCode: 0 }], filesChanged: [] }
+  };
+  assert.equal(checkClaims({ result, ledger, provider: 'codex', allowEdits: true }).passed, true);
+  // A different command still fails.
+  const other = { ...result, evidence: { ...result.evidence, commandsRun: [{ command: 'rm -rf out', exitCode: 0 }] } };
+  assert.equal(checkClaims({ result: other, ledger, provider: 'codex', allowEdits: true }).passed, false);
+  // Bare words, double-quote line continuations and unbalanced quotes.
+  assert.equal(firstShellWord(String.raw`a\ b"c\"d"'e' rest`), 'a bc"de');
+  assert.equal(firstShellWord("'unterminated"), null);
+});
