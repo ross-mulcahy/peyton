@@ -33,9 +33,10 @@ async function setup(t) {
 }
 
 test('a ticket works in its own copy and only its changes reach the project folder', async t => {
-  const { project, dataDir, read, exists } = await setup(t);
-  const ids = { dataDir, projectId: 'p1', ticketId: 't1' };
-  const created = await createWorkspace({ ...ids, source: project });
+  const { dir, project, dataDir, read, exists } = await setup(t);
+  const ids = { dataDir, projectId: 'p1', ticketId: 't1', folder: project };
+  const created = await createWorkspace(ids);
+  assert.equal(created.path, join(dir, '.peyton-tickets', 'project', 't1'), 'beside the project folder');
   assert.equal(created.files, 3, 'node_modules is copied but not tracked');
   const tree = created.path;
   assert.equal(await readFile(join(tree, 'node_modules', 'dep', 'index.js'), 'utf8'), 'dep\n');
@@ -78,10 +79,10 @@ test('a ticket works in its own copy and only its changes reach the project fold
 
 test('a file changed in the project folder since the copy blocks applying, and nothing is written', async t => {
   const { project, dataDir, read } = await setup(t);
-  const first = { dataDir, projectId: 'p1', ticketId: 'first' },
-    second = { dataDir, projectId: 'p1', ticketId: 'second' };
-  const a = await createWorkspace({ ...first, source: project });
-  const b = await createWorkspace({ ...second, source: project });
+  const first = { dataDir, projectId: 'p1', ticketId: 'first', folder: project },
+    second = { dataDir, projectId: 'p1', ticketId: 'second', folder: project };
+  const a = await createWorkspace(first);
+  const b = await createWorkspace(second);
   await writeFile(join(a.path, 'src', 'a.js'), 'from first\n');
   await writeFile(join(b.path, 'src', 'a.js'), 'from second\n');
   await writeFile(join(b.path, 'README.md'), 'second readme\n');
@@ -95,9 +96,9 @@ test('a file changed in the project folder since the copy blocks applying, and n
 
 test('a dependent built on a prerequisite copy applies cleanly after it', async t => {
   const { project, dataDir, read } = await setup(t);
-  const first = { dataDir, projectId: 'p1', ticketId: 'first' },
-    second = { dataDir, projectId: 'p1', ticketId: 'second' };
-  const a = await createWorkspace({ ...first, source: project });
+  const first = { dataDir, projectId: 'p1', ticketId: 'first', folder: project },
+    second = { dataDir, projectId: 'p1', ticketId: 'second', folder: project };
+  const a = await createWorkspace(first);
   await writeFile(join(a.path, 'src', 'a.js'), 'from first\n');
   const b = await createWorkspace({ ...second, source: a.path, basedOn: 'first' });
   assert.equal(b.basedOn, 'first');
@@ -115,8 +116,8 @@ test('a dependent built on a prerequisite copy applies cleanly after it', async 
 
 test('revert stops when a later change touched the same file', async t => {
   const { project, dataDir, read } = await setup(t);
-  const ids = { dataDir, projectId: 'p1', ticketId: 't1' };
-  const created = await createWorkspace({ ...ids, source: project });
+  const ids = { dataDir, projectId: 'p1', ticketId: 't1', folder: project };
+  const created = await createWorkspace(ids);
   await writeFile(join(created.path, 'src', 'a.js'), 'a2\n');
   await applyWorkspace({ ...ids, target: project });
   await writeFile(join(project, 'src', 'a.js'), 'owner edit\n');
@@ -127,12 +128,25 @@ test('revert stops when a later change touched the same file', async t => {
 
 test('oversized folders are refused and leave nothing behind', async t => {
   const { project, dataDir } = await setup(t);
-  const ids = { dataDir, projectId: 'p1', ticketId: 't1' };
+  const ids = { dataDir, projectId: 'p1', ticketId: 't1', folder: project };
   await assert.rejects(
-    createWorkspace({ ...ids, source: project, limits: { files: 2, bytes: 1e9 } }),
+    createWorkspace({ ...ids, limits: { files: 2, bytes: 1e9 } }),
     error => error.code === 'too_large'
   );
-  await assert.rejects(access(workspacePaths(dataDir, 'p1', 't1').root));
-  await createWorkspace({ ...ids, source: project });
-  await assert.rejects(createWorkspace({ ...ids, source: project }), /already has a working copy/);
+  await assert.rejects(access(workspacePaths(dataDir, 'p1', 't1', project).root));
+  await assert.rejects(access(workspacePaths(dataDir, 'p1', 't1', project).tree));
+  await createWorkspace(ids);
+  await assert.rejects(createWorkspace(ids), /already has a working copy/);
+});
+
+test('applying never writes through a symlinked folder in the project', async t => {
+  const { dir, project, dataDir } = await setup(t);
+  const ids = { dataDir, projectId: 'p1', ticketId: 't1', folder: project };
+  const created = await createWorkspace(ids);
+  await mkdir(join(created.path, 'out'));
+  await writeFile(join(created.path, 'out', 'x.txt'), 'x\n');
+  await mkdir(join(dir, 'elsewhere'));
+  await symlink(join(dir, 'elsewhere'), join(project, 'out'));
+  await assert.rejects(applyWorkspace({ ...ids, target: project }), /symlinked folder/);
+  await assert.rejects(access(join(dir, 'elsewhere', 'x.txt')));
 });
