@@ -36,7 +36,8 @@ export function createApp(
     cloudOptions,
     verificationOptions = {},
     benchmarkOptions = {},
-    context7Options = {}
+    context7Options = {},
+    priceOptions = {}
   } = /**
    * @type {{
    *   dataDir?: string,
@@ -47,7 +48,8 @@ export function createApp(
    *   cloudOptions?: object,
    *   verificationOptions?: object,
    *   benchmarkOptions?: object,
-   *   context7Options?: object
+   *   context7Options?: object,
+   *   priceOptions?: { fetchImpl?: typeof fetch | null }
    * }}
    */ ({})
 ) {
@@ -81,6 +83,7 @@ export function createApp(
     verificationOptions,
     benchmarkOptions,
     context7Options,
+    priceOptions,
     buildInfo,
     store,
     diagnostics,
