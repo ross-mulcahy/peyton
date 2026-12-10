@@ -297,6 +297,12 @@ This compiles the native AppKit/WebKit shell, bundles [official Node binaries](h
 
 Native integration verification uses `Peyton.app/Contents/MacOS/Peyton --smoke-test` with explicit `PEYTON_SMOKE_DATA_DIR`, `PEYTON_SMOKE_SUPPORT_DIR` and `PEYTON_SMOKE_PORT` pointing to an isolated fixture containing the ticket `Preserved native smoke ticket`. The self-test starts the bundled service, loads WebKit, verifies the fixture ticket rendered, saves a local `smoke.png`, and stops the test service. It never uses the production workspace or starts an AI task.
 
+### Separate working copy for each ticket
+
+In **Edit project → Where tickets work**, choose **Separate** to give each ticket its own copy of the project folder. The copy is made at the ticket's first Build, in a hidden `.peyton-tickets` folder next to the project folder (on a Mac this is an instant clone that uses no extra space until files change). The ticket's builds, Peyton's checks and the independent review all happen in its copy, so a failed, stopped or timed-out run can't break other tickets' checks, and tickets don't wait for each other's checks.
+
+When you accept the ticket, Peyton copies only the files it changed into the project folder. If any of those files changed in the project folder since the ticket started (for example another accepted ticket edited the same file), Peyton applies nothing and lists the files; use **Reset working copy** on the ticket to rebuild it from the current folder. **Undo this ticket in the project folder** on an accepted ticket puts back the files it replaced and returns it to Review, as long as nothing has changed those files since and no accepted ticket depends on it. Build output and dependencies (`node_modules`, `build`, `.build`, `dist`, `DerivedData`, `.git`) are never copied back.
+
 ### Persistent project-folder access
 
 Project folders must be dedicated to the project. Peyton refuses `/` and other top-level system folders, your home folder itself, the whole Documents, Desktop or Downloads folder (subfolders are fine), private home folders such as Library or `.ssh`, credential and Git metadata paths, and any folder that contains or sits inside Peyton's own source or `data/` folder. Existing projects pointing at such a folder stop before dispatch until you choose a narrower folder.

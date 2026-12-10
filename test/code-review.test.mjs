@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../server.mjs';
 import { validateReview, reviewFeedback, reviewPrompt } from '../lib/code-review.mjs';
+import { folderHolder } from '../lib/queue.mjs';
 
 const approve = {
   verdict: 'approve',
@@ -179,8 +180,8 @@ async function fixture(
     provider: 'codex',
     phases: ['Build']
   });
-  const until = async fn => {
-    for (let i = 0; i < 600; i++) {
+  const until = async (fn, tries = 600) => {
+    for (let i = 0; i < tries; i++) {
       if (fn()) return;
       await new Promise(r => setTimeout(r, 10));
     }
@@ -610,14 +611,8 @@ test('autopilot needs an L3 project', async t => {
 test('with ticket isolation, a ticket builds, checks and is reviewed in its own copy', async t => {
   const f = await fixture(t, { reviews: () => approve, isolation: 'ticket' });
   assert.equal(f.project.isolation, 'ticket');
-  const first = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
-  await f.until(() => f.app.store.get('queue', first.id).status === 'running');
-  await f.post(`/api/queue/${first.id}/pause`, {});
-  await f.until(
-    () =>
-      f.app.store.get('queue', first.id).status === 'paused' &&
-      !f.app.store.all('runs').some(r => r.status === 'running')
-  );
+  const first = await f.queue();
+  assert.equal(first.status, 'completed');
   const ticket = f.app.store.get('tickets', f.ticket.id);
   assert.equal(ticket.workCopy.status, 'active');
   const copy = ticket.workCopy.path;
@@ -632,7 +627,7 @@ test('with ticket isolation, a ticket builds, checks and is reviewed in its own 
   assert.equal(build.context.project.path, copy);
   assert.equal(build.context.project.projectFolder, f.project.path);
 
-  // A second ticket is not held by the first one's pending checks: it has its own copy.
+  // A second ticket builds in its own copy, from the project folder, not from the first ticket's work.
   const other = await f.post('/api/tickets', {
     projectId: f.project.id,
     title: 'Independent work',
@@ -655,4 +650,54 @@ test('with ticket isolation, a ticket builds, checks and is reviewed in its own 
   assert.equal(await readFile(join(f.project.path, 'app.js'), 'utf8'), 'export const value = 1;\n');
   const checks = f.app.store.all('runs').find(r => r.ticketId === other.id && r.type === 'verification');
   assert.equal(checks?.context.project.path, otherCopy, 'checks ran in the copy');
+
+  // Accepting applies only that ticket's files to the project folder.
+  const review = async (id, decision = 'accept', status = 200) => {
+    const current = f.app.store.get('tickets', id);
+    return f.post(
+      `/api/tickets/${id}/review`,
+      { decision, revision: current.revision, expectedUpdatedAt: current.updatedAt, feedback: 'x' },
+      status
+    );
+  };
+  assert.equal(f.app.store.get('tickets', other.id).status, 'review');
+  const accepted = await review(other.id);
+  assert.equal(accepted.status, 'done');
+  assert.equal(accepted.workCopy.appliedFiles, 1);
+  assert.equal(await readFile(join(f.project.path, 'app.js'), 'utf8'), 'export const value = 3;\n');
+
+  // The first ticket changed the same file from the old version: accepting it applies nothing.
+  assert.equal(f.app.store.get('tickets', f.ticket.id).status, 'review');
+  const blocked = await review(f.ticket.id, 'accept', 409);
+  assert.match(blocked.error, /applied nothing.*app\.js/);
+  assert.equal(f.app.store.get('tickets', f.ticket.id).status, 'review');
+  assert.equal(await readFile(join(f.project.path, 'app.js'), 'utf8'), 'export const value = 3;\n');
+
+  // Reset throws the copy away and reopens the phases; the next Build starts from the folder.
+  const reset = await f.post(`/api/tickets/${f.ticket.id}/work-copy`, {
+    action: 'reset',
+    expectedUpdatedAt: f.app.store.get('tickets', f.ticket.id).updatedAt
+  });
+  assert.equal(reset.workCopy, null);
+  assert.ok(reset.phases.every(p => p.status === 'pending'));
+  await assert.rejects(readFile(join(copy, 'app.js')));
+
+  // Undo the accepted ticket: the project folder goes back and the ticket waits in Review.
+  const undone = await f.post(`/api/tickets/${other.id}/work-copy`, {
+    action: 'revert',
+    expectedUpdatedAt: f.app.store.get('tickets', other.id).updatedAt
+  });
+  assert.equal(undone.status, 'review');
+  assert.equal(await readFile(join(f.project.path, 'app.js'), 'utf8'), 'export const value = 1;\n');
+});
+
+test('the same-folder hold ignores tickets that work in their own copy', () => {
+  const pending = { id: 'a', projectId: 'p', status: 'in_progress', condition: 'checks_pending', phases: [] };
+  const waiting = { id: 'b', projectId: 'p', status: 'ready', condition: '', phases: [] };
+  const shared = { id: 'p', path: '/work/app' };
+  assert.equal(folderHolder(waiting, shared, [pending, waiting], [shared])?.id, 'a');
+  const isolatedProject = { ...shared, isolation: 'ticket' };
+  assert.equal(folderHolder(waiting, isolatedProject, [pending, waiting], [isolatedProject]), null);
+  const copied = { ...pending, workCopy: { status: 'active', path: '/work/.peyton-tickets/app/a' } };
+  assert.equal(folderHolder(waiting, shared, [copied, waiting], [shared]), null);
 });
