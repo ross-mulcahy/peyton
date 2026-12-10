@@ -29,7 +29,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | ID | Requirement and acceptance condition |
 | --- | --- |
 | TK-01 | Each ticket records its title, requirements, acceptance criteria, priority, project/Space, dependencies, ordered phases and assignments. |
-| TK-02 | The first execution attempt or manual phase completion establishes an immutable baseline. Direct edits to baselined scope and assignments are rejected; approved changes preserve earlier revisions and evidence. |
+| TK-02 | The first execution attempt or manual phase completion establishes an immutable baseline. Direct edits to baselined scope and prerequisites are rejected; approved changes preserve earlier revisions and evidence. Routing is not scope: the owner may change the worker, model and effort of a baselined ticket's phases that are not completed, without a new revision, and each change is kept in the ticket's routing history. Completed phases keep the assignment that did the work, and a queued entry pauses for the owner as for any plan change. |
 | TK-03 | Keep questions, answers, decisions and their provenance inside the ticket. A saved answer or decision triggers a bounded Peyton assessment, preserving the original text and any superseded decision. |
 | TK-04 | Decision reviews propose a concrete next action: clarification, permission, scope revision, follow-up ticket, resume or review. Applying a recommendation is atomic and cannot fabricate completion or final acceptance. |
 | TK-05 | Use authoritative saved permissions and settled project decisions. Do not ask the owner to look up Peyton's own state, manually copy context between project tickets, or re-answer a settled question. |

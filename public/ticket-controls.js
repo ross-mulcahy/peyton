@@ -368,7 +368,6 @@ export function createTicketControls({
       'Dependencies & assignments',
       !ticket.dependencies.length && !state.data.tickets.some(t => t.dependencies?.includes(ticket.id))
     );
-    if (ticket.baseline) planning.querySelector('[data-action="ticket-plan"]')?.setAttribute('disabled', '');
     automation.querySelector('h2')?.remove();
     wrapSection(
       'queue',
