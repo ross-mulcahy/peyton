@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { createApp } from '../server.mjs';
 import { unsafeProjectFolder } from '../lib/folder-access.mjs';
 import { suspendRestoredAuthority } from '../lib/backups.mjs';
-import { sandboxPolicy } from '../lib/verification.mjs';
+import { sandboxPolicy, nativeTempDirFrom } from '../lib/verification.mjs';
 import { withoutCredentials } from '../lib/child-env.mjs';
 import { isSensitivePath } from '../lib/sensitive-paths.mjs';
 import { acquireServerLock } from '../lib/server/lock.mjs';
@@ -182,4 +182,40 @@ test('an empty lock left by a crash is treated as stale once it is a few seconds
   const old = new Date(Date.now() - 60000);
   utimesSync(lock, old, old);
   assert.equal(acquireServerLock(dir), lock);
+});
+
+test('native smoke sandbox adds write access to the per-user temp dir only, keeping network and private paths denied', () => {
+  const root = '/Users/owner/app',
+    output = '/Users/owner/app/.peyton-test-output/1',
+    temp = '/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T';
+  const options = { home: '/Users/owner', workspace: '/Users/owner/peyton/data' };
+  const plain = sandboxPolicy(root, output, options);
+  const native = sandboxPolicy(root, output, { ...options, nativeTempDir: temp + '/' });
+  assert.ok(!plain.includes('/private/var/folders'));
+  // The only difference is one extra writable subpath inside the existing write allow-list.
+  assert.equal(
+    native,
+    plain.replace('(literal "/dev/null"))', `(literal "/dev/null") (subpath ${JSON.stringify(temp)}))`)
+  );
+  assert.match(native, /\(deny network\*\)$/);
+  assert.equal((native.match(/\(allow network/g) ?? []).length, 0);
+  assert.equal((native.match(/\(allow file-write\*/g) ?? []).length, 1);
+  for (const denied of ['/Users/owner/.ssh', '/Users/owner/Library/Keychains', '/Users/owner/peyton/data'])
+    assert.ok(native.includes(`(subpath ${JSON.stringify(denied)})`), denied);
+  // Anything that is not a realpath'd per-user temp dir is ignored, so the policy is unchanged.
+  for (const bad of [
+    '/',
+    '/private/var/folders',
+    '/private/var/folders/zz',
+    '/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000',
+    '/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/C',
+    '/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T',
+    '/private/var/folders/zz/../../../Users/owner/T',
+    '/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/../../..',
+    '/Users/owner/T',
+    'relative/T'
+  ]) {
+    assert.equal(nativeTempDirFrom(bad), '', bad);
+    assert.equal(sandboxPolicy(root, output, { ...options, nativeTempDir: bad }), plain, bad);
+  }
 });
