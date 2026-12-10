@@ -11,6 +11,7 @@ import { createTrashUI } from '/trash.js';
 import { createICloudUI } from '/icloud.js';
 import { createAutomationUI } from '/automation.js';
 import { createPlanningUI } from '/planning.js';
+import { createSigningUI } from '/code-signing.js';
 import { createDraftReviewUI } from '/draft-review.js';
 import { createRunRecord } from '/run-record.js';
 import { autonomyField, autopilotBanner } from '/autonomy.js';
@@ -107,6 +108,7 @@ const planningUI = createPlanningUI({
   providerName,
   code
 });
+const signingUI = createSigningUI({ state, api, refresh, notify, projectDialog });
 const automationUI = createAutomationUI({
   state,
   $,
@@ -423,7 +425,7 @@ function projectDialog(projectId = '') {
     'project',
     projectId,
     project ? 'Project context' : 'Give your project a home',
-    `<form id="project-form" action="/api/projects" method="post"><div class="field"><label for="project-name">Project name *</label><input id="project-name" name="name" required maxlength="100" value="${escape(project?.name)}" autofocus></div><div class="field"><label for="project-brief">Project brief</label><p class="hint" id="brief-help">Goals, audience, constraints, and decisions every ticket should align with.</p><textarea id="project-brief" name="brief" rows="5" maxlength="20000" aria-describedby="brief-help" placeholder="What are we trying to achieve? What does good look like?">${escape(project?.brief)}</textarea></div>${planningUI.contextFields(project)}${autonomyField(project)}<div class="field"><label for="project-path">Local project folder</label><p class="hint" id="path-help">Optional absolute path. Codex will work in this folder. Leave blank for text-only work.</p><input id="project-path" name="path" value="${escape(project?.path)}" placeholder="/Users/you/Projects/example" spellcheck="false" autocapitalize="none" aria-describedby="path-help"></div><div class="field"><label for="project-folder-access">Default folder access for Codex execution</label><select id="project-folder-access" name="folderAccess"><option value="read-only" ${project && project.folderAccess?.mode !== 'read-write' ? 'selected' : ''}>Read-only</option><option value="read-write" ${!project || project.folderAccess?.mode === 'read-write' ? 'selected' : ''}>Read and write · persist for this folder</option></select><p class="hint">Saving authorizes this exact folder for future execution phases. Applies only when a folder is configured. Scoping and decision reviews stay read-only; provider permissions and spending approvals still apply.</p></div><div class="form-footer"><span class="hint">${state.workspace === 'work' ? 'Work' : 'Personal'} workspace</span><button class="button primary" type="submit">${project ? 'Save context' : 'Create project'}</button></div></form>${project ? planningUI.permissionsMarkup(project) + planningUI.decisionsMarkup(project) + `<div class="form-footer"><button class="button danger" type="button" data-action="delete-item" data-kind="projects" data-id="${project.id}" ${state.data.active ? 'disabled' : ''}>Delete project</button></div>` : ''}`,
+    `<form id="project-form" action="/api/projects" method="post"><div class="field"><label for="project-name">Project name *</label><input id="project-name" name="name" required maxlength="100" value="${escape(project?.name)}" autofocus></div><div class="field"><label for="project-brief">Project brief</label><p class="hint" id="brief-help">Goals, audience, constraints, and decisions every ticket should align with.</p><textarea id="project-brief" name="brief" rows="5" maxlength="20000" aria-describedby="brief-help" placeholder="What are we trying to achieve? What does good look like?">${escape(project?.brief)}</textarea></div>${planningUI.contextFields(project)}${autonomyField(project)}<div class="field"><label for="project-path">Local project folder</label><p class="hint" id="path-help">Optional absolute path. Codex will work in this folder. Leave blank for text-only work.</p><input id="project-path" name="path" value="${escape(project?.path)}" placeholder="/Users/you/Projects/example" spellcheck="false" autocapitalize="none" aria-describedby="path-help"></div><div class="field"><label for="project-folder-access">Default folder access for Codex execution</label><select id="project-folder-access" name="folderAccess"><option value="read-only" ${project && project.folderAccess?.mode !== 'read-write' ? 'selected' : ''}>Read-only</option><option value="read-write" ${!project || project.folderAccess?.mode === 'read-write' ? 'selected' : ''}>Read and write · persist for this folder</option></select><p class="hint">Saving authorizes this exact folder for future execution phases. Applies only when a folder is configured. Scoping and decision reviews stay read-only; provider permissions and spending approvals still apply.</p></div><div class="form-footer"><span class="hint">${state.workspace === 'work' ? 'Work' : 'Personal'} workspace</span><button class="button primary" type="submit">${project ? 'Save context' : 'Create project'}</button></div></form>${project ? planningUI.permissionsMarkup(project) + signingUI.markup(project) + planningUI.decisionsMarkup(project) + `<div class="form-footer"><button class="button danger" type="button" data-action="delete-item" data-kind="projects" data-id="${project.id}" ${state.data.active ? 'disabled' : ''}>Delete project</button></div>` : ''}`,
     'PROJECTS'
   );
   state.dialog.expectedUpdatedAt = project?.updatedAt ?? project?.createdAt;
@@ -746,6 +748,7 @@ document.addEventListener('click', async event => {
       notify(action === 'autopilot-start' ? 'Project autopilot started.' : 'Project autopilot stopped.');
       return;
     }
+    if (await signingUI.handleAction(action, key)) return;
     if (await screenshotUI.handleAction(action, key, button)) return;
     if (await ticketControls.handleAction(action, key)) return;
     if (await benchmarkUI.handleAction(action, key)) return;
@@ -862,6 +865,7 @@ document.addEventListener('submit', async event => {
     if (await trashUI.handleSubmit(form, values, dialog)) return;
     if (await icloudUI.handleSubmit(form, values, dialog)) return;
     if (await planningUI.handleSubmit(form, values, dialog)) return;
+    if (await signingUI.handleSubmit(form, values, dialog)) return;
     if (await workflowUI.handleSubmit(form, values, dialog, button)) return;
     if (await settingsUI.handleSubmit(form, values, dialog)) return;
     if (form.id === 'project-form') {

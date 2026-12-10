@@ -1,0 +1,200 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, realpath, access } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { parseIdentities, riskyEntitlements, activeSigning } from '../lib/code-signing.mjs';
+import { runVerification } from '../lib/verification.mjs';
+import { suspendRestoredAuthority } from '../lib/backups.mjs';
+import { createApp } from '../server.mjs';
+
+const dev = 'A'.repeat(40),
+  distribution = 'B'.repeat(40);
+const identities = `  1) ${dev} "Apple Development: Test Owner (TEAM123456)"
+  2) ${distribution} "Developer ID Application: Test Owner (TEAM123456)"
+     2 valid identities found`;
+
+// A stand-in for /usr/bin/security and /usr/bin/codesign that records calls.
+function fakeTools(calls = []) {
+  return async (file, args) => {
+    calls.push([file, ...args]);
+    if (file === '/usr/bin/security') return { code: 0, output: identities };
+    if (args[0] === '--force') {
+      await writeFile(join(args.at(-1), 'Contents', 'signed-by-test'), args[2]);
+      return { code: 0, output: '' };
+    }
+    if (args[0] === '--verify') return { code: 0, output: 'valid on disk' };
+    return { code: 0, output: 'CDHash=abc123\nAuthority=Apple Development: Test Owner (TEAM123456)\n' };
+  };
+}
+async function project(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-sign-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'build', 'Demo.app', 'Contents', 'MacOS'), { recursive: true });
+  await writeFile(join(root, 'build', 'Demo.app', 'Contents', 'MacOS', 'demo'), 'binary');
+  await writeFile(join(root, 'build', 'Demo.app', 'Contents', 'Info.plist'), '<plist/>');
+  await writeFile(
+    join(root, 'app.entitlements'),
+    '<plist><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>'
+  );
+  await writeFile(join(root, 'source.txt'), 'x');
+  return root;
+}
+const signing = root => ({
+  identitySha1: dev,
+  identityName: 'Apple Development: Test Owner (TEAM123456)',
+  bundle: 'build/Demo.app',
+  entitlements: '',
+  entitlementsSha256: '',
+  projectPath: root,
+  status: 'approved'
+});
+
+test('only Apple Development identities are offered and risky entitlements are flagged', () => {
+  assert.deepEqual(parseIdentities(identities), [{ sha1: dev, name: 'Apple Development: Test Owner (TEAM123456)' }]);
+  assert.deepEqual(
+    riskyEntitlements('<key>com.apple.security.get-task-allow</key><true/><key>com.apple.security.app-sandbox</key>'),
+    ['com.apple.security.get-task-allow']
+  );
+  assert.equal(activeSigning({ path: '/a', signing: { status: 'approved', projectPath: '/b' } }), null);
+});
+
+test('after checks pass Peyton signs a copy outside the project and smoke-tests the signed copy', async t => {
+  const root = await project(t);
+  const keep = join(root + '-data', 'signed', 'p1');
+  t.after(() => rm(root + '-data', { recursive: true, force: true }));
+  const calls = [],
+    commands = [];
+  const result = await runVerification({
+    project: {
+      path: root,
+      signing: signing(root),
+      testProfile: {
+        version: 1,
+        sources: ['source.txt'],
+        commands: [{ name: 'Build', kind: 'build', argv: ['/usr/bin/true'] }],
+        native: { executable: 'build/Demo.app/Contents/MacOS/demo' }
+      }
+    },
+    outputDirectory: join(root + '-data', 'run'),
+    signedDirectory: keep,
+    signal: new AbortController().signal,
+    onEvent: () => {},
+    signingExec: fakeTools(calls),
+    commandImpl: async (argv, { output, native }) => {
+      commands.push(argv[0]);
+      if (native)
+        await writeFile(
+          join(output, 'report.json'),
+          JSON.stringify({ format: 'peyton-native-smoke', passed: true, checks: [{ name: 'opens', passed: true }] })
+        );
+      return { passed: true, exitCode: 0, log: 'ok', error: '' };
+    }
+  });
+  assert.equal(result.report.passed, true, JSON.stringify(result.report.checks));
+  const check = result.report.checks.find(c => c.kind === 'code-signing');
+  assert.equal(check.cdhash, 'abc123');
+  assert.equal(check.signedPath, join(keep, 'Demo.app'));
+  // The project's own bundle is untouched; the kept copy is signed.
+  await assert.rejects(access(join(root, 'build', 'Demo.app', 'Contents', 'signed-by-test')));
+  assert.equal(await readFile(join(keep, 'Demo.app', 'Contents', 'signed-by-test'), 'utf8'), dev);
+  const sign = calls.find(call => call[1] === '--force');
+  assert.deepEqual(sign.slice(0, 7), [
+    '/usr/bin/codesign',
+    '--force',
+    '--sign',
+    dev,
+    '--options',
+    'runtime',
+    '--timestamp=none'
+  ]);
+  assert.ok(!sign.at(-1).startsWith(root + '/'), 'signing happens outside the project folder');
+  // The native smoke ran the signed copy inside the sandboxed test output.
+  assert.match(commands[1], /\.peyton-test-output\/.+\/signed\/Demo\.app\/Contents\/MacOS\/demo$/);
+});
+
+test('signing refuses a bundle symlink that leaves it and a changed entitlements file', async t => {
+  const root = await project(t);
+  t.after(() => rm(root + '-data', { recursive: true, force: true }));
+  await symlink('/etc/hosts', join(root, 'build', 'Demo.app', 'Contents', 'escape'));
+  const run = settings =>
+    runVerification({
+      project: {
+        path: root,
+        signing: settings,
+        testProfile: { version: 1, commands: [{ name: 'Build', kind: 'build', argv: ['/usr/bin/true'] }] }
+      },
+      outputDirectory: join(root + '-data', 'run'),
+      signedDirectory: join(root + '-data', 'signed'),
+      signal: new AbortController().signal,
+      onEvent: () => {},
+      signingExec: fakeTools(),
+      commandImpl: async () => ({ passed: true, exitCode: 0, log: 'ok', error: '' })
+    });
+  let { report } = await run(signing(root));
+  assert.equal(report.passed, false);
+  assert.match(JSON.stringify(report.checks), /symlink that leaves it/);
+  ({ report } = await run({ ...signing(root), entitlements: 'app.entitlements', entitlementsSha256: 'stale' }));
+  assert.equal(report.passed, false);
+  assert.match(report.checks.find(c => c.kind === 'code-signing').error, /entitlements file changed/);
+});
+
+test('the owner previews and approves signing per project; restore turns it off', async t => {
+  const root = await project(t);
+  const app = createApp({
+    dataDir: root + '-data',
+    connectionOptions: { env: {} },
+    checkCodex: async () => ({ available: true }),
+    verificationOptions: { signingExec: fakeTools() }
+  });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  t.after(async () => {
+    await app.close();
+    await rm(root + '-data', { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${app.server.address().port}`,
+    token = (await (await fetch(base + '/api/state')).json()).csrf;
+  const call = async (path, body, status = 200) => {
+    const r = await fetch(base + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', 'X-Peyton-Token': token },
+      ...(body ? { body: JSON.stringify(body) } : {})
+    });
+    const data = await r.json();
+    assert.equal(r.status, status, JSON.stringify(data));
+    return data;
+  };
+  const created = await call('/api/projects', { name: 'Signed app', workspace: 'personal', path: root });
+  assert.deepEqual(
+    (await call('/api/signing/identities')).identities.map(i => i.sha1),
+    [dev]
+  );
+  const input = { identitySha1: dev, bundle: 'build/Demo.app', entitlements: 'app.entitlements' };
+  await call(`/api/projects/${created.id}/signing`, { action: 'preview', ...input, identitySha1: distribution }, 400);
+  await call(`/api/projects/${created.id}/signing`, { action: 'preview', ...input, bundle: '../Other.app' }, 400);
+  const preview = await call(`/api/projects/${created.id}/signing`, { action: 'preview', ...input });
+  assert.equal(preview.identityName, 'Apple Development: Test Owner (TEAM123456)');
+  assert.deepEqual(preview.riskyEntitlements, []);
+  const approve = { action: 'approve', ...input, entitlementsSha256: preview.entitlementsSha256 };
+  await call(`/api/projects/${created.id}/signing`, { ...approve, expectedUpdatedAt: created.updatedAt }, 400);
+  await call(
+    `/api/projects/${created.id}/signing`,
+    { ...approve, entitlementsSha256: 'x', approve: true, expectedUpdatedAt: created.updatedAt },
+    409
+  );
+  const saved = await call(`/api/projects/${created.id}/signing`, {
+    ...approve,
+    approve: true,
+    expectedUpdatedAt: created.updatedAt
+  });
+  assert.equal(saved.signing.status, 'approved');
+  assert.equal(saved.signing.identitySha1, dev);
+  const restored = structuredClone(saved);
+  assert.ok(suspendRestoredAuthority(restored, 'now').includes('code signing'));
+  assert.equal(restored.signing.status, 'revoked');
+  const revoked = await call(`/api/projects/${created.id}/signing`, {
+    action: 'revoke',
+    expectedUpdatedAt: saved.updatedAt
+  });
+  assert.equal(revoked.signing.status, 'revoked');
+});
