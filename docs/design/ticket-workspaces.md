@@ -1,6 +1,6 @@
 # Proposal: a separate working copy for each ticket
 
-Status: **slice 1 built** (`lib/ticket-workspace.mjs`, not wired into runs yet). Slices 2–4 below.
+Status: **built** (v0.38.0): `lib/ticket-workspace.mjs`, `lib/ticket-folder.mjs`, Edit project → Where tickets work. Live benchmark on the Mac still to do (slice 4).
 
 ## Problem
 
@@ -30,12 +30,12 @@ When a ticket's first editing run starts, Peyton makes a working copy of the pro
 - Opt-in per project (`project.isolation: 'ticket'`, default `'shared'` = today's behaviour). Existing projects change nothing until the owner turns it on. After a live benchmark the default for new projects can flip.
 - A ticket keeps the mode it started with (`ticket.workCopy`), so turning the setting on mid-flight never moves work that is already in the project folder.
 - Backups hold the ticket's workspace record, not the copy. A restored ticket whose copy is missing is marked so and offers "Start a fresh copy"; nothing is applied from a missing copy.
-- Deleting a ticket moves its copy to Trash with it; emptying Trash deletes the copy. An accepted ticket's copy is deleted after applying, keeping only the change list and saved files needed for revert.
+- Trash keeps a deleted ticket's copy, like its runs and screenshots, so restoring it works. An accepted ticket keeps its copy: after applying, the copy's starting point moves to what was applied, so if the ticket is reopened its next acceptance applies only the new changes. Only the latest apply can be undone.
 - The PR 44 folder hold stays for shared-mode projects and is skipped for isolated tickets.
 
 ## Slices
 
-1. Core module and tests: create, change list, apply with conflict check and rollback, revert, discard. No behaviour change. *(this PR)*
-2. Project setting and runs: isolated tickets run, check, review and sign in their copy (`project` view with the copy's path). Shared mode untouched.
+1. Core module and tests: create, change list, apply with conflict check and rollback, revert, discard. No behaviour change. (PR 47)
+2. Project setting and runs: isolated tickets run, check, review and sign in their copy (`project` view with the copy's path). Shared mode untouched. (PR 48)
 3. Accept applies the change list; conflict and revert UI; Trash and backup handling; reset copy.
 4. Live benchmark on the Mac, then the Gmail project, then decide the default.

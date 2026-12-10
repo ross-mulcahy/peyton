@@ -66,15 +66,31 @@ test('a ticket works in its own copy and only its changes reach the project fold
   assert.equal(await read('src/new/c.js'), 'c1\n');
   assert.equal(await read('node_modules/dep/index.js'), 'dep\n');
   assert.equal(await exists('link'), false);
-  await assert.rejects(applyWorkspace({ ...ids, target: project }), /already applied/);
+  assert.deepEqual(await workspaceChanges(ids), [], 'the copy now starts from what was applied');
 
-  // The copy can go; revert still works from the saved files.
-  await discardWorkspace(ids);
-  const reverted = await revertWorkspace({ ...ids, target: project });
-  assert.equal(reverted.status, 'reverted');
+  // Revert the apply: the project folder goes back and the change waits for acceptance again.
+  assert.equal((await revertWorkspace({ ...ids, target: project })).status, 'reverted');
   assert.equal(await read('src/a.js'), 'a1\n');
   assert.equal(await read('src/b.js'), 'b1\n');
   assert.equal(await exists('src/new/c.js'), false);
+  assert.equal((await workspaceChanges(ids)).length, 3);
+  await applyWorkspace({ ...ids, target: project });
+
+  // A reopened ticket's next acceptance applies only its new change, and only that is reverted.
+  await writeFile(join(tree, 'README.md'), 'readme 2\n');
+  const again = await applyWorkspace({ ...ids, target: project });
+  assert.deepEqual(
+    again.changes.map(c => c.path),
+    ['README.md']
+  );
+  assert.equal((await revertWorkspace({ ...ids, target: project })).status, 'reverted');
+  assert.equal(await read('README.md'), 'readme\n');
+  assert.equal(await read('src/a.js'), 'a2\n');
+  await assert.rejects(revertWorkspace({ ...ids, target: project }), /ENOENT/);
+
+  // The copy can go; the project folder keeps its accepted work.
+  await discardWorkspace(ids);
+  assert.equal(await read('src/new/c.js'), 'c1\n');
 });
 
 test('a file changed in the project folder since the copy blocks applying, and nothing is written', async t => {
