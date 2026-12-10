@@ -8,6 +8,7 @@ import {
   livePlanOf
 } from '/ui-state.js';
 import { reworkPlan, reworkPlanMarkup } from '/rework-plan.js';
+import { guidanceMarkup } from '/ticket-guidance.js';
 export const unresolved = ticket =>
   (ticket.decisionReviews ?? []).some(review =>
     ['pending', 'awaiting_provider', 'running', 'ready', 'failed', 'interrupted'].includes(review.status)
@@ -299,7 +300,13 @@ export function createTicketControls({
     rework.innerHTML = reworkPlanMarkup(plan);
     rework.hidden = !plan;
     state.dialog.reworkSignature = JSON.stringify(plan);
-    body.append(summary, rework, live, status, layout);
+    const guidance = document.createElement('section');
+    guidance.id = 'ticket-guidance';
+    guidance.className = 'ticket-status-summary ticket-guidance';
+    guidance.innerHTML = guidanceMarkup(ticket, state.data);
+    guidance.hidden = !guidance.innerHTML;
+    state.dialog.guidanceSignature = guidance.innerHTML;
+    body.append(summary, guidance, rework, live, status, layout);
     state.dialog.liveSignature = JSON.stringify(ticket.liveConfirmation);
     main.append(readText('Description', ticket.requirements), readText('Acceptance criteria', ticket.acceptance));
     const screenshots = $('.ticket-screenshots');
@@ -376,7 +383,7 @@ export function createTicketControls({
     );
     const more = document.createElement('details');
     more.className = 'ticket-more';
-    more.innerHTML = `<summary>Ticket actions</summary><div class="secondary-control-list"><button type="button" class="text-button" data-action="edit-project" data-id="${ticket.projectId}">Project permissions & context</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="phases">Phases & run settings</button><button type="button" class="text-button" data-action="propose-ticket-change">${ticket.baseline ? 'Propose a change' : 'Add a decision'}</button><button type="button" class="text-button" data-action="project-knowledge" data-id="${ticket.id}">Shared project context</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="queue">Manage queue & spending</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="dependencies">Dependencies & assignments</button></div>`;
+    more.innerHTML = `<summary>Ticket actions</summary><div class="secondary-control-list"><button type="button" class="text-button" data-action="edit-project" data-id="${ticket.projectId}">Project permissions & context</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="phases">Phases & run settings</button>${ticket.status === 'done' ? '' : `<button type="button" class="text-button" data-action="guidance-ask" data-id="${ticket.id}">Get guidance on this ticket</button>`}<button type="button" class="text-button" data-action="propose-ticket-change">${ticket.baseline ? 'Propose a change' : 'Add a decision'}</button><button type="button" class="text-button" data-action="project-knowledge" data-id="${ticket.id}">Shared project context</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="queue">Manage queue & spending</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="dependencies">Dependencies & assignments</button></div>`;
     if (deleteButton) more.querySelector('div').append(deleteButton);
     propertyBody.append(more);
     if (ticket.baseline) {
@@ -419,6 +426,15 @@ export function createTicketControls({
         rework.hidden = !plan;
       }
       state.dialog.reworkSignature = reworkSignature;
+    }
+    const guidanceHtml = guidanceMarkup(ticket, state.data);
+    if (guidanceHtml !== state.dialog.guidanceSignature) {
+      const guidance = $('#ticket-guidance');
+      if (guidance) {
+        guidance.innerHTML = guidanceHtml;
+        guidance.hidden = !guidanceHtml;
+      }
+      state.dialog.guidanceSignature = guidanceHtml;
     }
     const facts = ticketStatusSummary(ticket, state.data),
       signature = JSON.stringify(facts);
@@ -547,6 +563,31 @@ export function createTicketControls({
       return true;
     }
 
+    if (action === 'guidance-ask') {
+      await api(`/api/tickets/${key}/guidance`, {});
+      await refresh();
+      ticketDialog(key);
+      notify('Peyton will diagnose this ticket with one small AI call. Nothing changes until you apply an action.');
+      return true;
+    }
+    if (action === 'guidance-apply' || action === 'guidance-dismiss') {
+      const [ticketId, guidanceId, index] = key.split('|');
+      if (action === 'guidance-dismiss') {
+        await api(`/api/tickets/${ticketId}/guidance/${guidanceId}/dismiss`, {});
+        await refresh();
+        ticketDialog(ticketId);
+        return true;
+      }
+      const result = await api(`/api/tickets/${ticketId}/guidance/${guidanceId}/apply`, { index: Number(index) });
+      await refresh();
+      ticketDialog(ticketId);
+      notify(
+        result.createdTicketIds?.length
+          ? `Guidance applied. This ticket was revised and ${result.createdTicketIds.length} new ticket${result.createdTicketIds.length === 1 ? '' : 's'} created. Start them when ready.`
+          : 'Guidance applied. Nothing has started; continue from the ticket when ready.'
+      );
+      return true;
+    }
     if (action === 'propose-ticket-change') {
       const section = $('[data-ticket-section="questions"]');
       section.hidden = false;

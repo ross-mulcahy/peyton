@@ -14,6 +14,7 @@ import { createChangeFeed } from './lib/server/changes.mjs';
 import { createServices } from './lib/server/services.mjs';
 import { createRunner } from './lib/server/runs.mjs';
 import { createDecisionPump } from './lib/server/decision-pump.mjs';
+import { createGuidance } from './lib/server/guidance.mjs';
 import { createApi } from './lib/server/api.mjs';
 import { createHttpServer } from './lib/server/http.mjs';
 
@@ -91,6 +92,7 @@ export function createApp(
   });
   const { active, backups, hasActive, notifyUpdate } = app;
   Object.assign(app, createRunner(app));
+  Object.assign(app, createGuidance(app));
   Object.assign(app, createDecisionPump(app));
   const { quoteRun, startRun, kickDecisionReviews } = app;
   // The decision pump runs when the workspace changes, and at least once a
