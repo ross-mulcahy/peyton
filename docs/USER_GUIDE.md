@@ -297,6 +297,10 @@ This compiles the native AppKit/WebKit shell, bundles [official Node binaries](h
 
 Native integration verification uses `Peyton.app/Contents/MacOS/Peyton --smoke-test` with explicit `PEYTON_SMOKE_DATA_DIR`, `PEYTON_SMOKE_SUPPORT_DIR` and `PEYTON_SMOKE_PORT` pointing to an isolated fixture containing the ticket `Preserved native smoke ticket`. The self-test starts the bundled service, loads WebKit, verifies the fixture ticket rendered, saves a local `smoke.png`, and stops the test service. It never uses the production workspace or starts an AI task.
 
+### Revise a started ticket
+
+If a ticket that has already started turns out to ask for the wrong thing, open **Ticket actions → Revise this ticket** instead of rejecting it again. Edit the title, requirements, acceptance criteria or phases and save. It stays the same ticket, with the same dependencies and history; the previous version appears under **Baseline & revision history**, all phases start again, and any queued run for it is cancelled. Start the new version from the ticket when you're ready.
+
 ### Separate working copy for each ticket
 
 In **Edit project → Where tickets work**, choose **Separate** to give each ticket its own copy of the project folder. The copy is made at the ticket's first Build, in a hidden `.peyton-tickets` folder next to the project folder (on a Mac this is an instant clone that uses no extra space until files change). The ticket's builds, Peyton's checks and the independent review all happen in its copy, so a failed, stopped or timed-out run can't break other tickets' checks, and tickets don't wait for each other's checks.
