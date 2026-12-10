@@ -196,6 +196,13 @@ test('requesting changes reopens the selected and later phases, retains outputs,
     ).status,
     200
   );
+  // The second change request asks for ticket guidance; let that call finish before backing up.
+  for (
+    let i = 0;
+    i < 300 && ['requested', 'running'].includes(f.app.store.get('tickets', ticket.id).guidance?.status);
+    i++
+  )
+    await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(
     (await f.request('/api/backups', {})).status,
     200,

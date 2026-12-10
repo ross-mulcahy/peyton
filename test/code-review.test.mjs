@@ -72,6 +72,7 @@ async function fixture(t, { reviews, deepseek = false, autonomy, decision = 'no_
       reviewers.push({ provider: run.provider, prompt });
       return reviews(reviewers.length);
     }
+    if (run.type === 'guidance') throw new Error('No ticket guidance in this fixture.');
     if (run.type === 'decision')
       return {
         summary: 'No change.',
@@ -86,7 +87,7 @@ async function fixture(t, { reviews, deepseek = false, autonomy, decision = 'no_
     builds++;
     prompts.push(prompt);
     await writeFile(join(directory, 'app.js'), `export const value = ${builds + 1};\n`);
-    onEvent({ type: 'file_change', changes: [{ path: 'app.js' }], status: 'completed' });
+    onEvent({ type: 'file_change', text: 'Edited app.js', changes: [{ path: 'app.js' }], status: 'completed' });
     return {
       outcome: 'completed',
       summary: 'BUILDER-ONLY SUMMARY: I am confident this is perfect.',
@@ -195,6 +196,8 @@ test('a passing change is reviewed in a fresh context before Build completes', a
   assert.doesNotMatch(f.reviewers[0].prompt, /BUILDER-ONLY SUMMARY/);
   assert.equal(ticket.phases[0].status, 'completed');
   assert.match(ticket.phases[0].evidence, /Independent review approved/);
+  // A workspace with independent review runs can be backed up (backups rejected review runs before v0.33.0).
+  await f.post('/api/backups', {});
 });
 
 test('requested changes go back to the worker with the findings, then pause after two rounds', async t => {
@@ -210,6 +213,9 @@ test('requested changes go back to the worker with the findings, then pause afte
   assert.match(job.reason, /requested changes 3 times/);
   assert.equal(g.builds, 3);
   assert.equal(g.app.store.get('tickets', g.ticket.id).phases[0].status, 'pending');
+  // Running out of review rounds asks Peyton for ticket guidance.
+  await g.until(() => g.app.store.get('tickets', g.ticket.id).guidance?.status === 'failed');
+  assert.equal(g.app.store.get('tickets', g.ticket.id).guidance.signals[0].kind, 'review_rounds_exhausted');
 });
 
 test('DeepSeek reviews run automatically only within the per-ticket allowance, then Codex reviews', async t => {

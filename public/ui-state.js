@@ -161,6 +161,7 @@ export function runOutcome(run) {
   if (run.result?.outcome === 'blocked') return 'Blocked — phase pending';
   if (run.result?.outcome === 'needs_input') return 'Run ended — needs input';
   if (run.type === 'decision') return 'Assessment finished';
+  if (run.type === 'guidance') return 'Ticket guidance ready';
   if (run.type === 'review')
     return run.review?.verdict === 'approve' ? 'Independent review approved' : 'Independent review requested changes';
   if (run.type === 'verification') return run.report?.passed ? 'Automated checks passed' : 'Automated checks finished';
