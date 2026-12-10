@@ -47,7 +47,18 @@ test('the verdict follows from findings, and feedback carries only blocking item
     canReadProject: false
   });
   assert.match(prompt, /find reasons it should not be accepted/);
-  assert.match(prompt, /only have the text above/);
+  assert.match(prompt, /only have the text below/);
+  // Cache-friendly: everything up to the ticket is identical across reviews of different tickets.
+  const other = reviewPrompt({
+    ticket: { title: 'Other', requirements: 'Different', acceptance: 'AC9' },
+    change: { text: 'other diff', attempts: 2, truncated: true },
+    checks: 'failed once',
+    earlier: [{ criteria: [{ id: 'AC1', status: 'not_met', evidence: 'x' }], findings: [] }],
+    canReadProject: false
+  });
+  const prefix = prompt.slice(0, prompt.indexOf('TICKET:'));
+  assert.ok(prefix.length > 2000 && prefix.includes('Return JSON matching this schema'));
+  assert.ok(other.startsWith(prefix));
 });
 
 async function fixture(t, { reviews, deepseek = false, autonomy, decision = 'no_change' }) {
