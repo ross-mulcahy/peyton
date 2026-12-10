@@ -7,7 +7,7 @@ import { createDiagnostics } from './lib/diagnostics.mjs';
 import { createQueue } from './lib/queue.mjs';
 import { createAutopilot } from './lib/autopilot.mjs';
 import { createStore } from './lib/store.mjs';
-import { codexStatus, runCodex, runDeepSeek, listCodexModels } from './lib/workers.mjs';
+import { codexStatus, runCodex, runDeepSeek, runOpenRouter, listCodexModels } from './lib/workers.mjs';
 import { acquireServerLock } from './lib/server/lock.mjs';
 import { instrumentStore } from './lib/server/store-diagnostics.mjs';
 import { createChangeFeed } from './lib/server/changes.mjs';
@@ -29,7 +29,7 @@ if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 export function createApp(
   {
     dataDir = join(root, 'data'),
-    workers = { codex: runCodex, deepseek: runDeepSeek },
+    workers = { codex: runCodex, deepseek: runDeepSeek, openrouter: runOpenRouter },
     checkCodex = codexStatus,
     getModels = listCodexModels,
     connectionOptions,

@@ -20,15 +20,22 @@ export function createDraftReviewUI({ state, $, api, escape, providerName }) {
         ? current.preview.models
         : provider === 'deepseek'
           ? [{ model: current.preview.deepseekModel }]
-          : [];
+          : provider === 'openrouter'
+            ? [{ model: current.preview.openrouterModel }]
+            : [];
     const model = models.find(m => m.model === selection?.model) ?? models.find(m => m.isDefault) ?? models[0];
-    const efforts = provider === 'codex' ? (model?.efforts ?? []) : ['medium'];
+    const efforts =
+      provider === 'codex'
+        ? (model?.efforts ?? [])
+        : provider === 'openrouter'
+          ? ['low', 'medium', 'high']
+          : ['medium'];
     const effort = efforts.includes(selection?.effort)
       ? selection.effort
       : efforts.includes('medium')
         ? 'medium'
         : efforts[0];
-    return `<div class="form-grid"><div class="field"><label for="${prefix}-provider">Worker</label><select id="${prefix}-provider" data-draft-provider name="assignment-provider-${i}-${j}"><option value="manual" ${provider === 'manual' ? 'selected' : ''}>You · manual</option>${current.preview.providers.map(p => `<option value="${p}" ${provider === p ? 'selected' : ''}>${providerName(p)}</option>`).join('')}</select></div><div class="field"><label for="${prefix}-effort">Codex effort</label><select id="${prefix}-effort" data-draft-effort name="assignment-effort-${i}-${j}" ${provider !== 'codex' ? 'disabled' : ''}>${efforts.map(e => `<option value="${escape(e)}" ${effort === e ? 'selected' : ''}>${escape(e)}</option>`).join('')}</select></div></div><div class="field"><label for="${prefix}-model">Model</label><select id="${prefix}-model" data-draft-model name="assignment-model-${i}-${j}" ${provider === 'manual' ? 'disabled' : ''}>${models.length ? models.map(m => `<option value="${escape(m.model)}" ${m.model === model?.model ? 'selected' : ''}>${escape(m.model)}</option>`).join('') : '<option value="">No model available</option>'}</select></div>${provider === 'deepseek' ? '<p class="hint">Paid text-only API. Thinking disabled; Codex effort does not apply. A ticket budget and paid approval are required before execution.</p>' : ''}`;
+    return `<div class="form-grid"><div class="field"><label for="${prefix}-provider">Worker</label><select id="${prefix}-provider" data-draft-provider name="assignment-provider-${i}-${j}"><option value="manual" ${provider === 'manual' ? 'selected' : ''}>You · manual</option>${current.preview.providers.map(p => `<option value="${p}" ${provider === p ? 'selected' : ''}>${providerName(p)}</option>`).join('')}</select></div><div class="field"><label for="${prefix}-effort">Codex effort</label><select id="${prefix}-effort" data-draft-effort name="assignment-effort-${i}-${j}" ${!['codex', 'openrouter'].includes(provider) ? 'disabled' : ''}>${efforts.map(e => `<option value="${escape(e)}" ${effort === e ? 'selected' : ''}>${escape(e)}</option>`).join('')}</select></div></div><div class="field"><label for="${prefix}-model">Model</label><select id="${prefix}-model" data-draft-model name="assignment-model-${i}-${j}" ${provider === 'manual' ? 'disabled' : ''}>${models.length ? models.map(m => `<option value="${escape(m.model)}" ${m.model === model?.model ? 'selected' : ''}>${escape(m.model)}</option>`).join('') : '<option value="">No model available</option>'}</select></div>${provider === 'deepseek' ? '<p class="hint">Paid text-only API. Thinking disabled; Codex effort does not apply. A ticket budget and paid approval are required before execution.</p>' : provider === 'openrouter' ? '<p class="hint">Paid per token with your OpenRouter key, in the Codex sandbox. A ticket budget, paid approval and a spending limit on the key are required.</p>' : ''}`;
   }
   function render(preview, form) {
     preview.tickets.forEach((ticket, i) => {

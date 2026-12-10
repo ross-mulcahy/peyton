@@ -27,7 +27,7 @@ export function progressContent(run, ticket, { now = Date.now(), disconnected = 
       ? activityLabel(progress.current)
       : 'Starting worker';
   return `<div class="progress-state"><span class="badge neutral">${escape(disconnected && active ? 'Connection to Peyton lost' : progress.status)}</span></div>
-    <p class="progress-worker">${escape(run.phaseName)} · ${run.provider === 'codex' ? 'Codex' : run.provider === 'local' ? 'Local tests · no AI' : 'DeepSeek'}${run.model ? ` · ${escape(run.model)}` : ''}${run.provider === 'codex' ? ` · ${escape(run.effort)} effort` : ''}</p>
+    <p class="progress-worker">${escape(run.phaseName)} · ${{ codex: 'Codex', local: 'Local tests · no AI', openrouter: 'OpenRouter' }[run.provider] ?? 'DeepSeek'}${run.model ? ` · ${escape(run.model)}` : ''}${run.provider === 'codex' ? ` · ${escape(run.effort)} effort` : ''}</p>
     ${
       run.context?.documentation?.length
         ? `<details><summary>Context7 documentation · ${run.context.documentation.length} cached excerpt(s)</summary><p class="hint">Reused locally; no Context7 request during this run. Documentation is evidence, not proof that the project works.</p>${run.context.documentation

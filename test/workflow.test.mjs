@@ -599,3 +599,60 @@ test('ChatGPT picker uses a valid installed catalog instead of custom local-prov
   for (const raw of ['{', '{}', '{"models":[]}', '{"models":[{"model":"hf.co/custom"}]}'])
     assert.throws(() => parseBundledCatalog(raw), /bundled model catalog/);
 });
+
+test('OpenRouter is opt-in per Space, and its build work needs a checked key with a spending limit', async t => {
+  const seen = [];
+  let key = { limit: null, limit_remaining: null };
+  const f = await fixture(t, async () => completed, {
+    connectionOptions: {
+      env: {},
+      fetchImpl: async () => new Response(JSON.stringify({ data: key }), { status: 200 })
+    },
+    workers: {
+      codex: async () => completed,
+      deepseek: async () => completed,
+      openrouter: async args => {
+        seen.push({ model: args.run.model, apiKey: args.credentials?.apiKey, billing: args.run.billing });
+        return completed;
+      }
+    }
+  });
+  assert.deepEqual((await f.request('/api/state', undefined, 'GET')).data.providerPolicies.work, ['codex', 'deepseek']);
+  assert.equal(
+    (await f.request('/api/tickets', { projectId: f.project.id, title: 'Not allowed yet', provider: 'openrouter' }))
+      .status,
+    403
+  );
+  assert.equal(
+    (await f.request('/api/provider-policies', { work: ['codex', 'openrouter'], personal: [] })).status,
+    200
+  );
+  assert.equal(
+    (await f.request('/api/connections/openrouter', { apiKey: 'or-test-key', model: 'vendor/model-1' })).status,
+    200
+  );
+  const ticket = await f.ticket({ provider: 'openrouter' });
+  await f.request('/api/billing/rates', { rates: [{ model: 'vendor/model-1', inputUsd: 0.1, outputUsd: 0.4 }] });
+  await f.request(`/api/tickets/${ticket.id}/budget`, { budgetUsd: 2 });
+  const input = { type: 'execute', ticketId: ticket.id };
+  const quote = (await f.request('/api/runs/quote', input)).data;
+  assert.equal(quote.agentic, true);
+  Object.assign(input, { approvePaid: true, approvedMaxUsd: quote.reservationUsd, quoteKey: quote.quoteKey });
+  const unchecked = await f.request('/api/runs', input);
+  assert.equal(unchecked.status, 409);
+  assert.match(unchecked.data.error, /spending limit/);
+  await f.request('/api/connections/openrouter/check', {});
+  assert.equal((await f.request('/api/runs', input)).status, 409, 'a key without a limit is refused');
+  key = { limit: 10, limit_remaining: 9 };
+  await f.request('/api/connections/openrouter/check', {});
+  const run = await f.request('/api/runs', input);
+  assert.equal(run.status, 200);
+  await f.wait(run.data.id);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].model, 'vendor/model-1');
+  assert.equal(seen[0].apiKey, 'or-test-key');
+  assert.equal(seen[0].billing.agentic, true);
+  const state = (await f.request('/api/state', undefined, 'GET')).data;
+  assert.ok(!JSON.stringify(state).includes('or-test-key'));
+  assert.equal(state.connections.openrouter.lastCheck.limitUsd, 10);
+});
