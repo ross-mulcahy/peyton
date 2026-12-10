@@ -366,3 +366,26 @@ test("zsh's '\"'...'\"' quoting of embedded single quotes reads back as the comm
   assert.equal(firstShellWord(String.raw`a\ b"c\"d"'e' rest`), 'a bc"de');
   assert.equal(firstShellWord("'unterminated"), null);
 });
+
+test('a failed command claim keeps the full claim and the nearest recorded commands for diagnosis', async () => {
+  const { checkClaims, recordActivity } = await import('../lib/claim-check.mjs');
+  const script = "node <<'NODE'\n" + 'console.log("step");\n'.repeat(40) + 'NODE';
+  const ledger = recordActivity(null, {
+    type: 'command_execution',
+    text: `/bin/zsh -lc "node <<'NODE'\nconsole.log(\\"other\\");\nNODE"`,
+    exitCode: 0
+  });
+  const check = checkClaims({
+    result: {
+      outcome: 'completed',
+      evidence: { criteria: [], commandsRun: [{ command: script, exitCode: 0 }], filesChanged: [] }
+    },
+    ledger,
+    provider: 'codex',
+    allowEdits: true
+  });
+  assert.equal(check.passed, false);
+  assert.equal(check.mismatches[0].claimed, script);
+  assert.equal(check.mismatches[0].closest.length, 1);
+  assert.match(check.mismatches[0].closest[0].compared, /console\.log\(other\)/);
+});
