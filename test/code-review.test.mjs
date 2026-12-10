@@ -416,6 +416,47 @@ test('a prerequisite whose last phase is an AI verify phase is still verified fo
   assert.equal(f.app.store.get('tickets', dependant.id).status, 'review');
 });
 
+test("another ticket does not build in the folder while a ticket's checks are pending", async t => {
+  const f = await fixture(t, { reviews: () => approve });
+  const first = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', first.id).status === 'running');
+  await f.post(`/api/queue/${first.id}/pause`, {});
+  await f.until(
+    () =>
+      f.app.store.get('queue', first.id).status === 'paused' &&
+      !f.app.store.all('runs').some(r => r.status === 'running')
+  );
+  assert.ok(f.app.store.get('tickets', f.ticket.id).phases[0].checksPending, 'build done, checks pending');
+  const other = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Independent work',
+    requirements: 'Set value to 3.',
+    acceptance: 'AC1: value is 3.',
+    provider: 'codex',
+    phases: ['Build']
+  });
+  const second = await f.post('/api/queue', { ticketId: other.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', second.id).status === 'blocked');
+  const held = f.app.store.get('queue', second.id);
+  assert.equal(held.folderWait, f.ticket.id);
+  assert.match(
+    held.reason,
+    /Waiting for Change the value to finish Peyton's checks and review in the same project folder/
+  );
+  assert.equal(f.app.store.all('runs').filter(r => r.ticketId === other.id).length, 0);
+  // Once the first ticket's checks and review finish, the held ticket runs.
+  await f.post(`/api/queue/${first.id}/resume`, {});
+  await f.until(
+    () =>
+      f.app.store.get('queue', second.id).status === 'completed' &&
+      !f.app.store.all('runs').some(r => r.status === 'running')
+  );
+  const order = f.app.store.all('runs').map(r => [r.ticketId === f.ticket.id ? 'first' : 'second', r.type]);
+  const firstReview = order.findIndex(([who, type]) => who === 'first' && type === 'review');
+  const secondBuild = order.findIndex(([who, type]) => who === 'second' && type === 'execute');
+  assert.ok(firstReview >= 0 && secondBuild > firstReview, JSON.stringify(order));
+});
+
 test('L3 autopilot runs a project in dependency order and finishes with a report for batch review', async t => {
   const f = await fixture(t, { reviews: () => approve, autonomy: 'L3' });
   const second = await f.post('/api/tickets', {
@@ -504,7 +545,7 @@ test('L3 autopilot skips a ticket blocked outside Peyton, runs independent ticke
   await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'stop' }, 409);
 });
 
-test('L3 autopilot skips a ticket that needs the owner after repeated review changes', async t => {
+test('L3 autopilot holds tickets in the same folder while a rejected change is unfinished there', async t => {
   const f = await fixture(t, { reviews: n => (n <= 3 ? reject : approve), autonomy: 'L3' });
   const other = await f.post('/api/tickets', {
     projectId: f.project.id,
@@ -519,7 +560,12 @@ test('L3 autopilot skips a ticket that needs the owner after repeated review cha
   await f.until(() => state().status !== 'running' && !f.app.store.all('runs').some(run => run.status === 'running'));
   assert.equal(state().status, 'stopped');
   assert.match(state().stopReason, /Change the value: The independent review requested changes 3 times/);
-  assert.equal(f.app.store.get('tickets', other.id).status, 'review');
+  // The rejected change is still in the folder, so the independent ticket must not build on top of it.
+  assert.equal(f.app.store.all('runs').filter(run => run.ticketId === other.id).length, 0);
+  assert.match(
+    state().stopReason,
+    /Independent work: Waiting for Change the value to finish Peyton's checks and review/
+  );
 });
 
 test('L3 autopilot stops the whole project when a run fails', async t => {

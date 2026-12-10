@@ -76,6 +76,27 @@ export function createRunRecord({ waitingFor, providerName, date }) {
       }`;
   }
 
+  // What a failed claim check compared, and the worker result it rejected.
+  function claimCheckDetails(run) {
+    const check = run.claimCheck;
+    return html`<details>
+      <summary>Claim check details</summary>
+      <ul>${check.failures.map(failure => html`<li>${failure}</li>`)}</ul>
+      ${(check.mismatches ?? []).map(
+        item => html`<h4>Claimed (exit ${item.claimedExit})</h4>
+          <pre>${item.claimed}</pre>
+          <p class="hint">Compared as: ${item.compared}</p>
+          ${
+            item.closest.length > 0
+              ? html`<h4>Nearest recorded commands</h4>
+                  ${item.closest.map(entry => html`<pre>${entry.command}</pre><p class="hint">exit ${entry.exitCode} · compared as: ${entry.compared}</p>`)}`
+              : html`<p class="hint">No recorded command shares its start.</p>`
+          }`
+      )}
+      ${run.rejectedResult && html`<h4>Rejected worker result</h4><pre>${JSON.stringify(run.rejectedResult, null, 2).slice(0, 20000)}</pre>`}
+    </details>`;
+  }
+
   function routing(run) {
     const choice = run.routing.choice === 'recommendation' ? 'Recommendation used' : 'Manual override';
     return html`<details>
@@ -113,6 +134,7 @@ export function createRunRecord({ waitingFor, providerName, date }) {
       ${controls(run)}
       ${run.recovery?.kind === 'missing_request' && html`<p class="notice" role="status">${recovered}</p>`}
       ${run.error && html`<p class="error">${run.error}</p>`}
+      ${run.claimCheck && !run.claimCheck.passed && claimCheckDetails(run)}
       ${run.report && verificationReport(run)}
       ${result && resultSummary(result)}
       ${run.routing && routing(run)}
