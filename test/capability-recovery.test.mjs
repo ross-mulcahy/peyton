@@ -19,12 +19,13 @@ async function until(fn, ms = 30000) {
   }
   throw Error('Recovery timeout');
 }
-async function fixture(t, { pass = true, repeat = false } = {}) {
+async function fixture(t, { pass = true, repeat = false, workerBlocker = blocker } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-recovery-')));
   await writeFile(join(root, 'App.swift'), '// synthetic production source');
   let calls = 0,
     local = 0,
     prompt = '';
+  const prompts = [];
   const app = createApp({
     dataDir: root + '-data',
     connectionOptions: { env: {} },
@@ -33,10 +34,11 @@ async function fixture(t, { pass = true, repeat = false } = {}) {
       codex: async input => {
         calls++;
         prompt = input.prompt;
+        prompts.push(input.prompt);
         return calls === 1 || repeat
           ? {
               outcome: 'blocked',
-              blocker,
+              blocker: workerBlocker,
               summary: 'Source built; app-owned checks needed.',
               deliverables: [],
               questions: [],
@@ -123,7 +125,8 @@ async function fixture(t, { pass = true, repeat = false } = {}) {
     },
     get prompt() {
       return prompt;
-    }
+    },
+    prompts
   };
 }
 test('blocked Build automatically hands native checks to Peyton, resumes worker and Verify, and preserves final acceptance', async t => {
@@ -179,4 +182,39 @@ test('an explicit global queue pause prevents autonomous recovery until dispatch
   await f.post('/api/queue/settings', { paused: false });
   await until(() => f.app.store.get('queue', job.id).status === 'completed');
   assert.equal(f.local, 1);
+});
+
+test("a worker saying Peyton must run native smoke on the new build gets Peyton's own check run, then is told not to rebuild", async t => {
+  const f = await fixture(t, {
+    workerBlocker: {
+      kind: 'missing_request',
+      owner: 'peyton',
+      reason: 'I rebuilt the app; Peyton must run native smoke on build 45.',
+      nextAction: 'Run the app-owned native check on the current build.'
+    }
+  });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await until(() => f.app.store.get('queue', job.id).status === 'completed');
+
+  const runs = f.app.store.all('runs');
+  assert.deepEqual(
+    runs.map(r => r.type),
+    ['execute', 'verification', 'execute', 'execute']
+  );
+  assert.equal(runs[1].recoveryOf, runs[0].id);
+  assert.doesNotMatch(f.prompts[0], /peytonChecks/);
+  assert.match(f.prompts[1], /"peytonChecks":\{"runId":"[^"]+"/);
+  assert.match(f.prompts[1], /Do not rebuild, re-sign or re-archive the app/);
+  assert.equal(runs[2].context.peytonChecks.runId, runs[1].id);
+  assert.equal(runs[2].context.peytonChecks.nativeBuild, '44');
+});
+
+test('only Peyton-owned blockers that its own check run can clear start recovery', async () => {
+  const { peytonRunsIt } = await import('../lib/server/decision-pump.mjs');
+  assert.equal(peytonRunsIt(blocker), true);
+  const ask = (kind, reason, owner = 'peyton') => peytonRunsIt({ kind, owner, reason, nextAction: '' });
+  assert.equal(ask('missing_request', 'Peyton must run native smoke on build 45.'), true);
+  assert.equal(ask('external_dependency', "Waiting for Peyton's checks on the new build."), true);
+  assert.equal(ask('external_dependency', 'Waiting for the sandbox fix to merge.'), false);
+  assert.equal(ask('missing_request', 'Peyton must run native smoke.', 'owner'), false);
 });
