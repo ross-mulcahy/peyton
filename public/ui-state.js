@@ -132,7 +132,12 @@ export function primaryAction(ticket, data) {
   if (job)
     return {
       key: 'queue',
-      label: 'Manage queue',
+      label:
+        job.status === 'paused'
+          ? 'Review & resume'
+          : job.status === 'awaiting_approval'
+            ? 'Review paid phase'
+            : 'Manage queue',
       message: job.reason || `This ticket is ${job.status.replaceAll('_', ' ')} in the queue.`
     };
   if (!ticket.baseline && (!ticket.requirements || !ticket.acceptance))

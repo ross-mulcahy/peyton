@@ -202,10 +202,10 @@ test('phase assignments choose distinct providers/models/efforts, preserve hando
     ).status,
     200
   );
-  assert.equal(
-    (await f.plan(ticket, { assignments: [{ phaseId: ticket.phases[0].id, provider: 'codex' }] })).status,
-    409
-  );
+  // Completed phases keep the assignment that did the work, baselined or not.
+  const rerouted = await f.plan(ticket, { assignments: [{ phaseId: ticket.phases[0].id, provider: 'codex' }] });
+  assert.equal(rerouted.status, 400);
+  assert.match(rerouted.data.error, /Reopen completed work/);
   const edited = await f.request(`/api/tickets/${ticket.id}`, { requirements: 'Revised scope' }, 'PATCH');
   assert.equal(edited.status, 409);
   const locked = f.app.store.get('tickets', ticket.id);
@@ -382,4 +382,38 @@ test('dispatch rejects planning changes made while authentication is pending', a
   release();
   assert.equal((await started).status, 409);
   assert.equal(f.app.store.all('runs').length, 0);
+});
+
+test('a baselined ticket keeps its scope and prerequisites but its remaining phases can change worker', async t => {
+  const f = await fixture(t, async () => result);
+  const other = await f.ticket({ title: 'Other' });
+  const ticket = await f.ticket({ title: 'Routed', phases: ['Build', 'Verify'] });
+  const [build, verify] = ticket.phases;
+  assert.equal(
+    (await f.request(`/api/tickets/${ticket.id}/phases/${build.id}/complete`, { evidence: 'Built by hand' })).status,
+    200
+  );
+  const baselined = f.app.store.get('tickets', ticket.id);
+  assert.ok(baselined.baseline);
+  const changed = await f.plan(ticket, {
+    assignments: [{ phaseId: verify.id, provider: 'manual', model: '', effort: 'high' }]
+  });
+  assert.equal(changed.status, 200, JSON.stringify(changed.data));
+  const routed = f.app.store.get('tickets', ticket.id);
+  assert.deepEqual(routed.phases[1].assignment, { provider: 'manual', model: '', effort: 'high' });
+  assert.equal(routed.revision, baselined.revision);
+  assert.deepEqual(routed.baseline, baselined.baseline);
+  assert.equal(routed.routingHistory.length, 1);
+  assert.equal(routed.routingHistory[0].phaseId, verify.id);
+  assert.deepEqual(routed.routingHistory[0].to, { provider: 'manual', model: '', effort: 'high' });
+  // Same prerequisites are fine; new ones are scope and stay locked.
+  assert.equal((await f.plan(ticket, { dependencies: [], assignments: [] })).status, 200);
+  assert.equal((await f.plan(ticket, { dependencies: [other.id], assignments: [] })).status, 409);
+  // The completed phase keeps the assignment that did the work.
+  assert.equal(
+    (await f.plan(ticket, { assignments: [{ phaseId: build.id, provider: 'manual', model: '', effort: 'low' }] }))
+      .status,
+    400
+  );
+  assert.equal(f.app.store.get('tickets', ticket.id).routingHistory.length, 1);
 });
