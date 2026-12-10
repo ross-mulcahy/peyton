@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdtemp, writeFile, rm, realpath, readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../server.mjs';
 import { validateReview, reviewFeedback, reviewPrompt } from '../lib/code-review.mjs';
@@ -61,7 +61,10 @@ test('the verdict follows from findings, and feedback carries only blocking item
   assert.ok(other.startsWith(prefix));
 });
 
-async function fixture(t, { reviews, deepseek = false, autonomy, decision = 'no_change', onBuild = () => null }) {
+async function fixture(
+  t,
+  { reviews, deepseek = false, autonomy, isolation, decision = 'no_change', onBuild = () => null }
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-review-')));
   await writeFile(join(root, 'app.js'), 'export const value = 1;\n');
   const prompts = [],
@@ -137,6 +140,7 @@ async function fixture(t, { reviews, deepseek = false, autonomy, decision = 'no_
     await app.close();
     await rm(root, { recursive: true, force: true });
     await rm(root + '-data', { recursive: true, force: true });
+    await rm(join(dirname(root), '.peyton-tickets', basename(root)), { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${app.server.address().port}`,
     token = (await (await fetch(base + '/api/state')).json()).csrf;
@@ -158,6 +162,7 @@ async function fixture(t, { reviews, deepseek = false, autonomy, decision = 'no_
     name: 'Review fixture',
     workspace: 'personal',
     autonomy,
+    isolation,
     path: root,
     folderAccess: 'read-write',
     testProfile: {
@@ -600,4 +605,54 @@ test('L3 autopilot stops the whole project when a run fails', async t => {
 test('autopilot needs an L3 project', async t => {
   const f = await fixture(t, { reviews: () => approve, autonomy: 'L2' });
   await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'start' }, 409);
+});
+
+test('with ticket isolation, a ticket builds, checks and is reviewed in its own copy', async t => {
+  const f = await fixture(t, { reviews: () => approve, isolation: 'ticket' });
+  assert.equal(f.project.isolation, 'ticket');
+  const first = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await f.until(() => f.app.store.get('queue', first.id).status === 'running');
+  await f.post(`/api/queue/${first.id}/pause`, {});
+  await f.until(
+    () =>
+      f.app.store.get('queue', first.id).status === 'paused' &&
+      !f.app.store.all('runs').some(r => r.status === 'running')
+  );
+  const ticket = f.app.store.get('tickets', f.ticket.id);
+  assert.equal(ticket.workCopy.status, 'active');
+  const copy = ticket.workCopy.path;
+  assert.equal(copy, join(dirname(f.project.path), '.peyton-tickets', basename(f.project.path), ticket.id));
+  assert.equal(await readFile(join(copy, 'app.js'), 'utf8'), 'export const value = 2;\n');
+  assert.equal(
+    await readFile(join(f.project.path, 'app.js'), 'utf8'),
+    'export const value = 1;\n',
+    'the project folder is untouched until acceptance'
+  );
+  const build = f.app.store.all('runs').find(r => r.ticketId === ticket.id && r.type === 'execute');
+  assert.equal(build.context.project.path, copy);
+  assert.equal(build.context.project.projectFolder, f.project.path);
+
+  // A second ticket is not held by the first one's pending checks: it has its own copy.
+  const other = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Independent work',
+    requirements: 'Set value to 3.',
+    acceptance: 'AC1: value is 3.',
+    provider: 'codex',
+    phases: ['Build']
+  });
+  const second = await f.post('/api/queue', { ticketId: other.id, mode: 'continue' });
+  await f.until(
+    () =>
+      ['completed', 'paused'].includes(f.app.store.get('queue', second.id).status) &&
+      !f.app.store.all('runs').some(r => r.status === 'running')
+  );
+  assert.equal(f.app.store.get('queue', second.id).folderWait ?? null, null);
+  const otherCopy = f.app.store.get('tickets', other.id).workCopy.path;
+  assert.notEqual(otherCopy, copy);
+  assert.equal(await readFile(join(otherCopy, 'app.js'), 'utf8'), 'export const value = 3;\n');
+  assert.equal(await readFile(join(copy, 'app.js'), 'utf8'), 'export const value = 2;\n');
+  assert.equal(await readFile(join(f.project.path, 'app.js'), 'utf8'), 'export const value = 1;\n');
+  const checks = f.app.store.all('runs').find(r => r.ticketId === other.id && r.type === 'verification');
+  assert.equal(checks?.context.project.path, otherCopy, 'checks ran in the copy');
 });

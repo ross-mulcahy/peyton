@@ -28,7 +28,7 @@ When a ticket's first editing run starts, Peyton makes a working copy of the pro
 ## Data safety and migration
 
 - Opt-in per project (`project.isolation: 'ticket'`, default `'shared'` = today's behaviour). Existing projects change nothing until the owner turns it on. After a live benchmark the default for new projects can flip.
-- A ticket keeps the mode it started with (`ticket.workspace`), so turning the setting on mid-flight never moves work that is already in the project folder.
+- A ticket keeps the mode it started with (`ticket.workCopy`), so turning the setting on mid-flight never moves work that is already in the project folder.
 - Backups hold the ticket's workspace record, not the copy. A restored ticket whose copy is missing is marked so and offers "Start a fresh copy"; nothing is applied from a missing copy.
 - Deleting a ticket moves its copy to Trash with it; emptying Trash deletes the copy. An accepted ticket's copy is deleted after applying, keeping only the change list and saved files needed for revert.
 - The PR 44 folder hold stays for shared-mode projects and is skipped for isolated tickets.
