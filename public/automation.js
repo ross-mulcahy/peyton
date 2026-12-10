@@ -118,7 +118,7 @@ export function createAutomationUI({
   }
   function reviewMarkup() {
     const review = state.data.reviewSettings ?? { enabled: true, provider: 'auto', deepseekMaxUsdPerTicket: 0.25 };
-    return `<form id="review-settings-form" action="/api/review/settings" method="post"><h2>Independent code review</h2><p>After a worker changes project files and Peyton's checks pass, a separate reviewer reads the change against the acceptance criteria before the phase counts. Requested changes go back to the worker up to two times.</p><div class="checkbox"><input id="review-enabled" name="enabled" type="checkbox" ${review.enabled ? 'checked' : ''}><label for="review-enabled">Review changed work before it counts</label></div><div class="field"><label for="review-provider">Reviewer</label><select id="review-provider" name="provider"><option value="auto" ${review.provider === 'auto' ? 'selected' : ''}>DeepSeek when connected and within allowance, otherwise read-only Codex</option><option value="deepseek" ${review.provider === 'deepseek' ? 'selected' : ''}>DeepSeek only</option><option value="codex" ${review.provider === 'codex' ? 'selected' : ''}>Read-only Codex only · no API cost</option></select></div><div class="field"><label for="review-allowance">Automatic DeepSeek review allowance per ticket · USD</label><input id="review-allowance" name="deepseekMaxUsdPerTicket" type="number" min="0" max="5" step="0.01" value="${escape(review.deepseekMaxUsdPerTicket)}" aria-describedby="review-allowance-help"><p id="review-allowance-help" class="hint">Reviews within this allowance run without a separate approval, using confirmed prices above. Set $0 to never pay for reviews.</p></div><button class="button" type="submit" ${state.data.active ? 'disabled' : ''}>Save review settings</button></form>`;
+    return `<form id="review-settings-form" action="/api/review/settings" method="post"><h2>Independent code review</h2><p>After a worker changes project files and Peyton's checks pass, a separate reviewer reads the change against the acceptance criteria before the phase counts. Requested changes go back to the worker up to two times.</p><div class="checkbox"><input id="review-enabled" name="enabled" type="checkbox" ${review.enabled ? 'checked' : ''}><label for="review-enabled">Review changed work before it counts</label></div><div class="field"><label for="review-provider">Reviewer</label><select id="review-provider" name="provider"><option value="auto" ${review.provider === 'auto' ? 'selected' : ''}>DeepSeek when connected and within allowance, otherwise read-only Codex</option><option value="deepseek" ${review.provider === 'deepseek' ? 'selected' : ''}>DeepSeek only</option><option value="openrouter" ${review.provider === 'openrouter' ? 'selected' : ''}>OpenRouter only · your chosen model, e.g. a different model family from the builder</option><option value="codex" ${review.provider === 'codex' ? 'selected' : ''}>Read-only Codex only · no API cost</option></select></div><div class="field"><label for="review-allowance">Automatic paid review allowance per ticket · USD</label><input id="review-allowance" name="deepseekMaxUsdPerTicket" type="number" min="0" max="5" step="0.01" value="${escape(review.deepseekMaxUsdPerTicket)}" aria-describedby="review-allowance-help"><p id="review-allowance-help" class="hint">Reviews within this allowance run without a separate approval, using confirmed prices above. Set $0 to never pay for reviews.</p></div><button class="button" type="submit" ${state.data.active ? 'disabled' : ''}>Save review settings</button></form>`;
   }
   function spendingView() {
     const rates = state.data.billingRates ?? [],
@@ -169,7 +169,7 @@ export function createAutomationUI({
     );
   }
   function approvalBody(quote) {
-    return `<p>Conservative reservation for this call: <strong>${usd(quote.reservationUsd)}</strong>. Available estimated API budget: ${usd(quote.remainingUsd)}.</p><p>Model: ${escape(quote.model)} · maximum ${quote.maxOutputTokens} output tokens.</p>${budgetCopy}<p class="notice">This approval is for this phase and current request only. Changes to the request, price or budget require a fresh approval.</p><div class="checkbox"><input id="approve-paid" name="approvePaid" type="checkbox" required><label for="approve-paid">Approve this paid DeepSeek call up to the displayed estimated reservation.</label></div><button class="button primary" type="submit" ${quote.affordable ? '' : 'disabled'}>Approve & start paid phase</button>${!quote.affordable ? '<p class="error">Increase the ticket API budget before approving.</p>' : ''}`;
+    return `<p>Conservative reservation for this call: <strong>${usd(quote.reservationUsd)}</strong>. Available estimated API budget: ${usd(quote.remainingUsd)}.</p><p>Model: ${escape(quote.model)} · ${quote.agentic ? `allowance of ${quote.inputTokenAllowance.toLocaleString()} input and ${quote.maxOutputTokens.toLocaleString()} output tokens across the phase. This is an estimate, not a hard cap: the spending limit on your provider key is the hard stop, and the actual cost is recorded afterwards.` : `maximum ${quote.maxOutputTokens} output tokens.`}</p>${budgetCopy}<p class="notice">This approval is for this phase and current request only. Changes to the request, price or budget require a fresh approval.</p><div class="checkbox"><input id="approve-paid" name="approvePaid" type="checkbox" required><label for="approve-paid">Approve this paid ${escape(quote.provider === 'openrouter' ? 'OpenRouter' : 'DeepSeek')} call up to the displayed estimated reservation.</label></div><button class="button primary" type="submit" ${quote.affordable ? '' : 'disabled'}>Approve & start paid phase</button>${!quote.affordable ? '<p class="error">Increase the ticket API budget before approving.</p>' : ''}`;
   }
   async function handleAction(action, key) {
     if (action === 'queue-ticket') queueDialog(key);
@@ -322,7 +322,10 @@ export function createAutomationUI({
       pendingPaid = null;
       await refresh();
       runDialog(run.id);
-    } else if (['scope-form', 'decision-form'].includes(form.id) && values.provider === 'deepseek') {
+    } else if (
+      ['scope-form', 'decision-form'].includes(form.id) &&
+      ['deepseek', 'openrouter'].includes(values.provider)
+    ) {
       const input = {
         ...values,
         type: form.id === 'scope-form' ? 'scope' : form.id === 'decision-form' ? 'decision' : 'execute',
@@ -335,7 +338,7 @@ export function createAutomationUI({
       openDialog(
         'paid-run',
         dialog.key,
-        'Review paid DeepSeek call',
+        `Review paid ${values.provider === 'openrouter' ? 'OpenRouter' : 'DeepSeek'} call`,
         `<form id="paid-run-form">${approvalBody(quote)}</form>`
       );
     } else return false;

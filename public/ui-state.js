@@ -211,7 +211,7 @@ export function ticketStatusSummary(ticket, data) {
       active.type === 'decision' ? 'Reviewing new input' : `${active.phaseName || next?.name || 'Work'} is running`,
       active.type === 'decision'
         ? 'Peyton'
-        : `Peyton · ${{ codex: 'Codex', deepseek: 'DeepSeek', local: 'local tests' }[active.provider] || 'assigned worker'}`,
+        : `Peyton · ${{ codex: 'Codex', deepseek: 'DeepSeek', openrouter: 'OpenRouter', local: 'local tests' }[active.provider] || 'assigned worker'}`,
       'No action needed from you while this run continues.'
     );
   }

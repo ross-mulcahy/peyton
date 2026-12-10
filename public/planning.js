@@ -105,7 +105,7 @@ export function createPlanningUI({
         })
         .join(
           ''
-        )}<p class="hint">Only configured adapters are available: Codex and DeepSeek. Provider permissions are enforced separately for Work and Personal. Model availability is checked by the provider when run.</p><div class="form-footer"><button class="button" type="button" data-action="ticket" data-id="${key}">Back to ticket</button><button class="button primary" type="submit">Save plan</button></div></form>`,
+        )}<p class="hint">Only configured adapters are available: Codex, DeepSeek and OpenRouter. Provider permissions are enforced separately for Work and Personal. Model availability is checked by the provider when run.</p><div class="form-footer"><button class="button" type="button" data-action="ticket" data-id="${key}">Back to ticket</button><button class="button primary" type="submit">Save plan</button></div></form>`,
       code(ticket)
     );
     state.dialog.expectedUpdatedAt = ticket.updatedAt;

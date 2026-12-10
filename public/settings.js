@@ -26,9 +26,38 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
     }
   };
 
+  const apiVendors = {
+    deepseek: {
+      name: 'DeepSeek',
+      monogram: 'd',
+      keyStep: `<h2>Get your DeepSeek API key</h2><ol class="instructions"><li>Sign in to ${link('https://platform.deepseek.com/', 'DeepSeek Platform')} with your existing account.</li><li>Open API keys and create a key for Peyton, or use a key you already have.</li><li>Check your account has API credit. You can use your existing balance.</li><li>Keep the key ready to enter on the next step. Do not paste it into a ticket or this chat.</li></ol><p class="hint">DeepSeek uses API billing. This connection supports text work; it does not read local project files or run commands.</p><p>${link('https://api-docs.deepseek.com/', 'DeepSeek’s official setup guide')}</p>`,
+      modelHelp: 'Use a model ID supported by your DeepSeek account. You can override it for each run.',
+      checkCopy:
+        'This check contacts DeepSeek’s account-balance endpoint. It sends your API credential to DeepSeek for authentication; it sends no ticket content and requests no model generation.',
+      useCopy:
+        'After setup, choose DeepSeek when scoping an idea or running a text-only ticket phase. Each task run uses paid API usage.',
+      card: 'Text-only scoping and drafting through your API account. Paid task calls start only when you start a run.'
+    },
+    openrouter: {
+      name: 'OpenRouter',
+      monogram: 'o',
+      keyStep: `<h2>Get an OpenRouter API key with a spending limit</h2><ol class="instructions"><li>Sign in to ${link('https://openrouter.ai/settings/keys', 'OpenRouter keys')} and add credit if needed.</li><li>Create a key for Peyton and give it a credit limit. Build work makes many model calls per phase, so the key’s limit is the hard stop on spending.</li><li>In ${link('https://openrouter.ai/settings/privacy', 'privacy settings')}, keep prompt logging off. Peyton also asks OpenRouter to skip providers that train on prompts for reviews.</li><li>Pick a model from ${link('https://openrouter.ai/models', 'the model list')} and copy its ID, for example a provider/model slug.</li></ol><p class="hint">OpenRouter build work runs in the same Codex sandbox as Codex itself, with your OpenRouter key instead of your ChatGPT sign-in. The Codex CLI must be installed. Independent reviews are one direct API call.</p>`,
+      modelHelp:
+        'An OpenRouter model ID, such as provider/model. You can override it for each run. Confirm its prices in Spending controls before paid work.',
+      checkCopy:
+        'This check reads the key’s own record (its limit and remaining credit) from OpenRouter. It sends no ticket content and requests no model generation.',
+      useCopy:
+        'After setup, allow OpenRouter for a Space below, confirm the model’s prices in Spending controls, set a ticket budget, then choose OpenRouter as a phase worker or as the independent reviewer. Build results with a new model are unproven until you run the outcome benchmark with it.',
+      card: 'Any OpenRouter model as a paid worker in the Codex sandbox, or as the independent reviewer. Needs a key with a spending limit.'
+    }
+  };
+  const apiProviders = Object.keys(apiVendors);
+  const providerLabel = provider => (provider === 'codex' ? 'Codex' : (apiVendors[provider]?.name ?? provider));
+
   function providerPermissions() {
     const policies = state.data.providerPolicies ?? { work: ['codex', 'deepseek'], personal: ['codex', 'deepseek'] };
-    return `<section class="panel"><h2 id="provider-permissions-heading">Providers allowed by workspace</h2><p class="muted">Choose which providers may receive tasks from Work and Personal. A provider must also be connected before it can run.</p><form id="provider-policy-form" action="/api/provider-policies" method="post" aria-labelledby="provider-permissions-heading"><div class="policy-grid">${['work', 'personal'].map(workspace => `<fieldset class="policy-group"><legend>${workspace === 'work' ? 'Work' : 'Personal'}</legend>${['codex', 'deepseek'].map(provider => `<div class="checkbox"><input id="policy-${workspace}-${provider}" name="${workspace}-${provider}" type="checkbox" ${policies[workspace].includes(provider) ? 'checked' : ''}><label for="policy-${workspace}-${provider}">Allow ${provider === 'codex' ? 'Codex' : 'DeepSeek'}<span class="hint">${state.data.connections[provider]?.available ? 'Connected' : 'Connection setup needed'}</span></label></div>`).join('')}</fieldset>`).join('')}</div><p class="hint">Uncheck every provider to keep a workspace manual-only. Saved assignments and history remain visible. Finish or cancel an active run before changing these permissions.</p><div class="form-footer"><span id="policy-save-status" role="status" class="hint"></span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save provider permissions</button></div></form></section>`;
+    const all = ['codex', ...apiProviders];
+    return `<section class="panel"><h2 id="provider-permissions-heading">Providers allowed by workspace</h2><p class="muted">Choose which providers may receive tasks from Work and Personal. A provider must also be connected before it can run.</p><form id="provider-policy-form" action="/api/provider-policies" method="post" aria-labelledby="provider-permissions-heading"><div class="policy-grid">${['work', 'personal'].map(workspace => `<fieldset class="policy-group"><legend>${workspace === 'work' ? 'Work' : 'Personal'}</legend>${all.map(provider => `<div class="checkbox"><input id="policy-${workspace}-${provider}" name="${workspace}-${provider}" type="checkbox" ${policies[workspace].includes(provider) ? 'checked' : ''}><label for="policy-${workspace}-${provider}">Allow ${providerLabel(provider)}<span class="hint">${state.data.connections[provider]?.available ? 'Connected' : 'Connection setup needed'}</span></label></div>`).join('')}</fieldset>`).join('')}</div><p class="hint">Uncheck every provider to keep a workspace manual-only. Saved assignments and history remain visible. Finish or cancel an active run before changing these permissions.</p><div class="form-footer"><span id="policy-save-status" role="status" class="hint"></span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save provider permissions</button></div></form></section>`;
   }
 
   function context7Card() {
@@ -47,9 +76,16 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       )}</div><div class="field"><label for="context7-ttl">Cache lifetime in days</label><input id="context7-ttl" name="ttlDays" type="number" min="1" max="30" step="1" required value="${c.ttlDays}"></div><p class="hint">Cache is separate for Work and Personal, lasts ${c.ttlDays} days, and is limited to 64 excerpts. Up to two requests per fetch; failures count and are never retried automatically. These are request caps, not dollar budgets: check your Context7 plan and billing limits. Only saved library questions are sent, never whole tickets or project files.</p><button class="button primary" type="submit">Save Context7 permissions & limits</button> <button class="button" type="button" data-action="context7-clear">Clear documentation cache</button></form></details></section>`;
   }
 
+  function apiCard(provider) {
+    const v = apiVendors[provider],
+      c = state.data.connections[provider];
+    if (!c) return '';
+    return `<section class="connection-card"><span class="connection-monogram" aria-hidden="true">${v.monogram}</span><h2>${v.name}</h2><span class="badge ${c.available ? '' : 'neutral'}">${c.available ? 'Enabled' : c.configured ? 'Disabled' : 'Not configured'}</span><p>${escape(c.message)}</p><p>${v.card}</p><p class="hint">Model: ${escape(c.model || 'not chosen')} · Key source: ${escape(c.source)}</p>${c.lastCheck ? `<p class="hint">Last check: ${escape(c.lastCheck.message)} (${escape(date(c.lastCheck.at))})</p>` : '<p class="hint">Key not checked yet.</p>'}<div class="actions"><button class="button primary" data-action="vendor-setup" data-id="${provider}">${c.configured ? `Review ${v.name} setup` : `Set up ${v.name}`}</button>${c.available ? `<button class="text-button" data-action="disable-api" data-id="${provider}">Disable connection</button>` : ''}</div></section>`;
+  }
+
   function connectionsView() {
-    const { codex, deepseek } = state.data.connections;
-    return `<div class="page-heading"><div><p class="eyebrow">CONNECTIONS</p><h1 id="page-title" tabindex="-1">Set up your tools, one step at a time</h1><p>Start with your existing accounts. Every AI run stays an explicit choice.</p></div><button class="button primary" data-action="vendor-picker">Add or set up a vendor</button></div>${providerPermissions()}${context7Card()}<div class="connection-grid"><section class="connection-card"><span class="connection-monogram" aria-hidden="true">⌘</span><h2>Codex</h2><span class="badge ${codex.available ? '' : 'neutral'}">${codex.available ? 'ChatGPT connected' : 'Setup needed'}</span><p>${escape(codex.message)}</p><p>Local coding and research using your ChatGPT sign-in. Subscription limits apply.</p><button class="button" data-action="vendor-setup" data-id="codex">Walk through Codex setup</button></section><section class="connection-card"><span class="connection-monogram" aria-hidden="true">d</span><h2>DeepSeek</h2><span class="badge ${deepseek.available ? '' : 'neutral'}">${deepseek.available ? 'Enabled' : deepseek.configured ? 'Disabled' : 'Not configured'}</span><p>${escape(deepseek.message)}</p><p>Text-only scoping and drafting through your API account. Paid task calls start only when you start a run.</p><p class="hint">Model: ${escape(deepseek.model)} · Key source: ${escape(deepseek.source)}</p>${deepseek.lastCheck ? `<p class="hint">Last check: ${escape(deepseek.lastCheck.message)} (${escape(date(deepseek.lastCheck.at))})</p>` : '<p class="hint">Key not checked yet.</p>'}<div class="actions"><button class="button primary" data-action="vendor-setup" data-id="deepseek">${deepseek.configured ? 'Review DeepSeek setup' : 'Set up DeepSeek'}</button>${deepseek.available ? '<button class="text-button" data-action="disable-deepseek">Disable connection</button>' : ''}</div></section></div><section class="panel"><h2>Peyton diagnostic logs</h2><p>Local workflow, queue, provider and request metadata for debugging. Ticket text, answers, prompts, credentials and raw errors are excluded. Both Spaces share this local diagnostic export.</p><p class="hint">Rotated automatically: up to 5 MiB across five files; retained for at most 7 days. Logs are separate from workspace backups.</p><button class="button" data-action="diagnostic-status">View logging status</button> <a class="button" href="/api/diagnostics/download" download>Download diagnostic logs</a></section><section class="panel"><h2>Other vendors</h2><p class="muted">Get setup notes before adding another paid service. These adapters are not connected yet.</p><div class="actions"><button class="button" data-action="vendor-notes" data-id="claude">Claude & Claude Code</button><button class="button" data-action="vendor-notes" data-id="openai">Direct OpenAI API</button></div></section><section class="panel"><h2>Keep a copy of your workspace</h2><p class="muted">Back up both boards, project context, tickets, decisions, and saved run outputs. Connection keys are excluded.</p><button class="button" data-action="view" data-id="backups">Open backups & restore</button></section>`;
+    const { codex } = state.data.connections;
+    return `<div class="page-heading"><div><p class="eyebrow">CONNECTIONS</p><h1 id="page-title" tabindex="-1">Set up your tools, one step at a time</h1><p>Start with your existing accounts. Every AI run stays an explicit choice.</p></div><button class="button primary" data-action="vendor-picker">Add or set up a vendor</button></div>${providerPermissions()}${context7Card()}<div class="connection-grid"><section class="connection-card"><span class="connection-monogram" aria-hidden="true">⌘</span><h2>Codex</h2><span class="badge ${codex.available ? '' : 'neutral'}">${codex.available ? 'ChatGPT connected' : 'Setup needed'}</span><p>${escape(codex.message)}</p><p>Local coding and research using your ChatGPT sign-in. Subscription limits apply.</p><button class="button" data-action="vendor-setup" data-id="codex">Walk through Codex setup</button></section>${apiProviders.map(apiCard).join('')}</div><section class="panel"><h2>Peyton diagnostic logs</h2><p>Local workflow, queue, provider and request metadata for debugging. Ticket text, answers, prompts, credentials and raw errors are excluded. Both Spaces share this local diagnostic export.</p><p class="hint">Rotated automatically: up to 5 MiB across five files; retained for at most 7 days. Logs are separate from workspace backups.</p><button class="button" data-action="diagnostic-status">View logging status</button> <a class="button" href="/api/diagnostics/download" download>Download diagnostic logs</a></section><section class="panel"><h2>Other vendors</h2><p class="muted">Get setup notes before adding another paid service. These adapters are not connected yet.</p><div class="actions"><button class="button" data-action="vendor-notes" data-id="claude">Claude & Claude Code</button><button class="button" data-action="vendor-notes" data-id="openai">Direct OpenAI API</button></div></section><section class="panel"><h2>Keep a copy of your workspace</h2><p class="muted">Back up both boards, project context, tickets, decisions, and saved run outputs. Connection keys are excluded.</p><button class="button" data-action="view" data-id="backups">Open backups & restore</button></section>`;
   }
 
   function picker() {
@@ -57,14 +93,15 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       'vendor-picker',
       '',
       'Choose a tool to set up',
-      `<p class="hint">Codex and DeepSeek are supported now. Additional vendors have setup notes.</p><div class="setup-choices"><button class="button" data-action="vendor-setup" data-id="codex">Codex · ChatGPT sign-in</button><button class="button primary" data-action="vendor-setup" data-id="deepseek">DeepSeek · API key</button><button class="button" data-action="vendor-notes" data-id="claude">Claude · setup notes</button><button class="button" data-action="vendor-notes" data-id="openai">OpenAI API · setup notes</button></div>`,
+      `<p class="hint">Codex, DeepSeek and OpenRouter are supported now. Additional vendors have setup notes.</p><div class="setup-choices"><button class="button" data-action="vendor-setup" data-id="codex">Codex · ChatGPT sign-in</button><button class="button primary" data-action="vendor-setup" data-id="deepseek">DeepSeek · API key</button><button class="button" data-action="vendor-setup" data-id="openrouter">OpenRouter · API key</button><button class="button" data-action="vendor-notes" data-id="claude">Claude · setup notes</button><button class="button" data-action="vendor-notes" data-id="openai">OpenAI API · setup notes</button></div>`,
       'VENDOR WALKTHROUGH'
     );
   }
 
   function walkthrough(provider = wizard.provider, step = 1) {
     wizard = { provider, step };
-    const deepseek = state.data.connections.deepseek;
+    const conn = state.data.connections[provider] ?? state.data.connections.deepseek;
+    const v = apiVendors[provider] ?? apiVendors.deepseek;
     const codex = state.data.connections.codex;
     let body;
     if (provider === 'codex') {
@@ -76,20 +113,20 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
     } else if (step === 1) {
       body =
         steps(['Get a key', 'Save locally', 'Check connection'], step) +
-        `<h2>Get your DeepSeek API key</h2><ol class="instructions"><li>Sign in to ${link('https://platform.deepseek.com/', 'DeepSeek Platform')} with your existing account.</li><li>Open API keys and create a key for Peyton, or use a key you already have.</li><li>Check your account has API credit. You can use your existing balance.</li><li>Keep the key ready to enter on the next step. Do not paste it into a ticket or this chat.</li></ol><p class="hint">DeepSeek uses API billing. This connection supports text work; it does not read local project files or run commands.</p><p>${link('https://api-docs.deepseek.com/', 'DeepSeek’s official setup guide')}</p><div class="form-footer"><button class="button" data-action="vendor-picker">Choose another vendor</button><button class="button primary" data-action="setup-step" data-id="2">I have my API key</button></div>`;
+        `${v.keyStep}<div class="form-footer"><button class="button" data-action="vendor-picker">Choose another vendor</button><button class="button primary" data-action="setup-step" data-id="2">I have my API key</button></div>`;
     } else if (step === 2) {
       body =
         steps(['Get a key', 'Save locally', 'Check connection'], step) +
-        `<form id="deepseek-setup-form" action="/api/connections/deepseek" method="post"><h2>Save the connection on this Mac</h2><div class="field"><label for="setup-key">DeepSeek API key ${deepseek.configured ? '(leave blank to keep the current key)' : '*'}</label><input id="setup-key" name="apiKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" ${deepseek.configured ? '' : 'required'} autofocus aria-describedby="key-storage"><p class="hint" id="key-storage">Stored in a local file readable by your Mac user account only. The saved key is never returned to the browser or included in workspace backups.</p></div><div class="field"><label for="setup-model">Default DeepSeek model *</label><input id="setup-model" name="model" value="${escape(deepseek.model)}" required maxlength="100" spellcheck="false" autocapitalize="none"><p class="hint">Use a model ID supported by your DeepSeek account. You can override it for each run.</p></div><p class="notice">Saving enables the connection immediately. It does not send a model request or start a task.</p><div class="form-footer"><button class="button" type="button" data-action="setup-step" data-id="1">Back</button><button class="button primary" type="submit">Save connection & continue</button></div></form>`;
+        `<form id="api-setup-form" action="/api/connections/${provider}" method="post"><h2>Save the connection on this Mac</h2><div class="field"><label for="setup-key">${v.name} API key ${conn.configured ? '(leave blank to keep the current key)' : '*'}</label><input id="setup-key" name="apiKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" ${conn.configured ? '' : 'required'} autofocus aria-describedby="key-storage"><p class="hint" id="key-storage">Stored in a local file readable by your Mac user account only. The saved key is never returned to the browser or included in workspace backups.</p></div><div class="field"><label for="setup-model">Default ${v.name} model *</label><input id="setup-model" name="model" value="${escape(conn.model)}" required maxlength="100" spellcheck="false" autocapitalize="none"><p class="hint">${v.modelHelp}</p></div><p class="notice">Saving enables the connection immediately. It does not send a model request or start a task.</p><div class="form-footer"><button class="button" type="button" data-action="setup-step" data-id="1">Back</button><button class="button primary" type="submit">Save connection & continue</button></div></form>`;
     } else {
       body =
         steps(['Get a key', 'Save locally', 'Check connection'], step) +
-        `<h2>Check the key before starting work</h2><p>This check contacts DeepSeek’s account-balance endpoint. It sends your API credential to DeepSeek for authentication; it sends no ticket content and requests no model generation.</p>${deepseek.lastCheck ? `<div class="${deepseek.lastCheck.ok ? 'notice' : 'error'}" role="status">${escape(deepseek.lastCheck.message)}</div>` : '<p class="notice">Connection saved. It has not been checked yet.</p>'}<button class="button primary" data-action="check-deepseek">${deepseek.lastCheck ? 'Check key again' : 'Check key'}</button><p class="hint">The key check verifies account authentication and reported credit availability. It does not verify the selected model’s availability.</p><p>After setup, choose DeepSeek when scoping an idea or running a text-only ticket phase. Each task run uses paid API usage.</p><div class="form-footer"><button class="button" data-action="setup-step" data-id="2">Edit connection</button><button class="button" data-action="finish-setup">${deepseek.lastCheck?.ok ? 'Finish setup' : 'Finish without a successful check'}</button></div>`;
+        `<h2>Check the key before starting work</h2><p>${v.checkCopy}</p>${conn.lastCheck ? `<div class="${conn.lastCheck.ok ? 'notice' : 'error'}" role="status">${escape(conn.lastCheck.message)}</div>` : '<p class="notice">Connection saved. It has not been checked yet.</p>'}<button class="button primary" data-action="check-api" data-id="${provider}">${conn.lastCheck ? 'Check key again' : 'Check key'}</button><p class="hint">The key check verifies account authentication and reported credit availability. It does not verify the selected model’s availability.</p><p>${v.useCopy}</p><div class="form-footer"><button class="button" data-action="setup-step" data-id="2">Edit connection</button><button class="button" data-action="finish-setup">${conn.lastCheck?.ok ? 'Finish setup' : 'Finish without a successful check'}</button></div>`;
     }
     openDialog(
       'vendor-setup',
       provider,
-      provider === 'codex' ? 'Set up Codex' : 'Set up DeepSeek',
+      provider === 'codex' ? 'Set up Codex' : `Set up ${v.name}`,
       body,
       `STEP ${step} OF ${provider === 'codex' ? 2 : 3}`
     );
@@ -156,16 +193,16 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
         `<span class="badge neutral">Adapter not available yet</span><p class="notice">${vendor.text}</p><div class="actions">${vendor.links.map(([url, name]) => link(url, name)).join('')}</div><div class="form-footer"><button class="button" data-action="vendor-picker">Back to vendors</button></div>`,
         'PLAN BEFORE ADDING A SERVICE'
       );
-    } else if (action === 'check-codex' || action === 'check-deepseek') {
+    } else if (action === 'check-codex' || action === 'check-api') {
       button.disabled = true;
-      await api(`/api/connections/${action === 'check-codex' ? 'codex' : 'deepseek'}/check`, {});
+      await api(`/api/connections/${action === 'check-codex' ? 'codex' : key}/check`, {});
       await refresh();
       walkthrough(wizard.provider, wizard.step);
-    } else if (action === 'disable-deepseek') {
+    } else if (action === 'disable-api' && apiVendors[key]) {
       button.disabled = true;
-      await api('/api/connections/deepseek', { enabled: false });
+      await api(`/api/connections/${key}`, { enabled: false });
       await refresh();
-      notify('DeepSeek disabled. Saved credentials remain local.');
+      notify(`${apiVendors[key].name} disabled. Saved credentials remain local.`);
     } else if (action === 'create-backup') {
       button.disabled = true;
       const backup = await api('/api/backups', {});
@@ -212,19 +249,20 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       const policies = Object.fromEntries(
         ['work', 'personal'].map(workspace => [
           workspace,
-          ['codex', 'deepseek'].filter(provider => values[`${workspace}-${provider}`] === 'on')
+          ['codex', ...apiProviders].filter(provider => values[`${workspace}-${provider}`] === 'on')
         ])
       );
       await api('/api/provider-policies', policies);
       await refresh();
       $('#policy-save-status').textContent = 'Provider permissions saved for Work and Personal.';
       notify('Provider permissions saved.');
-    } else if (form.id === 'deepseek-setup-form') {
-      await api('/api/connections/deepseek', { ...values, enabled: true });
+    } else if (form.id === 'api-setup-form') {
+      const provider = apiVendors[wizard.provider] ? wizard.provider : 'deepseek';
+      await api(`/api/connections/${provider}`, { ...values, enabled: true });
       // Remove the entered secret from the DOM before rendering the next step.
       form.reset();
       await refresh();
-      walkthrough('deepseek', 3);
+      walkthrough(provider, 3);
     } else if (form.id === 'backup-preview-form') {
       const file = form.querySelector('input[type="file"]').files[0];
       if (!file || file.size > 96 * 1024 * 1024) throw new Error('Choose a backup file up to 96 MiB.');

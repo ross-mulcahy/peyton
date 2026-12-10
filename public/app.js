@@ -40,9 +40,11 @@ const providerName = value =>
     ? 'Codex'
     : value === 'deepseek'
       ? 'DeepSeek'
-      : value === 'local'
-        ? 'Local tests · no AI'
-        : 'Unassigned';
+      : value === 'openrouter'
+        ? 'OpenRouter'
+        : value === 'local'
+          ? 'Local tests · no AI'
+          : 'Unassigned';
 const permitted = (workspace = state.workspace) => state.data.providerPolicies?.[workspace] ?? ['codex', 'deepseek'];
 const date = value =>
   new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -546,7 +548,7 @@ function fileAccessFields(project, id = 'run-access') {
 }
 function workerFields(selected, workspace = state.workspace) {
   selected ??= permitted(workspace).find(provider => state.data.connections[provider]?.available) ?? '';
-  return `<div class="form-grid"><div class="field"><label for="run-provider">Worker</label><select id="run-provider" name="provider">${workerOptions(selected, workspace)}</select></div><div class="field"><label for="run-effort">Codex reasoning effort</label><select id="run-effort" name="effort">${options(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium', v => v[0].toUpperCase() + v.slice(1))}</select></div></div><details><summary>Model override & usage</summary><div class="field"><label for="run-model">Model ID (optional)</label><input id="run-model" name="model" maxlength="100" placeholder="Use the provider default" autocapitalize="none" spellcheck="false"></div><p class="hint">Codex uses your ChatGPT allowance. DeepSeek is a paid text-only API call with thinking disabled; the Codex effort setting does not apply to it. No provider fallback or automatic retry.</p></details>`;
+  return `<div class="form-grid"><div class="field"><label for="run-provider">Worker</label><select id="run-provider" name="provider">${workerOptions(selected, workspace)}</select></div><div class="field"><label for="run-effort">Codex reasoning effort</label><select id="run-effort" name="effort">${options(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium', v => v[0].toUpperCase() + v.slice(1))}</select></div></div><details><summary>Model override & usage</summary><div class="field"><label for="run-model">Model ID (optional)</label><input id="run-model" name="model" maxlength="100" placeholder="Use the provider default" autocapitalize="none" spellcheck="false"></div><p class="hint">Codex uses your ChatGPT allowance. DeepSeek is a paid text-only API call with thinking disabled; the Codex effort setting does not apply to it. OpenRouter runs the model you choose in the Codex sandbox, paid with your OpenRouter key. No provider fallback or automatic retry.</p></details>`;
 }
 async function planProject(project, values) {
   const input = {
