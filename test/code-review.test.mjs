@@ -101,6 +101,16 @@ async function fixture(t, { reviews, deepseek = false, autonomy, decision = 'no_
         },
         evidence: { criteria: [], commandsRun: [], filesChanged: [] }
       };
+    if (special === 'inspect')
+      return {
+        outcome: 'completed',
+        summary: 'Inspected app.js; value is set.',
+        deliverables: [],
+        questions: [],
+        permissionRequest: null,
+        blocker: null,
+        evidence: { criteria: [], commandsRun: [], filesChanged: [] }
+      };
     builds++;
     prompts.push(prompt);
     await writeFile(join(directory, 'app.js'), `export const value = ${builds + 1};\n`);
@@ -366,6 +376,44 @@ test('at L2 a verified ticket unblocks its dependants but still waits for the ow
     );
     assert.match(JSON.stringify(refused), /accepted prerequisites/);
   }
+});
+
+test('a prerequisite whose last phase is an AI verify phase is still verified for its dependants', async t => {
+  const f = await fixture(t, {
+    reviews: () => approve,
+    autonomy: 'L2',
+    onBuild: prompt => (prompt.includes('Complete only the current phase, "Verify"') ? 'inspect' : null)
+  });
+  const prerequisite = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Build then verify',
+    requirements: 'Set value.',
+    acceptance: 'AC1: value is set.',
+    provider: 'codex',
+    phases: ['Build', 'Verify']
+  });
+  const dependant = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Use the verified value',
+    requirements: 'Use value.',
+    acceptance: 'AC1: uses value.',
+    provider: 'codex',
+    phases: ['Build'],
+    dependencies: [prerequisite.id]
+  });
+  const first = await f.post('/api/queue', { ticketId: prerequisite.id, mode: 'continue' });
+  const later = await f.post('/api/queue', { ticketId: dependant.id, mode: 'continue' });
+  await f.until(
+    () =>
+      ['completed', 'paused'].includes(f.app.store.get('queue', later.id).status) &&
+      !f.app.store.all('runs').some(r => r.status === 'running')
+  );
+  assert.equal(f.app.store.get('queue', first.id).status, 'completed');
+  const done = f.app.store.get('tickets', prerequisite.id);
+  assert.equal(done.status, 'review');
+  assert.equal(done.verified?.revision, done.revision, 'verified after the Verify phase');
+  assert.equal(f.app.store.get('queue', later.id).status, 'completed');
+  assert.equal(f.app.store.get('tickets', dependant.id).status, 'review');
 });
 
 test('L3 autopilot runs a project in dependency order and finishes with a report for batch review', async t => {
