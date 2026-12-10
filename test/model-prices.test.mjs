@@ -132,3 +132,14 @@ test('the refresh route fetches every known paid model and reports what changed'
   assert.equal(row.status, 'increase_pending', 'a tripled price waits for the owner');
   assert.equal(data.rates.find(r => r.model === 'vendor/model-1').inputUsd, 1);
 });
+
+test('DeepSeek model columns keep their price when the page adds a footnote marker', () => {
+  for (const marker of ['(1)', ' (2)', '[1]', '¹', '<sup>1</sup>', '*', '^1']) {
+    const page = deepSeekMarkdown.replace('| deepseek-flash |', `| deepseek-flash${marker} |`);
+    const prices = parseDeepSeekPricing(page);
+    assert.deepEqual(prices.get('deepseek-flash'), { inputUsd: 0.3, outputUsd: 1.2, cacheInputUsd: 0.006 }, marker);
+    assert.equal(prices.get('deepseek-v4-pro').outputUsd, 3.96, marker);
+  }
+  const wrapped = deepSeekMarkdown.replace('| deepseek-v4-pro |', '| `deepseek-v4-pro`(1) |');
+  assert.equal(parseDeepSeekPricing(wrapped).get('deepseek-v4-pro').inputUsd, 1.32);
+});
