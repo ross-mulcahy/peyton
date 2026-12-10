@@ -13,12 +13,12 @@ export function createSigningUI({ state, api, refresh, notify, projectDialog }) 
     const busy = Boolean(state.data.active);
     return html`<section aria-labelledby="project-signing-heading">
       <h2 id="project-signing-heading">Code signing after checks</h2>
-      <p class="hint">Optional. When every check passes, Peyton signs a copy of one app bundle with an Apple Development identity from your keychain, outside the sandbox, keeps the signed copy in its own data folder, and runs the native smoke test on it. The project folder is never signed in place. Developer ID, notarization and uploads are not available.</p>
+      <p class="hint">Optional. When every check passes, Peyton signs a copy of one app bundle with an Apple Development identity or a self-signed certificate you made on this Mac, outside the sandbox, keeps the signed copy in its own data folder, and runs the native smoke test on it. The project folder is never signed in place. Developer ID, notarization and uploads are not available.</p>
       ${
         active(project)
           ? html`<article class="panel">
               <h3>${signing.bundle}</h3>
-              <p><strong>Approved</strong> · ${signing.identityName}</p>
+              <p><strong>Approved</strong> · ${signing.identityName}${signing.identityKind === 'self-signed' ? ' (self-signed)' : ''}</p>
               <p>${signing.entitlements ? `Entitlements: ${signing.entitlements} (pinned)` : 'No entitlements file'}</p>
               <form data-form="revoke-signing" action="/api/projects/${project.id}/signing" method="post">
                 <button type="submit" class="button danger" ${busy ? 'disabled' : ''}>Turn off code signing</button>
@@ -56,8 +56,8 @@ export function createSigningUI({ state, api, refresh, notify, projectDialog }) 
       const select = document.getElementById('signing-identity');
       select.innerHTML = String(
         identities.length
-          ? html`${identities.map(item => html`<option value="${item.sha1}">${item.name}</option>`)}`
-          : html`<option value="">No Apple Development identity found</option>`
+          ? html`${identities.map(item => html`<option value="${item.sha1}">${item.name}${item.kind === 'self-signed' ? ' · self-signed (this Mac only)' : ''}</option>`)}`
+          : html`<option value="">No Apple Development or self-signed code-signing identity found</option>`
       );
       return true;
     }
@@ -103,6 +103,7 @@ export function createSigningUI({ state, api, refresh, notify, projectDialog }) 
       <p>Peyton will run, outside the sandbox, after every check passes:</p>
       <pre>/usr/bin/codesign ${preview.command.join(' ')}</pre>
       <p>Identity: ${preview.identityName}</p>
+      ${preview.identityNote && html`<p><strong>${preview.identityNote}</strong></p>`}
       ${
         preview.riskyEntitlements.length > 0 &&
         html`<p><strong>These entitlements weaken macOS protections:</strong> ${preview.riskyEntitlements.join(', ')}</p>`
