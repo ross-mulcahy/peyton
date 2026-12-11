@@ -753,3 +753,16 @@ test('the owner revises a started ticket in place: same ticket and links, old ve
   assert.deepEqual(f.app.store.get('tickets', dependant.id).dependencies, [f.ticket.id], 'links unchanged');
   await f.post(`/api/tickets/${f.ticket.id}/revise`, { title: 'Stale', expectedUpdatedAt: started.updatedAt }, 409);
 });
+
+test('starting autopilot resumes entries that were paused only because the plan changed', async t => {
+  const f = await fixture(t, { reviews: () => approve, autonomy: 'L3' });
+  const { planChangedReason } = await import('../lib/queue.mjs');
+  await f.post('/api/queue/settings', { paused: true });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  f.app.store.put('queue', { ...f.app.store.get('queue', job.id), status: 'paused', reason: planChangedReason });
+  await f.post('/api/queue/settings', { paused: false });
+  await f.post(`/api/projects/${f.project.id}/autopilot`, { action: 'start' });
+  await f.until(() => f.app.store.get('local_settings', `autopilot:${f.project.id}`).status !== 'running');
+  assert.equal(f.app.store.get('tickets', f.ticket.id).status, 'review');
+  assert.equal(f.app.store.get('queue', job.id).status, 'completed');
+});

@@ -708,9 +708,15 @@
     "sourceSha256": "7f0dc3b8dbf311ab7f414d68582c47dcd5886a9b539cbdb02cb3b37712784c31"
   },
   {
-    "version": "0.41.0",
+    "version": "0.40.1",
     "build": 119,
-    "builtAt": "2026-12-10T23:37:34.443Z",
-    "sourceSha256": "8ea02ea254ef711e8d61bda2797e17f60723a40eaea8d40d4df76f196251cd71"
+    "builtAt": "2026-12-10T23:38:51.792Z",
+    "sourceSha256": "8b5debc7fb22ed8d36e7f98fd18e6e6f78f74a8da981b588d3b4e00891eee8eb"
+  },
+  {
+    "version": "0.41.0",
+    "build": 120,
+    "builtAt": "2026-12-10T23:42:02.222Z",
+    "sourceSha256": "593647de2cb2dc50405422532aa6b7a63173566d07af21c399bee834cdebb76b"
   }
 ]

@@ -399,3 +399,25 @@ test('a failed command claim keeps the full claim and the nearest recorded comma
   assert.equal(check.mismatches[0].closest.length, 1);
   assert.match(check.mismatches[0].closest[0].compared, /console\.log\(other\)/);
 });
+
+test('more than 60 reported commands: the first 60 are checked and the rest become a warning, not a lost Build', () => {
+  const commandsRun = Array.from({ length: 75 }, (_, i) => ({ command: `echo ${i}`, exitCode: 0 }));
+  const evidence = normalizeEvidence({ criteria: [], commandsRun, filesChanged: [] });
+  assert.equal(evidence.commandsRun.length, 60);
+  assert.equal(evidence.omittedCommands, 15);
+  let ledger = null;
+  for (const c of commandsRun.slice(0, 60))
+    ledger = recordActivity(ledger, { type: 'command_execution', text: c.command, exitCode: 0 });
+  const check = checkClaims({
+    result: { outcome: 'completed', evidence },
+    ledger,
+    provider: 'codex',
+    allowEdits: true
+  });
+  assert.equal(check.passed, true);
+  assert.match(
+    check.warnings.join(' '),
+    /reported 75 commands; Peyton checked the first 60 and did not check the other 15/
+  );
+  assert.throws(() => normalizeEvidence({ commandsRun: 'npm test' }), /invalid command list/);
+});
