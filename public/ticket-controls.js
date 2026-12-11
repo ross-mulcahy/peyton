@@ -9,6 +9,7 @@ import {
 } from '/ui-state.js';
 import { reworkPlan, reworkPlanMarkup } from '/rework-plan.js';
 import { guidanceMarkup } from '/ticket-guidance.js';
+import { reviseButton } from '/ticket-revise.js';
 export const unresolved = ticket =>
   (ticket.decisionReviews ?? []).some(review =>
     ['pending', 'awaiting_provider', 'running', 'ready', 'failed', 'interrupted'].includes(review.status)
@@ -382,7 +383,7 @@ export function createTicketControls({
     );
     const more = document.createElement('details');
     more.className = 'ticket-more';
-    more.innerHTML = `<summary>Ticket actions</summary><div class="secondary-control-list"><button type="button" class="text-button" data-action="edit-project" data-id="${ticket.projectId}">Project permissions & context</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="phases">Phases & run settings</button>${ticket.status === 'done' ? '' : `<button type="button" class="text-button" data-action="guidance-ask" data-id="${ticket.id}">Get guidance on this ticket</button>`}<button type="button" class="text-button" data-action="propose-ticket-change">${ticket.baseline ? 'Propose a change' : 'Add a decision'}</button><button type="button" class="text-button" data-action="project-knowledge" data-id="${ticket.id}">Shared project context</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="queue">Manage queue & spending</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="dependencies">Dependencies & assignments</button></div>`;
+    more.innerHTML = `<summary>Ticket actions</summary><div class="secondary-control-list"><button type="button" class="text-button" data-action="edit-project" data-id="${ticket.projectId}">Project permissions & context</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="phases">Phases & run settings</button>${ticket.status === 'done' ? '' : `<button type="button" class="text-button" data-action="guidance-ask" data-id="${ticket.id}">Get guidance on this ticket</button>`}<button type="button" class="text-button" data-action="propose-ticket-change">${ticket.baseline ? 'Propose a change' : 'Add a decision'}</button>${reviseButton(ticket)}<button type="button" class="text-button" data-action="project-knowledge" data-id="${ticket.id}">Shared project context</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="queue">Manage queue & spending</button><button type="button" class="text-button" data-action="ticket-focus-section" data-id="dependencies">Dependencies & assignments</button></div>`;
     if (deleteButton) more.querySelector('div').append(deleteButton);
     propertyBody.append(more);
     if (ticket.baseline) {

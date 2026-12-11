@@ -702,6 +702,58 @@ test('the same-folder hold ignores tickets that work in their own copy', () => {
   assert.equal(folderHolder(waiting, shared, [copied, waiting], [shared]), null);
 });
 
+test('the owner revises a started ticket in place: same ticket and links, old version kept, phases restart', async t => {
+  const f = await fixture(t, { reviews: () => approve });
+  const job = await f.queue();
+  assert.equal(job.status, 'completed');
+  const started = f.app.store.get('tickets', f.ticket.id);
+  assert.ok(started.baseline);
+  const dependant = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Uses the value',
+    requirements: 'Read the value.',
+    acceptance: 'AC1: reads it.',
+    provider: 'codex',
+    phases: ['Build'],
+    dependencies: [f.ticket.id]
+  });
+  await f.post(
+    `/api/tickets/${f.ticket.id}/revise`,
+    {
+      title: started.title,
+      requirements: started.requirements,
+      acceptance: started.acceptance,
+      phases: 'Build',
+      expectedUpdatedAt: started.updatedAt
+    },
+    400
+  );
+  const revised = await f.post(`/api/tickets/${f.ticket.id}/revise`, {
+    title: 'Change the value to 5',
+    requirements: 'Set value to 5.',
+    acceptance: 'AC1: value is 5.',
+    phases: 'Build\nVerify',
+    reason: 'The first version asked for the wrong number.',
+    expectedUpdatedAt: started.updatedAt
+  });
+  assert.equal(revised.id, f.ticket.id);
+  assert.equal(revised.revision, started.revision + 1);
+  assert.equal(revised.status, 'ready');
+  assert.equal(revised.verified, undefined);
+  assert.deepEqual(
+    revised.phases.map(p => [p.name, p.status]),
+    [
+      ['Build', 'pending'],
+      ['Verify', 'pending']
+    ]
+  );
+  assert.deepEqual(revised.phases[0].assignment, started.phases[0].assignment, 'a kept phase keeps its worker');
+  assert.equal(revised.revisionHistory.at(-1).title, 'Change the value');
+  assert.match(revised.notes.at(-1).text, /wrong number/);
+  assert.deepEqual(f.app.store.get('tickets', dependant.id).dependencies, [f.ticket.id], 'links unchanged');
+  await f.post(`/api/tickets/${f.ticket.id}/revise`, { title: 'Stale', expectedUpdatedAt: started.updatedAt }, 409);
+});
+
 test('starting autopilot resumes entries that were paused only because the plan changed', async t => {
   const f = await fixture(t, { reviews: () => approve, autonomy: 'L3' });
   const { planChangedReason } = await import('../lib/queue.mjs');

@@ -13,6 +13,7 @@ import { createAutomationUI } from '/automation.js';
 import { createPlanningUI } from '/planning.js';
 import { createSigningUI } from '/code-signing.js';
 import { createWorkCopyUI } from '/work-copy.js';
+import { createTicketRevise } from '/ticket-revise.js';
 import { createDraftReviewUI } from '/draft-review.js';
 import { createRunRecord } from '/run-record.js';
 import { autonomyField, autopilotBanner } from '/autonomy.js';
@@ -111,6 +112,7 @@ const planningUI = createPlanningUI({
 });
 const signingUI = createSigningUI({ state, api, refresh, notify, projectDialog });
 const workCopyUI = createWorkCopyUI({ state, api, refresh, notify, ticketDialog });
+const ticketRevise = createTicketRevise({ state, api, refresh, notify, openDialog, ticketDialog });
 const automationUI = createAutomationUI({
   state,
   $,
@@ -752,6 +754,7 @@ document.addEventListener('click', async event => {
     }
     if (await signingUI.handleAction(action, key)) return;
     if (await workCopyUI.handleAction(action, key)) return;
+    if (await ticketRevise.handleAction(action, key)) return;
     if (await screenshotUI.handleAction(action, key, button)) return;
     if (await ticketControls.handleAction(action, key)) return;
     if (await benchmarkUI.handleAction(action, key)) return;
@@ -869,6 +872,7 @@ document.addEventListener('submit', async event => {
     if (await icloudUI.handleSubmit(form, values, dialog)) return;
     if (await planningUI.handleSubmit(form, values, dialog)) return;
     if (await signingUI.handleSubmit(form, values, dialog)) return;
+    if (await ticketRevise.handleSubmit(form, values, dialog)) return;
     if (await workflowUI.handleSubmit(form, values, dialog, button)) return;
     if (await settingsUI.handleSubmit(form, values, dialog)) return;
     if (form.id === 'project-form') {
