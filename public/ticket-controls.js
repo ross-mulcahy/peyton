@@ -209,7 +209,7 @@ export function createTicketControls({
       review: 'Ready for review',
       done: 'Done'
     };
-    return `<span class="badge ${ticket.status === 'done' ? '' : 'neutral'}">${names[ticket.status] || escape(ticket.status)}</span><button class="button primary" type="button" data-action="${action.key === 'review' ? 'review' : 'ticket-focus-section'}" data-id="${action.key === 'review' ? ticket.id : action.key}">${escape(action.label)}</button>`;
+    return `<span class="badge ${ticket.status === 'done' ? '' : 'neutral'}">${names[ticket.status] || escape(ticket.status)}</span><button class="button primary" type="button" data-action="${action.key === 'review' ? 'review' : 'ticket-focus-section'}" data-id="${action.key === 'review' ? ticket.id : action.key}">${escape(action.label)}</button><button class="button" type="button" data-action="ask-peyton">Ask about this ticket</button>`;
   }
   function propertiesMarkup(ticket) {
     const job = state.data.queue?.find(
