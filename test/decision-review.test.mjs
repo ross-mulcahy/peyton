@@ -195,6 +195,56 @@ test('approved revisions preserve baseline and evidence; follow-up drafts create
   assert.equal((await f.resolve(review)).status, 409);
   assert.equal(f.app.store.all('tickets').length, 2);
 });
+test('approving a revision re-queues the paused queue entry and wakes an autopilot that was waiting on it', async t => {
+  let executions = 0;
+  const f = await fixture(t, async ({ run }) => {
+    if (run.type === 'decision')
+      return assessment({
+        action: 'revise',
+        revision: {
+          title: 'Revised guide',
+          requirements: 'Produce a shorter document.',
+          acceptance: 'A verified short guide.',
+          phases: ['Write', 'Verify']
+        }
+      });
+    executions++;
+    return executions === 1 ? { ...done, outcome: 'needs_input', questions: ['How long?'] } : done;
+  });
+  f.app.store.put('projects', { ...f.app.store.get('projects', f.project.id), autonomy: 'L3' });
+  assert.equal((await f.request('/api/queue', { ticketId: f.ticket.id, mode: 'continue' })).status, 200);
+  const job = () => f.app.store.all('queue')[0];
+  await f.until(t => t.questions.length === 1 && job().status === 'paused');
+  await f.request(`/api/tickets/${f.ticket.id}/questions/${f.get().questions[0].id}`, { answer: 'Short.' });
+  const review = (await f.ready()).decisionReviews.at(-1);
+  assert.equal(job().status, 'paused');
+  // Autopilot stopped earlier because this ticket needed the owner.
+  f.app.store.put('local_settings', {
+    id: `autopilot:${f.project.id}`,
+    projectId: f.project.id,
+    runId: 'earlier',
+    status: 'stopped',
+    stopKind: 'waiting',
+    stopReason: 'Nothing else can run until you act.',
+    startedAt: new Date().toISOString(),
+    limits: { maxMinutes: 60, maxTokens: 100000 },
+    ticketIds: [f.ticket.id],
+    waiting: [{ ticketId: f.ticket.id, title: 'Write a guide', on: 'owner', reason: job().reason }]
+  });
+  const applied = await f.resolve(review);
+  assert.equal(applied.status, 200, JSON.stringify(applied.data));
+  assert.equal(applied.data.decisionReviews.at(-1).continuationQueueId, job().id);
+  assert.equal(f.app.store.all('queue').length, 1);
+  assert.notEqual(job().status, 'paused');
+  assert.equal(job().reason, '');
+  assert.equal(job().waitingOn, null);
+  assert.notEqual(f.app.store.get('local_settings', `autopilot:${f.project.id}`).runId, 'earlier');
+  const finished = await f.until(t => t.status === 'review');
+  assert.equal(finished.revision, 2);
+  assert.equal(finished.title, 'Revised guide');
+  assert.equal(executions, 3);
+  await f.until(() => f.app.store.get('local_settings', `autopilot:${f.project.id}`).status === 'finished');
+});
 test('approved Resume continues a directly run Verify with the saved answer, without repeating automatic checks', async t => {
   let executions = 0,
     checks = 0;
