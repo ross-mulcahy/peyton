@@ -9,6 +9,12 @@ const reasons = [
       'Peyton’s own checks failed, and running them again won’t help until the code or the ticket changes. Open the last check to see which step failed, or ask Peyton for guidance.'
   ],
   [
+    /^Peyton could not run its own checks for this ticket:\s*/,
+    'you',
+    rest =>
+      `Peyton tried to run its own checks for this ticket but couldn’t: ${rest.trim()} Fix that, then resume the ticket.`
+  ],
+  [
     /^Blocked on Peyton:\s*/,
     'you',
     rest =>

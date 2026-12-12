@@ -25,7 +25,11 @@ test('known queue and worker reasons read as plain sentences and keep the origin
     ['Run failed or interrupted. Inspect the output before resuming.', /hit the time limit/],
     ['The next phase is manual. Complete it and resume explicitly.', /yours to do by hand/],
     ['The ticket or project is in Trash. Restore it and resume explicitly.', /in Trash/],
-    ['Paused by you.', /You paused this ticket/]
+    ['Paused by you.', /You paused this ticket/],
+    [
+      'Peyton could not run its own checks for this ticket: Enable persistent read/write access for test outputs in this project folder.',
+      /tried to run its own checks for this ticket but couldn’t: Enable persistent read\/write access/
+    ]
   ];
   for (const [raw, expected] of cases) {
     const reason = plainReason(raw);
