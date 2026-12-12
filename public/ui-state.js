@@ -1,3 +1,4 @@
+import { plainReason } from './plain-reason.js';
 export function recentProjects(projects, workspace, opened = [], limit = 5) {
   const available = projects.filter(project => project.workspace === workspace);
   const ordered = [...new Set(opened)].map(id => available.find(project => project.id === id)).filter(Boolean);
@@ -193,6 +194,7 @@ export function ticketStatusSummary(ticket, data) {
     remaining: pending.map(p => p.name),
     owner: 'You',
     next: 'Review the ticket.',
+    detail: '',
     running: false
   };
   if (ticket.status !== 'done') result.remaining.push('Your final acceptance');
@@ -257,12 +259,14 @@ export function ticketStatusSummary(ticket, data) {
     result.remaining.unshift(`${questions.length} unanswered question${questions.length === 1 ? '' : 's'}`);
     return set('Waiting for your answer', 'You', 'Answer the outstanding questions in Questions & Decisions.');
   }
-  if (ticket.condition === 'blocked' && ticket.executionBlocker)
+  if (ticket.condition === 'blocked' && ticket.executionBlocker) {
+    result.detail = ticket.executionBlocker.reason;
     return set(
       'Blocked — phase pending',
       'Peyton',
       ticket.executionBlocker.reason + ' ' + ticket.executionBlocker.nextAction + ' No answer is requested from you.'
     );
+  }
   if (dependencies.length)
     return set(
       'Waiting for prerequisites',
@@ -290,14 +294,15 @@ export function ticketStatusSummary(ticket, data) {
         'You',
         'Review the cost estimate and approve the next paid phase in Queue.'
       );
-    if (job.status === 'paused')
+    if (job.status === 'paused') {
+      const reason = plainReason(job.reason);
+      result.detail = reason.raw;
       return set(
         'Ticket paused — nothing running',
-        'You',
-        job.reason
-          ? `${job.reason} Open Queue to review and resume.`
-          : 'Open Queue to review the pause and resume the ticket.'
+        reason.owner === 'peyton' ? 'Peyton' : 'You',
+        reason.text || 'Open Queue to review the pause and resume the ticket.'
       );
+    }
     return set(
       `${next.name} queued — not running`,
       'Peyton',

@@ -1995,6 +1995,25 @@
   flex-wrap: wrap;
   gap: 0.75rem;
 }
+
+.ticket-card .condition:not(.needs-you) {
+  background: #eef2ef;
+  color: #46574b;
+}
+.next-step-lead {
+  font-size: 1rem;
+  margin-block: 0 0.5rem;
+}
+.next-step-details {
+  margin-block-start: 0.75rem;
+}
+.todo-list {
+  list-style: none;
+  padding: 0;
+}
+.todo-list .button {
+  white-space: nowrap;
+}
 .check-screenshots-run {
   display: flex;
   flex-wrap: wrap;
