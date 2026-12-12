@@ -1995,3 +1995,14 @@
   flex-wrap: wrap;
   gap: 0.75rem;
 }
+.check-screenshots-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+  margin-block: 1rem 0;
+}
+.check-screenshots .screenshot-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+}

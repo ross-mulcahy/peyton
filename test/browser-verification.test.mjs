@@ -239,3 +239,28 @@ test('synthetic browser plans can be scoped to their QA ticket instead of verify
   assert.equal(verificationPhase(project, phase), false);
   assert.throws(() => testProfile({ ...interestProfile(), ticketIds: ['bad'] }));
 });
+test('browser screenshots are saved before traces so large traces cannot crowd them out', async t => {
+  const root = await fixture(t);
+  const result = await runVerification({
+    project: { path: root, testProfile: interestProfile() },
+    outputDirectory: join(root + '-data', 'artifacts'),
+    signal: new AbortController().signal,
+    onEvent: () => {},
+    browserImpl: async (_config, { output }) => {
+      await writeFile(join(output, 'browser-desktop-trace.zip'), Buffer.alloc(3_900_000));
+      await writeFile(join(output, 'browser-mobile-trace.zip'), Buffer.alloc(2_300_000));
+      await writeFile(join(output, 'browser-desktop-1.png'), Buffer.alloc(300_000, 1));
+      return {
+        passed: true,
+        checks: [],
+        viewports: [],
+        evidenceFiles: ['browser-desktop-trace.zip', 'browser-mobile-trace.zip', 'browser-desktop-1.png']
+      };
+    }
+  });
+  const names = result.artifacts.map(a => a.filename);
+  assert.ok(names.includes('browser-desktop-1.png'), names.join(', '));
+  assert.ok(names.includes('browser-desktop-trace.zip'));
+  assert.ok(!names.includes('browser-mobile-trace.zip'));
+  assert.ok(result.artifactWarnings.some(w => w.includes('browser-mobile-trace.zip')));
+});
