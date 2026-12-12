@@ -1,6 +1,7 @@
 // Queue and worker reasons in the owner's words. Pure, shared by the UI and the server.
 // First match wins.
 // `owner` is who has to act: 'you' (the owner) or 'peyton'.
+/** @type {Array<[RegExp, 'you' | 'peyton', (rest: string) => string]>} */
 const reasons = [
   [
     /^Blocked on Peyton: app-owned verification failed/,

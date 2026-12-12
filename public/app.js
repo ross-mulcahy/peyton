@@ -3,6 +3,7 @@ import { checkScreenshotsMarkup } from './check-screenshots.js';
 import { createBenchmarkUI } from './benchmarks.js';
 import { recentProjects, rememberProject, recentIds } from '/ui-state.js';
 import { nextStep, todoList } from '/next-step.js';
+import { createAskPeyton } from '/ask-peyton.js';
 import { createTicketControls, unresolved } from '/ticket-controls.js';
 import { currentProject, pendingIdea, scopedCaptures } from '/capture-scope.js';
 import { providerIssue, runProgress } from '/run-status.js';
@@ -64,6 +65,8 @@ const state = {
   lastRunSignature: ''
 };
 const modal = $('#modal');
+const askUI = createAskPeyton({ state, api: (...args) => api(...args), modal });
+document.body.insertAdjacentHTML('beforeend', String(askUI.launcher()));
 let toastTimer;
 let rememberedProject = '';
 const waitingFor = new Map();
@@ -308,6 +311,7 @@ function renderApp() {
                           ? icloudUI.summary() + settingsUI.backupsView()
                           : connectionsView();
   document.title = `${state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'To do' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
+  askUI.sync();
 }
 function heading(title, description, buttons = '', eyebrow = 'YOUR WORK, IN MOTION') {
   return `<div class="page-heading"><div><p class="eyebrow">${escape(eyebrow)}</p><h1 id="page-title" tabindex="-1">${escape(title)}</h1><p>${escape(description)}</p></div><div class="actions">${buttons}</div></div>`;
@@ -761,6 +765,7 @@ document.addEventListener('click', async event => {
       notify(action === 'autopilot-start' ? 'Project autopilot started.' : 'Project autopilot stopped.');
       return;
     }
+    if (action === 'ask-peyton') return await askUI.open();
     if (await signingUI.handleAction(action, key)) return;
     if (await workCopyUI.handleAction(action, key)) return;
     if (await ticketRevise.handleAction(action, key)) return;
