@@ -1,3 +1,4 @@
+import { html } from './html.js';
 import {
   ticketSignals,
   primaryAction,
@@ -102,7 +103,7 @@ export function createTicketControls({
     section.className = 'ticket-copy';
     const content =
       value?.trim() || (title === 'Description' ? 'No requirements added yet.' : 'No acceptance criteria added yet.');
-    section.innerHTML = `<h2>${title}</h2>${content.length > 700 ? `<p class="prewrap text-preview">${escape(content.slice(0, 420))}…</p><details class="full-copy"><summary>Read full ${title.toLowerCase()}</summary><p class="prewrap">${escape(content)}</p></details>` : `<p class="prewrap">${escape(content)}</p>`}`;
+    section.innerHTML = html`<h2>${title}</h2>${content.length > 700 ? html`<p class="prewrap text-preview">${content.slice(0, 420)}…</p><details class="full-copy"><summary>Read full ${title.toLowerCase()}</summary><p class="prewrap">${content}</p></details>` : html`<p class="prewrap">${content}</p>`}`;
     return section;
   }
   function isEditing() {
@@ -112,7 +113,7 @@ export function createTicketControls({
     );
   }
   function sectionOpen(key, ticket, signals) {
-    const pref = localStorage.getItem(`peyton-ticket-layout-${key}`);
+    const pref = localStorage.getItem(`peyton-ticket-layout-v2-${key}`);
     let seen = {};
     try {
       seen = JSON.parse(localStorage.getItem(`peyton-ticket-seen-${ticket.id}`) || '{}');
@@ -121,7 +122,7 @@ export function createTicketControls({
     }
     const attention =
       (key === 'questions' && (ticket.questions.some(q => !q.answer) || unresolved(ticket))) ||
-      (key === 'results' && ticket.status === 'review');
+      (key === 'progress' && state.data.runs.some(run => run.ticketId === ticket.id && run.status === 'running'));
     return (
       (attention && seen[key] !== signals[key]) ||
       pref === 'open' ||
@@ -278,16 +279,20 @@ export function createTicketControls({
     layout.className = 'ticket-layout';
     const main = document.createElement('div');
     main.className = 'ticket-main';
+    const secondary = document.createElement('details');
+    secondary.className = 'ticket-more context-disclosure';
+    secondary.innerHTML = html`<summary>History, files & settings</summary><div class="ticket-secondary"></div>`;
+    const secondaryBody = secondary.lastElementChild;
     const properties = document.createElement('aside');
     properties.className = 'ticket-properties';
     properties.setAttribute('aria-label', 'Ticket properties');
     const propertyDisclosure = document.createElement('details');
     propertyDisclosure.className = 'property-disclosure';
-    propertyDisclosure.open = window.matchMedia('(min-width: 760px)').matches;
+    propertyDisclosure.open = false;
     propertyDisclosure.innerHTML = '<summary>Properties</summary><div id="ticket-property-values"></div>';
     properties.append(propertyDisclosure);
     layout.append(main, properties);
-    if (window.matchMedia('(max-width: 759px)').matches) layout.prepend(properties);
+
     const status = document.createElement('div');
     status.id = 'ticket-next-action';
     status.className = 'ticket-next-action';
@@ -320,16 +325,25 @@ export function createTicketControls({
     state.dialog.guidanceSignature = guidance.innerHTML;
     body.append(summary, guidance, rework, live, status, layout);
     state.dialog.liveSignature = JSON.stringify(ticket.liveConfirmation);
-    main.append(readText('Description', ticket.requirements), readText('Acceptance criteria', ticket.acceptance));
+    const requirements = document.createElement('div');
+    requirements.append(
+      readText('Description', ticket.requirements),
+      readText('Acceptance criteria', ticket.acceptance)
+    );
+    wrapSection('requirements', requirements, main, ticket, signals, 'Requirements & acceptance criteria');
+    const workingCopy = $('#work-copy-heading')?.closest('section');
+    if (workingCopy) wrapSection('workcopy', workingCopy, secondaryBody, ticket, signals, 'Working copy & reset');
+    const checks = $('.check-screenshots');
+    if (checks) main.append(checks);
     const screenshots = $('.ticket-screenshots');
-    if (screenshots) main.append(screenshots);
+    if (screenshots) wrapSection('screenshots', screenshots, secondaryBody, ticket, signals, 'Screenshots from you');
     if (ticket.baseline) editor.remove();
     else wrapSection('editor', editor, main, ticket, signals, 'Edit ticket details');
     progress.querySelector('.progress-heading h2')?.remove();
     wrapSection(
       'progress',
       progress,
-      main,
+      state.data.runs.some(run => run.ticketId === ticket.id && run.status === 'running') ? main : secondaryBody,
       ticket,
       signals,
       null,
@@ -346,12 +360,21 @@ export function createTicketControls({
       null,
       !ticket.questions.length && !ticket.notes.length && !ticket.decisionReviews?.length
     );
+    main.prepend(questions.closest('[data-ticket-section]'));
     const results = document.createElement('div');
     results.id = 'ticket-results';
     results.innerHTML = resultsMarkup(ticket);
     wrapSection('results', results, main, ticket, signals, 'Latest worker report & evidence', !results.innerHTML);
     history.querySelector('h2')?.remove();
-    wrapSection('runs', history, main, ticket, signals, null, !state.data.runs.some(run => run.ticketId === ticket.id));
+    wrapSection(
+      'runs',
+      history,
+      secondaryBody,
+      ticket,
+      signals,
+      null,
+      !state.data.runs.some(run => run.ticketId === ticket.id)
+    );
     const propertyBody = propertyDisclosure.querySelector('div');
     propertyBody.innerHTML = propertiesMarkup(ticket);
     const phaseHeading = phases.querySelector('.toolbar');
@@ -370,11 +393,11 @@ export function createTicketControls({
       testButton.disabled = state.data.active;
       phases.prepend(testButton);
     }
-    wrapSection('phases', phases, main, ticket, signals, 'Phases & run settings');
+    wrapSection('phases', phases, secondaryBody, ticket, signals, 'Phases & run settings');
     wrapSection(
       'dependencies',
       planning,
-      main,
+      secondaryBody,
       ticket,
       signals,
       'Dependencies & assignments',
@@ -384,7 +407,7 @@ export function createTicketControls({
     wrapSection(
       'queue',
       automation,
-      main,
+      secondaryBody,
       ticket,
       signals,
       null,
@@ -405,8 +428,9 @@ export function createTicketControls({
             `<article class="history-entry"><h3>${index ? 'Previous revision' : 'Original baseline'} · ${revision.revision}</h3><p class="prewrap">${escape(revision.title)}</p><p class="prewrap">${escape(revision.requirements)}</p><p class="prewrap">Acceptance: ${escape(revision.acceptance)}</p><p class="hint">${escape(revision.phases.map(p => p.name).join(' → '))}</p></article>`
         )
         .join('');
-      wrapSection('baseline', baseline, main, ticket, signals, 'Baseline & revision history');
+      wrapSection('baseline', baseline, secondaryBody, ticket, signals, 'Baseline & revision history');
     }
+    main.append(secondary);
     for (const details of document.querySelectorAll('[data-ticket-section]'))
       details.dataset.renderedSignal = details.dataset.signal;
     update(ticket);
@@ -524,23 +548,15 @@ export function createTicketControls({
     const manual = $('[data-action="manual-phase"]');
     if (manual && (unresolved(ticket) || liveHeld)) manual.disabled = true;
   }
-  window.matchMedia('(max-width: 759px)').addEventListener('change', event => {
-    const layout = $('.ticket-layout');
-    if (!layout) return;
-    const properties = $('.ticket-properties'),
-      main = $('.ticket-main');
-    const focused = document.activeElement;
-    if (event.matches) layout.insertBefore(properties, main);
-    else layout.append(properties);
-    $('.property-disclosure').open = !event.matches;
-    if (focused && focused !== document.body && document.contains(focused)) focused.focus({ preventScroll: true });
-  });
   document.addEventListener(
     'toggle',
     event => {
       const element = event.target;
       if (!element.matches?.('[data-ticket-section]') || !element.isConnected) return;
-      localStorage.setItem(`peyton-ticket-layout-${element.dataset.ticketSection}`, element.open ? 'open' : 'closed');
+      localStorage.setItem(
+        `peyton-ticket-layout-v2-${element.dataset.ticketSection}`,
+        element.open ? 'open' : 'closed'
+      );
       if (element.open) {
         markSeen(element.dataset.ticketSection, { id: element.dataset.ticketId }, element.dataset.signal);
         delete element.dataset.newUpdate;
@@ -617,8 +633,9 @@ export function createTicketControls({
       const section = $(`[data-ticket-section="${key}"]`);
       if (!section) return true;
       section.hidden = false;
-      const parent = section.closest('.property-disclosure');
-      if (parent) parent.open = true;
+      for (let parent = section.parentElement; parent; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
       section.open = true;
       delete section.dataset.newUpdate;
       section.querySelector('summary').focus();

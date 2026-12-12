@@ -35,7 +35,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | TK-05 | Use authoritative saved permissions and settled project decisions. Do not ask the owner to look up Peyton's own state, manually copy context between project tickets, or re-answer a settled question. |
 | TK-06 | Questions must ask for a real owner choice or simple observation, explain why it matters and use plain language. Technical fault injection, test setup and local engineering work belong to Peyton. |
 | TK-07 | Ticket updates clearly separate Done, Still pending, Evidence and who acts next. Distinguish proposed, queued, running, blocked, awaiting verification and awaiting acceptance. |
-| TK-08 | Ticket layout: the title is the first heading, with project and ticket ID in the eyebrow. Questions, pending decisions and new outputs appear before older history, which is collapsed by default. A live update never clears typed but unsaved text and never reopens a section the owner collapsed. |
+| TK-08 | Ticket layout: the title is the first heading, with project and ticket ID in the eyebrow. Questions, pending decisions and new outputs appear before older history, which is collapsed by default. Lead with the next action. Put requirements, latest report and a closed History, files & settings group below it; pending questions and approvals remain directly reachable. Default existing section preferences to the compact layout once, then remember the owner’s choices. A live update never clears typed but unsaved text and never reopens a section the owner collapsed. |
 
 ## 3. Assignments, continuation and approvals
 
@@ -190,3 +190,5 @@ Release source policy includes the reviewed root tooling files
 `eslint.config.mjs` and `tsconfig.json` by exact name. They remain subject to the
 same manifest, text/binary, symlink, size, configured-credential and Gitleaks checks
 as other source; unknown root configuration files remain refused.
+
+UI stabilization: keep the board compact, with project context and lengthy autopilot reports in native disclosures. Retain active plan/approval actions. Keep completed tickets and completed/cancelled queue entries in closed history, with counts; ticket search reveals matching completed tickets. Show the newest twenty updates with older updates and desktop-alert settings under disclosures. Deliverable review keeps acceptance criteria visible, shows the latest worker and verification attempts separately (including failures), and retains earlier attempts and files in disclosures. Permission scope, costs and execution/acceptance gates remain explicit at the decision point.

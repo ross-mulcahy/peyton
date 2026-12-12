@@ -1,3 +1,4 @@
+import { reviewView } from './review-view.js';
 import { pendingIdea, projectIdea, currentProject, scopedCaptures } from '/capture-scope.js';
 export function createWorkflowUI({
   state,
@@ -96,10 +97,6 @@ export function createWorkflowUI({
     );
     syncRunOptions();
   }
-  function runOutput(run, latest = false) {
-    const result = run.result;
-    return `<article class="review-output"><div class="actions"><h3>${escape(run.phaseName)}</h3><span class="badge neutral">${escape(run.status)} · ${latest ? 'latest attempt' : 'earlier attempt'}</span><span class="hint">${providerName(run.provider)} · ${escape(date(run.startedAt))}</span></div>${result ? `<p class="prewrap">${escape(result.summary)}</p>${result.deliverables?.length ? `<ul>${result.deliverables.map(deliverable => `<li class="prewrap">${escape(deliverable)}</li>`).join('')}</ul>` : ''}` : '<p class="hint">No structured result was returned for this attempt.</p>'}${run.artifacts?.length ? `<div class="artifact-list">${run.artifacts.map(artifact => `<button class="artifact-button" data-action="preview-artifact" data-id="${artifact.id}" data-run="${run.id}"><span class="artifact-kind">${artifact.kind === 'diff' ? 'DIFF' : 'FILE'}</span><span>${escape(artifact.path)}</span><span class="hint">${(artifact.bytes / 1024).toFixed(1)} KiB</span></button>`).join('')}</div>` : '<p class="hint">No file snapshots were recorded for this run. Text-only and older runs can still be reviewed here.</p>'}${run.artifactWarnings?.length ? `<details><summary>Snapshot limitations (${run.artifactWarnings.length})</summary><ul>${run.artifactWarnings.map(warning => `<li>${escape(warning)}</li>`).join('')}</ul></details>` : ''}${run.error ? `<p class="error">${escape(run.error)}</p>` : ''}<div class="actions"><button class="text-button" data-action="run" data-id="${run.id}">Open full run record</button>${result ? `<a class="text-button" href="/api/runs/${run.id}/output" download>Download text output</a>` : ''}</div></article>`;
-  }
   async function reviewDialog(ticketId) {
     const feedback =
       state.dialog?.kind === 'deliverable-review' && state.dialog.key === ticketId
@@ -116,7 +113,6 @@ export function createWorkflowUI({
       run =>
         ['execute', 'verification'].includes(run.type) && run.ticketId === ticketId && run.revision !== ticket.revision
     );
-    const latestByPhase = new Map(runs.map(run => [run.phaseId, run.id]));
     const completed = ticket.phases.filter(phase => phase.status === 'completed');
     const restartPhase = completed.find(p => /^build$/i.test(p.name.trim())) ?? completed[0];
     const active = runs.some(run => run.status === 'running');
@@ -132,25 +128,25 @@ export function createWorkflowUI({
       'deliverable-review',
       ticketId,
       `Review: ${ticket.title}`,
-      `<div id="review-stale" class="notice" hidden>This ticket changed since this review opened. <button class="text-button" data-action="review" data-id="${ticketId}">Refresh review</button></div><section class="review-criteria"><h2>What you’re accepting</h2><p class="hint">${escape(project.name)} · Revision ${ticket.revision} · ${escape(ticket.status.replaceAll('_', ' '))}</p><details><summary>Requirements</summary><p class="prewrap">${escape(ticket.requirements || 'No requirements recorded.')}</p></details><h3>Acceptance criteria</h3><p class="prewrap">${escape(ticket.acceptance || 'No acceptance criteria recorded.')}</p></section><section><h2>Outputs for this revision</h2>${runs.length ? runs.map(run => runOutput(run, latestByPhase.get(run.phaseId) === run.id)).join('') : '<p class="hint">No AI runs for this revision. Review the manual completion evidence below.</p>'}${ticket.phases
-        .filter(phase => phase.evidence)
-        .map(
-          phase =>
-            `<details><summary>${escape(phase.name)} · completion evidence</summary><p class="prewrap">${escape(phase.evidence)}</p></details>`
-        )
-        .join(
-          ''
-        )}</section><section id="artifact-preview" hidden><h2 id="artifact-preview-title" tabindex="-1">Saved file preview</h2><p id="artifact-preview-status" role="status"></p><div id="artifact-preview-content"></div></section>${checkScreenshots(ticket)}${screenshots(ticket, { review: true })}<section><h2>Your review</h2>${waitingReview ? '<p class="notice">Resolve Peyton’s decision assessment in Questions & Decisions before accepting or reopening deliverables.</p>' : ''}${active ? '<p class="notice">A run is active. Wait for it to finish or cancel it before recording a decision.</p>' : ''}${!canAccept && ticket.status !== 'done' ? '<p class="hint">Acceptance is available after every phase is complete and the ticket is in Review.</p>' : ''}${ticket.status === 'done' ? '<p class="notice">This ticket is accepted. You can reopen a completed phase by requesting changes.</p>' : ''}<form id="deliverable-review-form" action="/api/tickets/${ticketId}/review" method="post"><div class="field"><label for="review-feedback">Feedback · required when requesting changes</label><textarea id="review-feedback" name="feedback" rows="4" maxlength="10000">${escape(feedback)}</textarea></div><p id="review-restart-help" class="hint">Requesting changes saves your feedback and queues ${escape(restartPhase?.name || 'the completed phase')} using saved assignments and project access; the later phases reopen too. Spending approvals, global pause and genuine blockers still apply. Final acceptance remains yours.</p><details><summary>Choose a different restart phase</summary><div class="field"><label for="review-phase">Restart from</label><select id="review-phase" name="phaseId" ${completed.length ? '' : 'disabled'}>${completed.map(phase => `<option value="${phase.id}" ${phase.id === restartPhase?.id ? 'selected' : ''}>${escape(phase.name)}</option>`).join('')}</select><p class="hint">That phase and every later phase become pending. Your feedback goes directly to the next worker.</p></div></details><div class="actions"><button class="button primary" type="submit" name="decision" value="accept" ${canAccept ? '' : 'disabled'}>Accept deliverables</button><button class="button" id="review-restart-button" type="submit" name="decision" value="request_changes" ${canRequest ? '' : 'disabled'}>Request changes & restart ${escape(restartPhase?.name || 'work')}</button><button class="text-button" type="button" data-action="ticket" data-id="${ticketId}">Back to ticket</button></div></form></section>${
-        ticket.reviews?.length
-          ? `<section><h2>Review history</h2>${ticket.reviews
-              .toReversed()
-              .map(
-                review =>
-                  `<article class="review-history"><strong>${review.decision === 'accept' ? 'Accepted' : 'Changes requested'} · revision ${review.revision}</strong><p class="hint">${escape(date(review.at))}</p><p class="prewrap">${escape(review.feedback || 'No additional feedback.')}</p>${review.screenshotIds?.length ? `<div class="screenshot-history">${review.screenshotIds.map((id, index) => `<a href="/api/tickets/${ticket.id}/screenshots/${id}" target="_blank" rel="noopener">Screenshot ${index + 1} from this review</a>`).join(' ')}</div>` : ''}</article>`
-              )
-              .join('')}</section>`
-          : ''
-      }${older.length ? `<section><details><summary>Outputs from older requirements (${older.length} runs)</summary>${older.map(run => runOutput(run, false)).join('')}</details></section>` : ''}`,
+      String(
+        reviewView({
+          ticket,
+          project,
+          runs,
+          older,
+          feedback,
+          waitingReview,
+          active,
+          canAccept,
+          canRequest,
+          restartPhase,
+          completed,
+          checkScreenshots,
+          screenshots,
+          providerName,
+          date
+        })
+      ),
       'DELIVERABLE REVIEW'
     );
     state.dialog.reviewRevision = ticket.revision;

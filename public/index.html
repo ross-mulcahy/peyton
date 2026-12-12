@@ -8,12 +8,12 @@
       name="description"
       content="Peyton is your local workspace for projects, focused AI work, and decisions that stay with the ticket."
     />
-    <title>Peyton · Your work, in motion</title>
+    <title>Peyton</title>
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <a class="skip-link" href="#page-title">Skip to board</a>
+    <a class="skip-link" href="#page-title">Skip to content</a>
     <div class="app-shell">
       <aside class="sidebar" aria-label="Workspace navigation">
         <a class="brand" href="/" aria-label="Peyton home"
@@ -35,7 +35,6 @@
         </details>
         <div class="sidebar-footer">
           <div class="local-indicator"><span aria-hidden="true"></span> Stored on this Mac</div>
-          <p>One place for the work.<br />Room for your own thinking.</p>
           <span class="version" id="build-version">Peyton</span>
         </div>
       </aside>
@@ -45,14 +44,11 @@
           <div class="topbar-right">
             <button class="button capture-topbar" data-action="capture">+ Capture idea</button
             ><button class="text-button" data-action="connections">
-              Connections <span id="connection-count"></span></button
-            ><span class="avatar" aria-label="Your local profile">You</span>
+              Connections <span id="connection-count"></span>
+            </button>
           </div>
         </header>
         <main id="main"><p class="loading">Opening your workspace…</p></main>
-        <footer class="page-footer">
-          <span>Private by default. Deliberate by design.</span><span>You approve changes before work proceeds.</span>
-        </footer>
       </div>
     </div>
     <dialog id="modal" aria-labelledby="dialog-title"></dialog>

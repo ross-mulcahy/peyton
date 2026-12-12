@@ -8,9 +8,9 @@ merges, installation and owner acceptance are separate events.
 
 | State | Evidence | Current result |
 | --- | --- | --- |
-| Merged | GitHub main `dac9667`, PR #65 merged; package version 0.46.0 | Confirmed |
-| Installed | Native Info.plist, window title and live `/api/build`: patch candidate 0.46.1, Build 134 | Confirmed; unmerged candidate |
-| Verified | Final patch: 394 tests, 29 offline evaluations, signature/native smoke, installed screenshot UI and isolated boundary checks | Screenshot correction verified; account and owner acceptance gaps remain |
+| Merged | GitHub main `7d67507`, PR #67 merged; package version 0.46.1, Build 134 | Confirmed; UI cleanup awaits its release PR |
+| Installed | Native Info.plist, window title and live `/api/build`: patch candidate 0.46.2, Build 138 | Confirmed; unmerged candidate |
+| Verified | UI cleanup: 396 tests, 29 offline evaluations, signature/native smoke, isolated browser checks and installed native screens | UI cleanup verified; account and owner acceptance gaps remain |
 | Accepted | No stabilization acceptance has been given | Owner action required |
 
 Baseline main runtime SHA-256:
@@ -18,8 +18,8 @@ Baseline main runtime SHA-256:
 The baseline installation matched main. The later screenshot correction and
 publisher fix are installed as candidate 0.46.1, Build 134, with runtime SHA-256
 `bc77416222aae6feb91b6872826f7302c4ce0c4f020c14171c9b63f188aa770d`.
-Its bundle source was independently fingerprinted. Main remains at 0.46.0 until
-the owner merges the release PR. The app does not expose a Git commit through its
+Its bundle source was independently fingerprinted. The owner authorized merging PR #67; main now contains that correction at
+`7d67507`. The app does not expose a Git commit through its
 API. Neither correction changes workers, prompts, model defaults or project
 permissions.
 
@@ -216,3 +216,55 @@ Dispatch was restored without reapproving plans or restarting genuine owner wait
 Detailed evidence: `.cache/stabilization/screenshot-browser-qa.json`,
 `screenshot-bundle-verification.json` and
 `screenshot-recovery/post-install-verification.json`. Acceptance remains pending.
+
+
+## UI density correction
+
+Owner requested review and simplification of the existing UI. This is a patch
+release (0.46.2), not version 0.47 feature development. No worker prompt, model,
+permission, approval or acceptance policy changed. Modern Web Guidance informed
+native disclosures and removal of competing banners.
+
+- [x] Remove decorative slogans and large summary tiles from the board; move
+      project context and imported plans into a closed disclosure. Keep current
+      planning actions visible. Compact autopilot status, cards and navigation.
+- [x] Lead tickets with the next action. Keep questions and approval controls
+      reachable; put working-copy paths/reset, completed progress, run history,
+      attachments and execution settings under History, files & settings.
+      Reset old section-open preferences once into the compact layout, then
+      preserve the owner's new choices. Nested action shortcuts open their parents.
+- [x] Review current worker and automated check attempts separately, newest first,
+      retaining failed attempts. Collapse earlier attempts, files and review history.
+      Acceptance criteria and decision gates remain explicit. Long reports keep
+      their complete text in disclosures; evidence and artifacts remain saved.
+- [x] Keep current queue entries before closed completed/cancelled history.
+      Show twenty newest updates; older updates and alert setup are disclosed.
+      Full messages remain available. File Allow retains the full path and limits.
+- [x] Isolated browser checks: board, question/permission tickets, deliverable review,
+      queue and updates. Enter toggles disclosures; nested phase shortcuts work;
+      typed answers survive resizing and typed review feedback survives polling.
+      At 390 px the dialog's client/scroll widths both equal 350 px, with Properties
+      following the main content. Latest two fixture attempts are visible and ten
+      earlier attempts closed. Pending file permission remained unapplied.
+- [x] Validate 396 tests, zero skips, and 29 offline contract replays, zero model calls;
+      verify bundled runtime fingerprint, deep strict signature and isolated native
+      WebKit smoke before replacing the real application.
+- [x] Validate a fresh 88,150,513-byte portable backup. Clone the stopped workspace,
+      check SQLite integrity, and retain the prior application. Install candidate
+      0.46.2, Build 138. All four projects, 44 tickets, 274 runs, four captures and
+      four Trash records compare identically across the restart. Private configuration
+      hashes and the configured data directory are unchanged; optional `.env`
+      remains absent, as before. Restore only prior global dispatch intent.
+- [x] Installed native checks show compact board/ticket/review, current queue with
+      twenty entries and closed history of 34, twenty recent updates with older
+      history closed, and unchanged owner actions in To do. The reported ticket
+      still shows no ticket-specific screenshots and ten closed general screenshots.
+- [ ] Owner review, merge and acceptance of this UI patch. No owner ticket was
+      authorized, accepted or reopened during this verification. The milestone
+      remains unaccepted; version 0.47, host experiments and ticket stacking stay paused.
+
+UI runtime SHA-256:
+`78a5a0c0e476357f1f3fe223fafe0a0e9ce315cf639d84689c4fc490add45ae9`.
+Local evidence is ignored under `.cache/stabilization/`: `ui-final-validate.log`,
+`ui-final-static.log`, `ui-bundle-verification.json`, `ui-native-smoke.log`,
+`ui-browser-qa.json` and `ui-recovery/post-install-verification.json`.
