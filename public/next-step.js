@@ -69,7 +69,11 @@ export function nextStep(ticket, data) {
 
 const priorityRank = { high: 0, medium: 1, low: 2 };
 
-/** Every step only the owner can take, most unblocking first. */
+/**
+ * Every step only the owner can take, most unblocking first.
+ * @param {any} data
+ * @param {{ workspace?: string, projectId?: string }} [scope]
+ */
 export function todoList(data, { workspace, projectId } = {}) {
   return (data.tickets ?? [])
     .filter(
