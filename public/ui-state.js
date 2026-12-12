@@ -380,7 +380,7 @@ export function decisionAction(ticket, proposal) {
       },
       revise: {
         label: 'Approve revised scope',
-        next: 'Save the displayed revision and reset its phase progress. Work will not start automatically.',
+        next: 'Save the displayed revision and reset its phase progress. A queued ticket continues with the revised plan; otherwise work will not start automatically.',
         waiting: 'Review the scope changes below'
       },
       follow_up: {
