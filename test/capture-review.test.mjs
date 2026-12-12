@@ -11,6 +11,7 @@ import { createApp } from '../server.mjs';
 import { createStore } from '../lib/store.mjs';
 
 const exec = promisify(execFile);
+const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44]);
 const completed = {
   outcome: 'completed',
   summary: 'Completed with evidence',
@@ -238,6 +239,7 @@ test('file snapshots and diffs belong to the run, exclude existing dirty changes
   const f = await fixture(t, async ({ onEvent }) => {
     await writeFile(join(repo, 'message.txt'), 'after the worker\n');
     await writeFile(join(repo, 'new.md'), '# A saved deliverable\n');
+    await writeFile(join(repo, 'shot.png'), png);
     await rm(join(repo, 'deleted.txt'));
     await writeFile(join(repo, '.env'), 'SECRET_CHANGED');
     await symlink(join(f.directory, 'outside.txt'), join(repo, 'linked.txt'));
@@ -249,6 +251,7 @@ test('file snapshots and diffs belong to the run, exclude existing dirty changes
         { path: './message.txt' },
         { path: join(await realpath(repo), 'message.txt') },
         { path: 'new.md' },
+        { path: 'shot.png' },
         { path: '.env' },
         { path: '../outside.txt' },
         { path: 'linked.txt' }
@@ -311,6 +314,15 @@ test('file snapshots and diffs belong to the run, exclude existing dirty changes
   const download = await fetch(`${f.url}/api/runs/${run.id}/artifacts/${file.id}/download`);
   assert.match(download.headers.get('content-disposition'), /attachment/);
   assert.equal(await download.text(), 'after the worker\n');
+  const shot = run.artifacts.find(a => a.path === 'shot.png');
+  assert.equal(shot.media, 'image');
+  const inline = await fetch(`${f.url}/api/runs/${run.id}/artifacts/${shot.id}/image`);
+  assert.equal(inline.headers.get('content-type'), 'image/png');
+  assert.equal(inline.headers.get('content-disposition'), null);
+  assert.deepEqual(Buffer.from(await inline.arrayBuffer()), png);
+  const notImage = await fetch(`${f.url}/api/runs/${run.id}/artifacts/${file.id}/image`);
+  assert.equal(notImage.status, 404);
+  assert.match(notImage.headers.get('content-type'), /application\/json/);
   const output = await fetch(`${f.url}/api/runs/${run.id}/output`);
   assert.match(await output.text(), /message.txt updated/);
   const saved = (await f.request('/api/backups', {})).data;
