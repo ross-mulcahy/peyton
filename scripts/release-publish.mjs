@@ -19,6 +19,12 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const top = new Set([
   '.env.example',
   '.gitignore',
+  // Reviewed, plaintext repository tooling; unknown root dotfiles stay refused.
+  '.git-blame-ignore-revs',
+  '.prettierignore',
+  '.prettierrc.json',
+  'eslint.config.mjs',
+  'tsconfig.json',
   'AGENTS.md',
   'README.md',
   'LICENSE',

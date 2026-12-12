@@ -482,3 +482,13 @@ Workspace backups include active and removed screenshot files with checksum and 
 Maintainers finish each Peyton update with `npm run release:publish` from the source checkout, leaving changes unstaged. The command verifies the approved repository/branch and write access, generates matching build metadata, runs `npm run validate`, packages and signature-checks the native app, runs it against a fresh synthetic SQLite/WebKit fixture, compares current and historical source against local credential values, scans history and staged source with Gitleaks, then commits to a new `release/…` branch, pushes it and opens a pull request against main. Merge the pull request once the macOS Validate check passes, then `git pull --ff-only` on main. Documentation-only changes skip validation and packaging but keep every other gate. No AI call, real workspace test, live app installation, merge, force push or paid fallback is part of publishing.
 
 GitHub CLI authentication and Gitleaks are prerequisites. Use Gitleaks on PATH, `.cache/tools/gitleaks`, or `GITLEAKS_BIN`. A missing scanner, failed gate, wrong remote/branch, unexpected or binary file, pre-staged work, concurrent source change or remote divergence stops publication. Inspect the ignored `.cache/releases/` report/logs, fix the issue and rerun. A push failure leaves the checked commit on its release branch; rerun the command from that branch to retry. Do not rewrite history. New file types require explicit source-policy review, not a skip-scanning option. Native installation still uses an idle-state check, recovery backup and history comparison afterward.
+
+### Ticket screenshot relevance
+
+**What Peyton saw** shows images inline only for the current ticket revision and
+checks explicitly scoped to that single ticket in the saved test plan. Shared app
+smoke tests often capture other features. Their images stay under the closed
+**General app check screenshots** disclosure and do not establish the ticket's
+acceptance criteria. If no ticket-specific screenshots were recorded, Peyton says
+so. Screenshots from earlier revisions remain available in Run history. No saved
+images are deleted or reclassified by guessing from filenames or ticket wording.
