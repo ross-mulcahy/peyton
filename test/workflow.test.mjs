@@ -215,7 +215,7 @@ test('CSRF, cross-origin requests, hostile hosts, traversal, and invalid data ar
   assert.ok(!JSON.stringify(f.app.store.get('runs', run.id).context).includes(privateProject.brief));
 });
 
-test('invalid worker output fails without completing a phase, with no automatic retry', async t => {
+test('invalid worker output fails without completing a phase after one corrected attempt', async t => {
   let calls = 0;
   const f = await fixture(t, async () => {
     calls++;
@@ -226,7 +226,7 @@ test('invalid worker output fails without completing a phase, with no automatic 
   const result = await f.wait(run.id);
   assert.equal(result.run.status, 'failed');
   assert.equal(result.state.tickets[0].phases[0].status, 'pending');
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 
 test('restart marks unfinished runs interrupted without retrying', async () => {
