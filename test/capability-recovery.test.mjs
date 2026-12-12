@@ -19,7 +19,17 @@ async function until(fn, ms = 30000) {
   }
   throw Error('Recovery timeout');
 }
-async function fixture(t, { pass = true, repeat = false, workerBlocker = blocker } = {}) {
+async function fixture(
+  t,
+  {
+    pass = true,
+    repeat = false,
+    workerBlocker = blocker,
+    isolation,
+    folderAccess = 'read-write',
+    editCopy = false
+  } = {}
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-recovery-')));
   await writeFile(join(root, 'App.swift'), '// synthetic production source');
   let calls = 0,
@@ -33,6 +43,7 @@ async function fixture(t, { pass = true, repeat = false, workerBlocker = blocker
     workers: {
       codex: async input => {
         calls++;
+        if (editCopy && calls === 1) await writeFile(join(input.directory, 'App.swift'), '// changed by the worker');
         prompt = input.prompt;
         prompts.push(input.prompt);
         return calls === 1 || repeat
@@ -92,7 +103,8 @@ async function fixture(t, { pass = true, repeat = false, workerBlocker = blocker
     name: 'Isolated recovery fixture',
     workspace: 'personal',
     path: root,
-    folderAccess: 'read-write',
+    folderAccess,
+    ...(isolation ? { isolation } : {}),
     testProfile: {
       version: 1,
       enabled: true,
@@ -217,4 +229,33 @@ test('only Peyton-owned blockers that its own check run can clear start recovery
   assert.equal(ask('external_dependency', "Waiting for Peyton's checks on the new build."), true);
   assert.equal(ask('external_dependency', 'Waiting for the sandbox fix to merge.'), false);
   assert.equal(ask('missing_request', 'Peyton must run native smoke.', 'owner'), false);
+});
+
+test('recovery keys on the ticket’s own working copy, so it still runs after the worker edits that copy', async t => {
+  const f = await fixture(t, { isolation: 'ticket', editCopy: true });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await until(() => f.app.store.get('queue', job.id).status === 'completed');
+  assert.equal(f.local, 1);
+  assert.equal(f.app.store.get('tickets', f.ticket.id).capabilityRecoveryAttempts[0].status, 'passed');
+});
+test('a recovery Peyton cannot start is explained on the queue entry and does not stall decision reviews', async t => {
+  const f = await fixture(t, { folderAccess: 'read-only' });
+  const job = await f.post('/api/queue', { ticketId: f.ticket.id, mode: 'continue' });
+  await until(() => /^Peyton could not run its own checks/.test(f.app.store.get('queue', job.id).reason ?? ''));
+  const entry = f.app.store.get('queue', job.id);
+  assert.equal(entry.status, 'paused');
+  assert.equal(entry.waitingOn, 'owner');
+  assert.match(entry.reason, /read\/write access/);
+  assert.equal(f.local, 0);
+  // The pump goes on to later work: a pending decision review on another ticket starts.
+  const other = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Another ticket',
+    requirements: 'r',
+    acceptance: 'a',
+    phases: ['Build'],
+    provider: 'codex'
+  });
+  await f.post(`/api/tickets/${other.id}/notes`, { text: 'Please reconsider the approach.' });
+  await until(() => f.app.store.all('runs').some(run => run.type === 'decision' && run.ticketId === other.id));
 });

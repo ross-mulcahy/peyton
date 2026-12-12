@@ -414,16 +414,22 @@ test('removing a running entry cancels it and lets another queued task proceed',
   assert.equal(s.tickets.find(t => t.id === held.id).phases[0].status, 'pending');
 });
 
-test('server restart pauses queued work and clears approvals without replaying it', async t => {
+test('server restart keeps never-started work in line, pauses running work and clears approvals', async t => {
   const f = await fixture(t);
   await f.request('/api/queue/settings', { paused: true });
-  const ticket = await f.ticket();
+  const ticket = await f.ticket(),
+    other = await f.ticket({ title: 'Was running' });
   const job = (await f.request('/api/queue', { ticketId: ticket.id, mode: 'continue' })).data;
+  const running = (await f.request('/api/queue', { ticketId: other.id, mode: 'continue' })).data;
+  f.app.store.put('queue', { ...f.app.store.get('queue', job.id), approval: { usd: 0.01 } });
+  f.app.store.put('queue', { ...f.app.store.get('queue', running.id), status: 'running', activeRunId: 'gone' });
   const { createStore } = await import('../lib/store.mjs');
   const disk = createStore(f.dir);
-  assert.equal(disk.get('queue', job.id).status, 'paused');
+  assert.equal(disk.get('queue', job.id).status, 'queued');
   assert.equal(disk.get('queue', job.id).approval, null);
-  assert.match(disk.get('queue', job.id).reason, /restarted/);
+  assert.doesNotMatch(disk.get('queue', job.id).reason ?? '', /restarted/);
+  assert.equal(disk.get('queue', running.id).status, 'paused');
+  assert.match(disk.get('queue', running.id).reason, /restarted/);
   disk.close();
   assert.equal((await f.state()).runs.length, 0);
 });
