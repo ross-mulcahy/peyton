@@ -8,6 +8,8 @@ export function createSigningUI({ state, api, refresh, notify, projectDialog }) 
   const active = project =>
     project.signing?.status === 'approved' && project.signing.projectPath === (project.path || '');
 
+  // The app the native checks launch, e.g. build/MyApp.app/Contents/MacOS/MyApp, is almost always the one to sign.
+  const suggestedBundle = project => /^(.*?\.app)\//.exec(project.testProfile?.native?.executable ?? '')?.[1] ?? '';
   function markup(project) {
     const signing = project.signing;
     const busy = Boolean(state.data.active);
@@ -33,10 +35,12 @@ export function createSigningUI({ state, api, refresh, notify, projectDialog }) 
                     <option value="">Load identities first</option>
                   </select>
                   <button type="button" class="button" data-action="signing-identities" data-id="${project.id}">Load from keychain</button>
+                  <div id="signing-unusable" role="status"></div>
                 </div>
                 <div class="field">
                   <label for="signing-bundle">App bundle (project-relative, required)</label>
-                  <input id="signing-bundle" name="bundle" required maxlength="500" placeholder="build/MyApp.app" spellcheck="false" autocapitalize="none">
+                  <input id="signing-bundle" name="bundle" required maxlength="500" placeholder="build/MyApp.app" value="${suggestedBundle(project)}" spellcheck="false" autocapitalize="none" aria-describedby="signing-bundle-help">
+                  <p class="hint" id="signing-bundle-help">${suggestedBundle(project) ? 'Filled in from the app your checks launch. Change it if you sign a different bundle.' : 'The .app your build produces, relative to the project folder.'}</p>
                 </div>
                 <div class="field">
                   <label for="signing-entitlements">Entitlements file (optional)</label>
@@ -52,7 +56,12 @@ export function createSigningUI({ state, api, refresh, notify, projectDialog }) 
 
   async function handleAction(action, key) {
     if (action === 'signing-identities') {
-      const { identities } = await api('/api/signing/identities', undefined, 'GET');
+      const { identities, unusable = [] } = await api('/api/signing/identities', undefined, 'GET');
+      document.getElementById('signing-unusable').innerHTML = String(
+        unusable.length
+          ? html`<div class="notice"><p><strong>Found in your keychain but macOS won’t sign with ${unusable.length === 1 ? 'it' : 'them'}:</strong></p><ul>${unusable.map(item => html`<li><strong>${item.name}</strong>: ${item.reason}</li>`)}</ul><p class="hint">Fix it, then Load from keychain again.</p></div>`
+          : ''
+      );
       const select = document.getElementById('signing-identity');
       select.innerHTML = String(
         identities.length

@@ -8,6 +8,7 @@ import {
   riskyEntitlements,
   activeSigning,
   listIdentities,
+  listUnusableIdentities,
   selfSignedCodeSigning
 } from '../lib/code-signing.mjs';
 import { runVerification } from '../lib/verification.mjs';
@@ -309,4 +310,21 @@ test('an approved self-signed identity signs too, and must still be the same kin
   const { report } = await run({ ...local, identityKind: 'apple-development' });
   assert.equal(report.passed, false);
   assert.match(report.checks.find(c => c.kind === 'code-signing').error, /no longer in your keychain/);
+});
+
+test('Apple Development identities macOS will not sign with are listed with the reason and the fix', async () => {
+  const untrusted = 'C'.repeat(40),
+    expired = 'D'.repeat(40);
+  const all = `${allIdentities}\n  5) ${untrusted} "Apple Development: New Cert (TEAM123456)" (CSSMERR_TP_NOT_TRUSTED)\n  6) ${expired} "Apple Development: Old Cert (TEAM123456)" (CSSMERR_TP_CERT_EXPIRED)`;
+  const exec = async (_file, args) => ({ code: 0, output: args.includes('-v') ? identities : all });
+  const unusable = await listUnusableIdentities({ exec });
+  assert.deepEqual(
+    unusable.map(item => [item.name, item.status]),
+    [
+      ['Apple Development: New Cert (TEAM123456)', 'CSSMERR_TP_NOT_TRUSTED'],
+      ['Apple Development: Old Cert (TEAM123456)', 'CSSMERR_TP_CERT_EXPIRED']
+    ]
+  );
+  assert.match(unusable[0].reason, /WWDR G3 intermediate/);
+  assert.match(unusable[1].reason, /expired/);
 });
