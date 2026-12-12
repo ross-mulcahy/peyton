@@ -8,6 +8,7 @@ import {
   livePlanOf
 } from '/ui-state.js';
 import { reworkPlan, reworkPlanMarkup } from '/rework-plan.js';
+import { unblockedBy } from '/next-step.js';
 import { guidanceMarkup } from '/ticket-guidance.js';
 import { reviseButton } from '/ticket-revise.js';
 export const unresolved = ticket =>
@@ -189,8 +190,15 @@ export function createTicketControls({
     const result = run.result;
     return `<p><strong>${escape(runOutcome(run))}</strong> · This is a run result, not final ticket acceptance.</p><p class="hint">Evidence source: ${run.report ? 'automated verification report' : 'worker report; see the report for observed and simulated checks'}. ${run.revision !== ticket.revision ? 'This report belongs to an earlier ticket revision.' : 'The current ticket status is shown above.'}</p><p class="hint">${escape(run.phaseName)} · ${escape(new Date(run.endedAt || run.startedAt).toLocaleString())}</p><p class="prewrap result-summary">${escape(run.error || result?.summary || 'No structured output was returned.')}</p>${result?.deliverables?.length ? `<details><summary>Deliverables (${result.deliverables.length})</summary><ul>${result.deliverables.map(item => `<li class="prewrap">${escape(item)}</li>`).join('')}</ul></details>` : ''}${run.artifacts?.length ? `<p class="hint">${run.artifacts.length} saved files available in deliverable review.</p>` : ''}<div class="actions"><button class="button" type="button" data-action="review" data-id="${ticket.id}">Review deliverables</button><button class="text-button" type="button" data-action="run" data-id="${run.id}">View run details</button></div>`;
   }
+  function statusFacts(ticket) {
+    return { ...ticketStatusSummary(ticket, state.data), unblocks: unblockedBy(ticket, state.data.tickets).length };
+  }
   function statusMarkup(summary) {
-    return `<h2>${escape(summary.headline)}</h2><dl class="ticket-status-facts"><div><dt>Done</dt><dd>${escape(summary.completed.join(' · ') || 'No phases completed yet.')}</dd></div><div><dt>Still pending</dt><dd>${escape(summary.remaining.join(' · ') || 'Nothing.')}</dd></div><div><dt>Who acts next</dt><dd>${escape(summary.owner)}</dd></div><div><dt>Next step</dt><dd>${escape(summary.next)}</dd></div></dl>`;
+    const yours = summary.owner === 'You',
+      unblocks = summary.unblocks
+        ? ` · Unblocks ${summary.unblocks} other ticket${summary.unblocks === 1 ? '' : 's'}`
+        : '';
+    return `<h2>${yours ? 'What you need to do' : summary.owner === 'Nobody' ? 'Nothing left to do' : 'Nothing for you right now'}</h2><p class="next-step-lead">${yours || summary.owner === 'Nobody' ? '' : `${escape(summary.owner)} acts next. `}${escape(summary.next)}</p><p class="hint">${escape(summary.headline)}${escape(unblocks)}</p><details class="next-step-details"><summary>Progress & details</summary><dl class="ticket-status-facts"><div><dt>Done</dt><dd>${escape(summary.completed.join(' · ') || 'No phases completed yet.')}</dd></div><div><dt>Still pending</dt><dd>${escape(summary.remaining.join(' · ') || 'Nothing.')}</dd></div>${summary.detail ? `<div><dt>Peyton’s exact words</dt><dd class="prewrap">${escape(summary.detail)}</dd></div>` : ''}</dl></details>`;
   }
   function actionMarkup(ticket) {
     const action = primaryAction(ticket, state.data);
@@ -201,7 +209,7 @@ export function createTicketControls({
       review: 'Ready for review',
       done: 'Done'
     };
-    return `<span class="badge ${ticket.status === 'done' ? '' : 'neutral'}">${names[ticket.status] || escape(ticket.status)}</span><span class="ticket-next-copy">${escape(action.message)}</span><button class="button primary" type="button" data-action="${action.key === 'review' ? 'review' : 'ticket-focus-section'}" data-id="${action.key === 'review' ? ticket.id : action.key}">${escape(action.label)}</button>`;
+    return `<span class="badge ${ticket.status === 'done' ? '' : 'neutral'}">${names[ticket.status] || escape(ticket.status)}</span><button class="button primary" type="button" data-action="${action.key === 'review' ? 'review' : 'ticket-focus-section'}" data-id="${action.key === 'review' ? ticket.id : action.key}">${escape(action.label)}</button>`;
   }
   function propertiesMarkup(ticket) {
     const job = state.data.queue?.find(
@@ -286,7 +294,7 @@ export function createTicketControls({
     summary.className = 'ticket-status-summary';
     summary.setAttribute('role', 'status');
     summary.setAttribute('aria-atomic', 'true');
-    const facts = ticketStatusSummary(ticket, state.data);
+    const facts = statusFacts(ticket);
     summary.innerHTML = statusMarkup(facts);
     state.dialog.statusSummarySignature = JSON.stringify(facts);
     const live = document.createElement('section');
@@ -436,7 +444,7 @@ export function createTicketControls({
       }
       state.dialog.guidanceSignature = guidanceHtml;
     }
-    const facts = ticketStatusSummary(ticket, state.data),
+    const facts = statusFacts(ticket),
       signature = JSON.stringify(facts);
     if (signature !== state.dialog.statusSummarySignature) {
       const summary = $('#ticket-status-summary');

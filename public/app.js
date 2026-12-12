@@ -1,6 +1,7 @@
 import { createScreenshotUI } from './screenshots.js';
 import { createBenchmarkUI } from './benchmarks.js';
-import { recentProjects, rememberProject, recentIds, ticketQueueAttention, ticketNeedsAttention } from '/ui-state.js';
+import { recentProjects, rememberProject, recentIds } from '/ui-state.js';
+import { nextStep, todoList } from '/next-step.js';
 import { createTicketControls, unresolved } from '/ticket-controls.js';
 import { currentProject, pendingIdea, scopedCaptures } from '/capture-scope.js';
 import { providerIssue, runProgress } from '/run-status.js';
@@ -150,8 +151,6 @@ const runName = run =>
   run.type === 'scope'
     ? 'Scope project work'
     : state.data.tickets.find(t => t.id === run.ticketId)?.title || 'Ticket run';
-const queuedAttention = ticket => ticketQueueAttention(ticket, state.data);
-const needsAttention = ticket => ticketNeedsAttention(ticket, state.data, planningUI.blocked(ticket).length > 0);
 const activeTicket = ticket => state.data.runs.some(run => run.ticketId === ticket.id && run.status === 'running');
 const options = (values, selected, names = label) =>
   values
@@ -236,14 +235,14 @@ function renderApp() {
   $('#spaces').innerHTML =
     `<label for="space-select">Space</label><select id="space-select" name="space">${['work', 'personal'].map(space => `<option value="${space}" ${state.workspace === space ? 'selected' : ''}>${space === 'work' ? 'Work' : 'Personal'}</option>`).join('')}</select>`;
   const inboxCount = (data.captures ?? []).filter(c => c.workspace === state.workspace && pendingIdea(c)).length;
-  const needs = data.tickets.filter(t => t.workspace === state.workspace && needsAttention(t)).length;
+  const needs = todoList(data, { workspace: state.workspace }).length;
   const nav = ([value, symbol, title], shared = false) =>
     `<button class="nav-button" data-action="view" data-id="${value}" data-scope="${shared ? 'shared' : 'space'}" ${state.view === value && (shared || !state.projectId) ? 'aria-current="page"' : ''}><span class="nav-symbol" aria-hidden="true">${symbol}</span>${title}${value === 'updates' && data.notifications.some(u => u.workspace === state.workspace && !u.readAt) ? `<span class="nav-count">${data.notifications.filter(u => u.workspace === state.workspace && !u.readAt).length}</span>` : ''}${value === 'inbox' && inboxCount ? `<span class="nav-count">${inboxCount}</span>` : ''}${value === 'attention' && needs ? `<span class="nav-count">${needs}</span>` : ''}</button>`;
   $('#workspace-heading').textContent = `${state.workspace === 'work' ? 'Work' : 'Personal'} workspace`;
   $('#views').innerHTML = [
     ['inbox', '▱', 'Inbox'],
     ['board', '▦', 'Board'],
-    ['attention', '◉', 'Needs me'],
+    ['attention', '◉', 'To do'],
     ['queue', '⇢', 'Queue'],
     ['updates', '◉', 'Updates']
   ]
@@ -306,7 +305,7 @@ function renderApp() {
                         : state.view === 'backups'
                           ? icloudUI.summary() + settingsUI.backupsView()
                           : connectionsView();
-  document.title = `${state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'Needs me' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
+  document.title = `${state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'To do' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
 }
 function heading(title, description, buttons = '', eyebrow = 'YOUR WORK, IN MOTION') {
   return `<div class="page-heading"><div><p class="eyebrow">${escape(eyebrow)}</p><h1 id="page-title" tabindex="-1">${escape(title)}</h1><p>${escape(description)}</p></div><div class="actions">${buttons}</div></div>`;
@@ -355,7 +354,7 @@ function boardView() {
     `<div class="stats">${[
       ['Open tickets', tickets.filter(t => t.status !== 'done').length],
       ['In progress', tickets.filter(t => t.status === 'in_progress').length],
-      ['Needs your input', tickets.filter(needsAttention).length],
+      ['Needs you', tickets.filter(t => t.status !== 'done' && nextStep(t, state.data).needsYou).length],
       ['Completed', tickets.filter(t => t.status === 'done').length]
     ]
       .map(
@@ -384,21 +383,29 @@ function boardView() {
     `<p class="hint">Open a ticket to change its status, answer questions, or run its next phase. Queued phases follow your approved plan and permissions.</p>`
   );
 }
+function cardStatus(ticket) {
+  if (ticket.status === 'done') return '';
+  const step = nextStep(ticket, state.data);
+  if (step.status === 'Not started') return '';
+  const waiting = planningUI.blocked(ticket).length;
+  const text = step.owner === 'ticket' && waiting ? `Waiting for ${waiting} prerequisite(s)` : step.status;
+  return `<span class="condition${step.needsYou ? ' needs-you' : ''}" title="${escape(step.next)}">${escape(text)}</span>`;
+}
 function card(ticket) {
-  return `<li><button class="ticket-card" data-action="ticket" data-id="${escape(ticket.id)}"><span class="ticket-code">${code(ticket)} · ${escape(projectOf(ticket)?.name)}</span><h3>${escape(ticket.title)}</h3>${ticket.status !== 'done' && planningUI.blocked(ticket).length ? `<span class="condition">Waiting for ${planningUI.blocked(ticket).length} prerequisite(s)</span>` : ''}${queuedAttention(ticket) ? '<span class="condition">Queue needs attention</span>' : ''}${ticket.status !== 'done' && ticket.condition ? `<span class="condition">${escape(label(ticket.condition))}</span>` : ''}<span class="card-meta"><span class="provider-badge">${providerName(ticket.provider)}</span><span class="priority ${ticket.priority}">${ticket.priority}</span><span>${ticket.phases.filter(p => p.status === 'completed').length}/${ticket.phases.length}</span></span></button></li>`;
+  return `<li><button class="ticket-card" data-action="ticket" data-id="${escape(ticket.id)}"><span class="ticket-code">${code(ticket)} · ${escape(projectOf(ticket)?.name)}</span><h3>${escape(ticket.title)}</h3>${cardStatus(ticket)}<span class="card-meta"><span class="provider-badge">${providerName(ticket.provider)}</span><span class="priority ${ticket.priority}">${ticket.priority}</span><span>${ticket.phases.filter(p => p.status === 'completed').length}/${ticket.phases.length}</span></span></button></li>`;
 }
 function attentionView() {
-  const tickets = ticketsHere().filter(needsAttention);
+  const rows = todoList(state.data, { workspace: state.workspace, projectId: state.projectId || undefined });
   return (
     heading(
-      'A moment of your attention',
-      'Questions, interrupted work, and deliverables waiting for your review.',
+      'What you need to do',
+      'Only the steps that are waiting on you, with the ones that unblock the most work first.',
       '',
-      'NEEDS ME'
+      'TO DO'
     ) +
-    (tickets.length
-      ? `<div class="row-list">${tickets.map(ticket => `<div class="list-row"><div><span class="badge neutral">${escape(planningUI.blocked(ticket).length ? 'Waiting for prerequisites' : queuedAttention(ticket) ? 'Queue needs attention' : label(ticket.condition || ticket.status))}</span><h2>${escape(ticket.title)}</h2><p>${escape(projectOf(ticket)?.name)} · ${code(ticket)}</p></div><button class="button" data-action="${ticket.status === 'review' ? 'review' : 'ticket'}" data-id="${escape(ticket.id)}">${ticket.status === 'review' ? 'Review deliverables' : 'Open ticket'}</button></div>`).join('')}</div>`
-      : `<div class="empty-state"><h2>Nothing needs you right now.</h2><p>When a worker asks a question or finishes its phases, you’ll find it here.</p><button class="button" data-action="view" data-id="board">Back to board</button></div>`)
+    (rows.length
+      ? `<ol class="row-list todo-list">${rows.map(({ ticket, step }) => `<li class="list-row"><div><span class="badge neutral">${escape(step.status)}${step.unblocks.length ? ` · unblocks ${step.unblocks.length} ticket${step.unblocks.length === 1 ? '' : 's'}` : ''}</span><h2>${escape(ticket.title)}</h2><p>${escape(step.next)}</p><p class="hint">${escape(projectOf(ticket)?.name)} · ${code(ticket)} · ${escape(step.headline)}</p></div><button class="button${rows[0].ticket === ticket ? ' primary' : ''}" data-action="${step.action.key === 'review' ? 'review' : 'ticket'}" data-id="${escape(ticket.id)}">${escape(step.action.key === 'review' ? 'Review deliverables' : step.action.label)}</button></li>`).join('')}</ol>`
+      : `<div class="empty-state"><h2>Nothing needs you right now.</h2><p>When Peyton needs an answer, an approval or your review, it appears here.</p><button class="button" data-action="view" data-id="board">Back to board</button></div>`)
   );
 }
 function runsView() {
