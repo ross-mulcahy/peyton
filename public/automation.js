@@ -2,6 +2,7 @@ import { benchmarkMarkup } from './benchmarks.js';
 import { usageMarkup } from './usage.js';
 import { learningMarkup } from './learning.js';
 import { projectAutonomy } from './autonomy.js';
+import { ownerFileMarkup } from './owner-file.js';
 const usd = value =>
   `$${Number(value ?? 0)
     .toFixed(6)
@@ -148,10 +149,19 @@ export function createAutomationUI({
   }
   function updatesView() {
     const updates = here(state.data.notifications ?? []).toReversed();
+    // The one-click file Allow shows once per ticket, on its newest update.
+    const offered = new Set();
+    const fileAllow = update => {
+      const ticket = update.ticketId && state.data.tickets.find(t => t.id === update.ticketId);
+      if (!ticket || offered.has(ticket.id)) return '';
+      const markup = ownerFileMarkup(ticket, { primary: false });
+      if (markup) offered.add(ticket.id);
+      return markup;
+    };
     const supported = 'Notification' in window && window.isSecureContext;
     const enabled =
       localStorage.getItem('peyton-desktop-alerts') === 'on' && supported && Notification.permission === 'granted';
-    return `<p class="eyebrow">UPDATES</p><h1 id="page-title" tabindex="-1">Know when you’re needed</h1><p>Questions, stopped work, paid approvals, and completed phases stay here until you review them.</p><div class="actions">${supported ? `<button class="button" data-action="desktop-${enabled ? 'disable' : 'enable'}">${enabled ? 'Turn off desktop alerts' : 'Enable desktop alerts'}</button>` : ''}<button class="button" data-action="updates-read">Mark these updates read</button></div><p class="hint">${enabled ? 'Desktop alerts enabled.' : supported ? 'Desktop alerts are off or awaiting browser permission.' : 'This browser or connection does not support desktop notifications.'} Keep a Peyton tab open for desktop alerts. Notifications contain a generic workspace message; ticket details stay in Peyton. Remote browsers may need HTTPS. Missed events remain in this inbox.</p>${updates.length ? `<div class="row-list">${updates.map(update => `<article class="queue-entry"><span class="badge neutral">${update.readAt ? 'Read' : 'Unread'} · ${escape(new Date(update.createdAt).toLocaleString())}</span><h2>${escape(update.title)}</h2><p class="prewrap">${escape(update.message)}</p><button class="button" data-action="open-update" data-id="${update.id}">Open update</button>${!update.readAt ? `<button class="text-button" data-action="update-read" data-id="${update.id}">Mark read</button>` : ''}</article>`).join('')}</div>` : '<div class="empty-state"><h2>No updates yet.</h2><p>Completed work and anything needing your attention will appear here.</p></div>'}`;
+    return `<p class="eyebrow">UPDATES</p><h1 id="page-title" tabindex="-1">Know when you’re needed</h1><p>Questions, stopped work, paid approvals, and completed phases stay here until you review them.</p><div class="actions">${supported ? `<button class="button" data-action="desktop-${enabled ? 'disable' : 'enable'}">${enabled ? 'Turn off desktop alerts' : 'Enable desktop alerts'}</button>` : ''}<button class="button" data-action="updates-read">Mark these updates read</button></div><p class="hint">${enabled ? 'Desktop alerts enabled.' : supported ? 'Desktop alerts are off or awaiting browser permission.' : 'This browser or connection does not support desktop notifications.'} Keep a Peyton tab open for desktop alerts. Notifications contain a generic workspace message; ticket details stay in Peyton. Remote browsers may need HTTPS. Missed events remain in this inbox.</p>${updates.length ? `<div class="row-list">${updates.map(update => `<article class="queue-entry"><span class="badge neutral">${update.readAt ? 'Read' : 'Unread'} · ${escape(new Date(update.createdAt).toLocaleString())}</span><h2>${escape(update.title)}</h2><p class="prewrap">${escape(update.message)}</p>${fileAllow(update)}<button class="button" data-action="open-update" data-id="${update.id}">Open update</button>${!update.readAt ? `<button class="text-button" data-action="update-read" data-id="${update.id}">Mark read</button>` : ''}</article>`).join('')}</div>` : '<div class="empty-state"><h2>No updates yet.</h2><p>Completed work and anything needing your attention will appear here.</p></div>'}`;
   }
   function queueDialog(key) {
     const ticket = state.data.tickets.find(t => t.id === key);
