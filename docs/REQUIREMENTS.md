@@ -84,6 +84,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | EV-05 | Supply the newest three active screenshots as image inputs to Codex, with captions and hashes. DeepSeek receives captions only and is told pixels are unavailable. Keep screenshots ticket-scoped; never send them to Context7 or every project ticket. |
 | EV-06 | Preserve immutable screenshot references in deliverable reviews and old runs. Removal excludes an image from future prompts without erasing historical review evidence. |
 | EV-07 | Preserve evidence when a phase is blocked or failed. A completed worker turn must not be presented as a completed ticket or independently verified claim. |
+| EV-08 | Show screenshots saved by Peyton's own checks (native app smoke, signed-app smoke, browser checks) on the ticket and in deliverable review as "What Peyton saw": newest check run first, at most three runs and twelve images, each named by check and viewport with its pass state and the app build when the smoke report gives one. Images stay run evidence in the data folder (run evidence limit, removed with the run) and are served inline only for raster image types. Screenshots are saved before traces so traces cannot crowd them out. |
 
 ## 6. Project access and verification
 
