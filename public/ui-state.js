@@ -1,4 +1,5 @@
 import { plainReason } from './plain-reason.js';
+import { ownerFileRequest } from './owner-file.js';
 export function recentProjects(projects, workspace, opened = [], limit = 5) {
   const available = projects.filter(project => project.workspace === workspace);
   const ordered = [...new Set(opened)].map(id => available.find(project => project.id === id)).filter(Boolean);
@@ -357,17 +358,24 @@ export function ticketStatusSummary(ticket, data) {
 
 // Concrete action labels and receipts are generated from saved state, not model prose.
 export function decisionAction(ticket, proposal) {
+  const file = proposal?.action === 'authorize' ? ownerFileRequest(proposal.permissionRequest) : null;
   const phase = proposal?.phaseId
     ? ticket.phases.find(p => p.id === proposal.phaseId)
     : ticket.phases.find(p => p.status !== 'completed');
   const name = phase?.name || 'work';
   return (
     {
-      authorize: {
-        label: `Approve access & start ${name}`,
-        next: `Save the permission shown below for this project and queue ${name} using the saved assignments. Later phases follow the saved queue plan.`,
-        waiting: 'Waiting for your permission'
-      },
+      authorize: file
+        ? {
+            label: `Allow Peyton to read ${file.name}`,
+            next: `Save read-only access to this one file (not its folder or any other file) for this project and queue ${name}.`,
+            waiting: 'Waiting for you to allow one file'
+          }
+        : {
+            label: `Approve access & start ${name}`,
+            next: `Save the permission shown below for this project and queue ${name} using the saved assignments. Later phases follow the saved queue plan.`,
+            waiting: 'Waiting for your permission'
+          },
       resume: {
         label: `Approve & continue ${name}`,
         next: `Queue ${name} using the saved assignments and project access.`,

@@ -39,7 +39,8 @@ export function createApp(
     verificationOptions = {},
     benchmarkOptions = {},
     context7Options = {},
-    priceOptions = {}
+    priceOptions = {},
+    ownerFileOptions = {}
   } = /**
    * @type {{
    *   dataDir?: string,
@@ -51,7 +52,8 @@ export function createApp(
    *   verificationOptions?: object,
    *   benchmarkOptions?: object,
    *   context7Options?: object,
-   *   priceOptions?: { fetchImpl?: typeof fetch | null }
+   *   priceOptions?: { fetchImpl?: typeof fetch | null },
+   *   ownerFileOptions?: { home?: string }
    * }}
    */ ({})
 ) {
@@ -91,6 +93,8 @@ export function createApp(
     diagnostics,
     requestContext
   });
+  // One-click owner file grants never reach Peyton's own source or data.
+  app.ownerFileOptions = { ...ownerFileOptions, protectedFolders: [root, dataDir] };
   const { active, backups, hasActive, notifyUpdate } = app;
   Object.assign(app, createRunner(app));
   Object.assign(app, createGuidance(app));

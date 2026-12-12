@@ -1,7 +1,8 @@
 import { createScreenshotUI } from './screenshots.js';
 import { checkScreenshotsMarkup } from './check-screenshots.js';
 import { createBenchmarkUI } from './benchmarks.js';
-import { recentProjects, rememberProject, recentIds } from '/ui-state.js';
+import { recentProjects, rememberProject, recentIds, decisionReceipt } from '/ui-state.js';
+import { ownerFileMarkup, pendingOwnerFile } from '/owner-file.js';
 import { nextStep, todoList } from '/next-step.js';
 import { createAskPeyton } from '/ask-peyton.js';
 import { createTicketControls, unresolved } from '/ticket-controls.js';
@@ -410,9 +411,22 @@ function attentionView() {
       'TO DO'
     ) +
     (rows.length
-      ? `<ol class="row-list todo-list">${rows.map(({ ticket, step }) => `<li class="list-row"><div><span class="badge neutral">${escape(step.status)}${step.unblocks.length ? ` · unblocks ${step.unblocks.length} ticket${step.unblocks.length === 1 ? '' : 's'}` : ''}</span><h2>${escape(ticket.title)}</h2><p>${escape(step.next)}</p><p class="hint">${escape(projectOf(ticket)?.name)} · ${code(ticket)} · ${escape(step.headline)}</p></div><button class="button${rows[0].ticket === ticket ? ' primary' : ''}" data-action="${step.action.key === 'review' ? 'review' : 'ticket'}" data-id="${escape(ticket.id)}">${escape(step.action.key === 'review' ? 'Review deliverables' : step.action.label)}</button></li>`).join('')}</ol>`
+      ? `<ol class="row-list todo-list">${rows.map(({ ticket, step }) => `<li class="list-row"><div><span class="badge neutral">${escape(step.status)}${step.unblocks.length ? ` · unblocks ${step.unblocks.length} ticket${step.unblocks.length === 1 ? '' : 's'}` : ''}</span><h2>${escape(ticket.title)}</h2><p>${escape(step.next)}</p><p class="hint">${escape(projectOf(ticket)?.name)} · ${code(ticket)} · ${escape(step.headline)}</p></div>${step.ownerFile ? `${ownerFileMarkup(ticket, { primary: rows[0].ticket === ticket })}<button class="text-button" data-action="ticket" data-id="${escape(ticket.id)}">Open ticket</button>` : `<button class="button${rows[0].ticket === ticket ? ' primary' : ''}" data-action="${step.action.key === 'review' ? 'review' : 'ticket'}" data-id="${escape(ticket.id)}">${escape(step.action.key === 'review' ? 'Review deliverables' : step.action.label)}</button>`}</li>`).join('')}</ol>`
       : `<div class="empty-state"><h2>Nothing needs you right now.</h2><p>When Peyton needs an answer, an approval or your review, it appears here.</p><button class="button" data-action="view" data-id="board">Back to board</button></div>`)
   );
+}
+// One click from the To do list or Updates: read-only access to the one file the
+// ticket asked for. The server re-checks the file and the request before saving.
+async function allowOwnerFile(ticketId) {
+  const file = pendingOwnerFile(state.data.tickets.find(t => t.id === ticketId));
+  if (!file) return notify('This file request is no longer current.');
+  const result = await api(`/api/tickets/${ticketId}/decision-reviews/${file.reviewId}/resolve`, {
+    resolution: 'approve',
+    reviewId: file.reviewId,
+    ownerFile: file.path
+  });
+  await refresh();
+  notify(decisionReceipt(result.decisionReviews?.find(r => r.id === file.reviewId) ?? {}, state.data));
 }
 function runsView() {
   const runs = state.data.runs
@@ -802,6 +816,7 @@ document.addEventListener('click', async event => {
     else if (action === 'edit-project') projectDialog(key);
     else if (action === 'new-ticket') ticketDialog();
     else if (action === 'ticket') ticketDialog(key);
+    else if (action === 'allow-owner-file') await allowOwnerFile(key);
     else if (action === 'scope') scopeDialog();
     else if (action === 'run') runDialog(key);
     else if (action === 'retry-scope') scopeDialog(state.data.runs.find(r => r.id === key));

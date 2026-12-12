@@ -2,6 +2,7 @@
 // Pure functions over the /api/state snapshot, shared by the browser UI and the
 // server (Ask Peyton builds its summary from the same answers).
 import { ticketStatusSummary, ticketNeedsAttention, primaryAction } from './ui-state.js';
+import { pendingOwnerFile } from './owner-file.js';
 export { plainReason } from './plain-reason.js';
 
 const openTicket = ticket => ticket && ticket.status !== 'done' && !ticket.deletedAt;
@@ -35,7 +36,8 @@ const ownerKind = owner =>
 /**
  * The single next step for a ticket.
  * @returns {{ owner: 'you'|'peyton'|'ticket'|'nobody', status: string, headline: string, next: string,
- *   detail: string, unblocks: string[], action: { key: string, label: string }, needsYou: boolean }}
+ *   detail: string, unblocks: string[], action: { key: string, label: string },
+ *   ownerFile: { path: string, name: string, reviewId: string } | null, needsYou: boolean }}
  */
 export function nextStep(ticket, data) {
   const summary = ticketStatusSummary(ticket, data),
@@ -63,6 +65,7 @@ export function nextStep(ticket, data) {
     detail: summary.detail ?? '',
     unblocks,
     action: { key: action.key, label: action.label },
+    ownerFile: pendingOwnerFile(ticket),
     needsYou: owner === 'you' && !notStarted && ticketNeedsAttention(ticket, data)
   };
 }
