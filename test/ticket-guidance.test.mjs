@@ -387,3 +387,70 @@ test('on-screen acceptance that a configuration check or stand-in could satisfy 
   assert.equal(guidanceMarkup({ ...ticket, acceptance: 'AC1: Unit tests pass.' }, {}), '');
   assert.equal(guidanceMarkup({ ...ticket, status: 'done' }, {}), '');
 });
+
+test('acceptance that expects an exact value nobody has observed is named, not triggered', async () => {
+  const { exactValuesIn, unobservedValues, observedText } = await import('../public/acceptance-evidence.js');
+  const { troubleSignals, guidancePrompt } = await import('../lib/ticket-guidance.mjs');
+  const { isTroubled } = await import('../lib/server/guidance.mjs');
+  const { guidanceMarkup } = await import('../public/ticket-guidance.js');
+  assert.deepEqual(exactValuesIn('AC2: Reading the item fails with errSecInteractionNotAllowed (-25308).'), [
+    'errSecInteractionNotAllowed',
+    '-25308'
+  ]);
+  assert.deepEqual(exactValuesIn('Opening a missing file throws ENOENT; the CLI exits with code 2.'), ['ENOENT', '2']);
+  assert.deepEqual(exactValuesIn('The request is rejected with ERR_INVALID_TOKEN and HTTP status 401.'), [
+    'ERR_INVALID_TOKEN',
+    '401'
+  ]);
+  assert.deepEqual(exactValuesIn('The script exits with code 0.'), [], 'success code 0 is a property');
+  assert.deepEqual(exactValuesIn('Search returns results within 200 ms for 5-10 terms.'), [], 'budgets are not codes');
+  assert.deepEqual(exactValuesIn('Set PEYTON_DATA_DIR to -25308.'), [], 'only failure-type criteria');
+  assert.deepEqual(exactValuesIn('Reads fail without prompting.'), []);
+
+  const ticket = {
+    id: 't',
+    title: 'Keychain reads without prompting',
+    status: 'review',
+    revision: 1,
+    requirements: 'Reads must fail with errSecInteractionNotAllowed when interaction is off.',
+    acceptance:
+      'AC1: The test item is created in a throwaway keychain.\nAC2: Reading it with interaction disabled fails with errSecInteractionNotAllowed.\nAC3: Unit tests pass.',
+    phases: [{ id: 'p', name: 'Build', status: 'completed' }],
+    reviews: []
+  };
+  // The requirements say the same value, but requirements are not an observation.
+  assert.deepEqual(
+    unobservedValues(ticket, observedText(ticket, [])).map(p => [p.label, p.values]),
+    [['AC2', ['errSecInteractionNotAllowed']]]
+  );
+  const signals = troubleSignals(ticket, []);
+  assert.deepEqual(
+    signals.map(s => s.kind),
+    ['unobserved_exact_value']
+  );
+  assert.match(signals[0].text, /AC2 expects an exact value \(“errSecInteractionNotAllowed”\)/);
+  assert.match(signals[0].text, /State the property instead/);
+  assert.equal(isTroubled(signals), false, 'a hint, never an automatic AI call');
+  assert.match(guidancePrompt({ ticket, project: { name: 'P' }, runs: [], signals }), /property-style criterion/);
+  const notice = guidanceMarkup(ticket, { runs: [] });
+  assert.match(notice, /Check how this will be verified/);
+  assert.match(notice, /errSecInteractionNotAllowed/);
+  assert.match(notice, /data-action="guidance-ask"/);
+
+  // Once a run on this ticket shows the value, it is backed; another ticket's run does not count.
+  const seen = {
+    id: 'r',
+    ticketId: 't',
+    type: 'review',
+    review: { criteria: [{ id: 'AC2', status: 'met', evidence: 'security returned errSecInteractionNotAllowed' }] }
+  };
+  assert.deepEqual(troubleSignals(ticket, [seen]), []);
+  assert.equal(guidanceMarkup(ticket, { runs: [seen] }), '');
+  assert.equal(guidanceMarkup(ticket, { runs: [{ ...seen, ticketId: 'other' }] }).includes('exact value'), true);
+  // An owner note counts as an observation too.
+  assert.equal(
+    guidanceMarkup({ ...ticket, notes: [{ text: 'I saw errSecInteractionNotAllowed in Console.' }] }, { runs: [] }),
+    ''
+  );
+  assert.equal(guidanceMarkup({ ...ticket, status: 'done' }, { runs: [] }), '');
+});

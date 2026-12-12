@@ -1,5 +1,11 @@
 import { html } from './html.js';
-import { indirectEvidence, indirectEvidenceText } from './acceptance-evidence.js';
+import {
+  indirectEvidence,
+  indirectEvidenceText,
+  observedText,
+  unobservedValues,
+  unobservedValuesText
+} from './acceptance-evidence.js';
 
 // Ticket guidance panel: why a ticket is struggling, and actions the owner applies with one click. Peyton prepares
 // guidance by itself when a ticket keeps failing, or when the owner asks; it never applies an action by itself.
@@ -36,10 +42,13 @@ function actionBody(action) {
 export function guidanceMarkup(ticket, data) {
   const guidance = ticket?.guidance;
   if (!guidance || guidance.status === 'dismissed') {
-    // No AI call: a plain notice when an on-screen criterion could pass on configuration alone.
-    const gaps = ticket && ticket.status !== 'done' ? indirectEvidence(ticket) : [];
-    return gaps.length
-      ? html`<h2>Check how this will be verified</h2><p>${indirectEvidenceText(gaps)}</p><div class="actions"><button class="button" type="button" data-action="guidance-ask" data-id="${ticket.id}">Get guidance</button></div>`.toString()
+    // No AI call: plain notices when an on-screen criterion could pass on configuration alone, or a criterion
+    // expects an exact value nobody has observed. Get guidance proposes the sharpened criteria to apply.
+    const open = ticket && ticket.status !== 'done';
+    const gaps = open ? indirectEvidence(ticket) : [];
+    const pins = open ? unobservedValues(ticket, observedText(ticket, data?.runs)) : [];
+    return gaps.length || pins.length
+      ? html`<h2>Check how this will be verified</h2>${gaps.length > 0 && html`<p>${indirectEvidenceText(gaps)}</p>`}${pins.length > 0 && html`<p>${unobservedValuesText(pins)}</p>`}<div class="actions"><button class="button" type="button" data-action="guidance-ask" data-id="${ticket.id}">Get guidance</button></div>`.toString()
       : '';
   }
   if (ticket.status === 'done') return '';
