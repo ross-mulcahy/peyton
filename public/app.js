@@ -1,12 +1,13 @@
+import { createWorkspaceViews, pageHeading } from './workspace-views.js';
 import { createScreenshotUI } from './screenshots.js';
 import { checkScreenshotsMarkup } from './check-screenshots.js';
 import { createBenchmarkUI } from './benchmarks.js';
 import { recentProjects, rememberProject, recentIds, decisionReceipt } from '/ui-state.js';
-import { ownerFileMarkup, pendingOwnerFile } from '/owner-file.js';
-import { nextStep, todoList } from '/next-step.js';
+import { pendingOwnerFile } from '/owner-file.js';
+import { todoList } from '/next-step.js';
 import { createAskPeyton } from '/ask-peyton.js';
 import { createTicketControls, unresolved } from '/ticket-controls.js';
-import { currentProject, pendingIdea, scopedCaptures } from '/capture-scope.js';
+import { currentProject, pendingIdea } from '/capture-scope.js';
 import { providerIssue, runProgress } from '/run-status.js';
 import { progressPanel, progressContent } from '/progress.js';
 import { createSettingsUI } from '/settings.js';
@@ -20,7 +21,7 @@ import { createWorkCopyUI } from '/work-copy.js';
 import { createTicketRevise } from '/ticket-revise.js';
 import { createDraftReviewUI } from '/draft-review.js';
 import { createRunRecord } from '/run-record.js';
-import { autonomyField, autopilotBanner } from '/autonomy.js';
+import { autonomyField } from '/autonomy.js';
 
 const $ = selector => document.querySelector(selector);
 const escape = value =>
@@ -314,8 +315,8 @@ function renderApp() {
   document.title = `${state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'To do' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
   askUI.sync();
 }
-function heading(title, description, buttons = '', eyebrow = 'YOUR WORK, IN MOTION') {
-  return `<div class="page-heading"><div><p class="eyebrow">${escape(eyebrow)}</p><h1 id="page-title" tabindex="-1">${escape(title)}</h1><p>${escape(description)}</p></div><div class="actions">${buttons}</div></div>`;
+function heading(title, description, buttons = '') {
+  return String(pageHeading(title, description, buttons));
 }
 function projectsView() {
   return (
@@ -344,77 +345,16 @@ function changeSpace(workspace) {
   state.view = 'board';
   renderApp();
 }
-function boardView() {
-  const tickets = ticketsHere();
-  const filtered = tickets.filter(t =>
-    `${t.title} ${t.requirements} ${projectOf(t)?.name}`.toLowerCase().includes(state.search.toLowerCase())
-  );
-  const projects = projectsHere();
-  const selectedProject = projects.find(p => p.id === state.projectId);
-  const title = selectedProject?.name || `${state.workspace === 'work' ? 'Work' : 'Personal'} board`;
-  return (
-    heading(
-      title,
-      'A little structure. A clear next step. Everything in one place.',
-      `<button class="button" data-action="new-project">New project</button><button class="button primary" data-action="new-ticket">+ New ticket</button>`
-    ) +
-    `<div class="stats">${[
-      ['Open tickets', tickets.filter(t => t.status !== 'done').length],
-      ['In progress', tickets.filter(t => t.status === 'in_progress').length],
-      ['Needs you', tickets.filter(t => t.status !== 'done' && nextStep(t, state.data).needsYou).length],
-      ['Completed', tickets.filter(t => t.status === 'done').length]
-    ]
-      .map(
-        ([name, count]) =>
-          `<div class="stat"><span class="stat-label">${name}</span><span class="stat-value">${count.toString().padStart(2, '0')}</span></div>`
-      )
-      .join('')}</div>` +
-    `<div class="brief-panel"><span class="brief-icon" aria-hidden="true">p</span><div class="brief-copy"><h2>Start with the outcome. Peyton can help with the steps.</h2><p>Turn an idea into focused draft tickets, with requirements and a plan you can review.</p></div><button class="button primary" data-action="scope">Scope with Peyton</button></div>` +
-    (selectedProject
-      ? `<div class="project-banner"><div><h2>Project context</h2><p class="prewrap">${escape(selectedProject.brief || 'Add the goals and conventions Peyton should use when scoping work.')}</p><p>${escape(selectedProject.path || 'No project folder · text work only')}</p><p class="hint">${(selectedProject.decisions ?? []).filter(d => !(selectedProject.decisions ?? []).some(other => other.supersedes === d.id)).length} current project decisions · included in every run</p></div><button class="button" data-action="view" data-id="inbox">Project Inbox (${scopedCaptures(state).filter(pendingIdea).length})</button><button class="text-button" data-action="edit-project" data-id="${escape(selectedProject.id)}">Edit project</button></div>${autopilotBanner(selectedProject, state.data)}`
-      : '') +
-    projectPlanMarkup(selectedProject) +
-    `<div class="toolbar"><div class="board-label"><strong>All tickets</strong><span class="muted">${filtered.length}</span></div><div class="toolbar-controls"><label class="visually-hidden" for="project-filter">Filter by project</label><select id="project-filter"><option value="">All projects</option>${projectOptions(state.projectId)}</select><search class="search-box"><label class="visually-hidden" for="ticket-search">Search tickets</label><input id="ticket-search" type="search" value="${escape(state.search)}" placeholder="Search tickets…" autocomplete="off"></search></div></div>` +
-    (!projects.length
-      ? `<div class="empty-state"><p class="eyebrow">A FRESH START</p><h2>Your next project starts here.</h2><p>Create a project and give Peyton a little context. Then capture your first ticket or ask Peyton to scope an idea.</p><button class="button primary" data-action="new-project">Create your first project</button></div>`
-      : `<div class="board">${['inbox', 'ready', 'in_progress', 'review', 'done']
-          .map(status => {
-            const items = filtered
-              .filter(t => t.status === status)
-              .sort(
-                (a, b) => ({ high: 0, medium: 1, low: 2 })[a.priority] - { high: 0, medium: 1, low: 2 }[b.priority]
-              );
-            return `<section class="column" data-status="${status}"><div class="column-header"><span class="column-dot" aria-hidden="true"></span><h2>${label(status)}</h2><span class="column-count">${items.length}</span></div><ul class="ticket-list" role="list">${items.map(card).join('')}</ul>${items.length ? '' : `<div class="empty-lane">${state.search ? 'No matching tickets' : { inbox: 'Ideas land here', ready: 'Scoped and ready', in_progress: 'One focused run at a time', review: 'Ready for a human look', done: 'Good work, delivered' }[status]}</div>`}${status === 'inbox' ? '<button class="column-add" data-action="new-ticket">+ Add ticket</button>' : ''}</section>`;
-          })
-          .join('')}</div>`) +
-    `<p class="hint">Open a ticket to change its status, answer questions, or run its next phase. Queued phases follow your approved plan and permissions.</p>`
-  );
-}
-function cardStatus(ticket) {
-  if (ticket.status === 'done') return '';
-  const step = nextStep(ticket, state.data);
-  if (step.status === 'Not started') return '';
-  const waiting = planningUI.blocked(ticket).length;
-  const text = step.owner === 'ticket' && waiting ? `Waiting for ${waiting} prerequisite(s)` : step.status;
-  return `<span class="condition${step.needsYou ? ' needs-you' : ''}" title="${escape(step.next)}">${escape(text)}</span>`;
-}
-function card(ticket) {
-  return `<li><button class="ticket-card" data-action="ticket" data-id="${escape(ticket.id)}"><span class="ticket-code">${code(ticket)} · ${escape(projectOf(ticket)?.name)}</span><h3>${escape(ticket.title)}</h3>${cardStatus(ticket)}<span class="card-meta"><span class="provider-badge">${providerName(ticket.provider)}</span><span class="priority ${ticket.priority}">${ticket.priority}</span><span>${ticket.phases.filter(p => p.status === 'completed').length}/${ticket.phases.length}</span></span></button></li>`;
-}
-function attentionView() {
-  const rows = todoList(state.data, { workspace: state.workspace, projectId: state.projectId || undefined });
-  return (
-    heading(
-      'What you need to do',
-      'Only the steps that are waiting on you, with the ones that unblock the most work first.',
-      '',
-      'TO DO'
-    ) +
-    (rows.length
-      ? `<ol class="row-list todo-list">${rows.map(({ ticket, step }) => `<li class="list-row"><div><span class="badge neutral">${escape(step.status)}${step.unblocks.length ? ` · unblocks ${step.unblocks.length} ticket${step.unblocks.length === 1 ? '' : 's'}` : ''}</span><h2>${escape(ticket.title)}</h2><p>${escape(step.next)}</p><p class="hint">${escape(projectOf(ticket)?.name)} · ${code(ticket)} · ${escape(step.headline)}</p></div>${step.ownerFile ? `${ownerFileMarkup(ticket, { primary: rows[0].ticket === ticket })}<button class="text-button" data-action="ticket" data-id="${escape(ticket.id)}">Open ticket</button>` : `<button class="button${rows[0].ticket === ticket ? ' primary' : ''}" data-action="${step.action.key === 'review' ? 'review' : 'ticket'}" data-id="${escape(ticket.id)}">${escape(step.action.key === 'review' ? 'Review deliverables' : step.action.label)}</button>`}</li>`).join('')}</ol>`
-      : `<div class="empty-state"><h2>Nothing needs you right now.</h2><p>When Peyton needs an answer, an approval or your review, it appears here.</p><button class="button" data-action="view" data-id="board">Back to board</button></div>`)
-  );
-}
+const { boardView, attentionView } = createWorkspaceViews({
+  state,
+  ticketsHere,
+  projectsHere,
+  projectOf,
+  code,
+  label,
+  projectOptions,
+  projectPlanMarkup
+});
 // One click from the To do list or Updates: read-only access to the one file the
 // ticket asked for. The server re-checks the file and the request before saving.
 async function allowOwnerFile(ticketId) {

@@ -2086,3 +2086,185 @@
 .ask-panel textarea {
   inline-size: 100%;
 }
+
+/* Keep current work in view; secondary context opens on request. */
+.page-heading {
+  margin-block-end: 1.25rem;
+  align-items: start;
+}
+.page-heading h1 {
+  font-size: clamp(1.4rem, 2.2vw, 1.85rem);
+  letter-spacing: -0.035em;
+}
+.page-heading p:not(.eyebrow) {
+  margin-block-start: 0.4rem;
+}
+.board-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.25rem;
+  margin-block: -0.3rem 1rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.context-disclosure {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-block: 0 1rem;
+  background: white;
+}
+.context-disclosure > summary {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+.context-disclosure[open] > summary {
+  margin-block-end: 0.85rem;
+  color: var(--ink);
+}
+.context-disclosure .project-banner {
+  margin-block: 1rem 0;
+}
+.autopilot-compact {
+  padding: 0.85rem 1rem;
+  margin-block-end: 1rem;
+  border: 1px solid #ccdcd0;
+  border-radius: 8px;
+  background: #edf4ee;
+}
+.autopilot-compact .toolbar {
+  margin-block-end: 0.25rem;
+}
+.autopilot-compact h2 {
+  font-size: 0.9rem;
+}
+.autopilot-compact > details {
+  font-size: 0.85rem;
+}
+.autopilot-compact li + li {
+  margin-block-start: 0.6rem;
+}
+.ticket-card {
+  padding: 0.8rem;
+}
+.ticket-card h3 {
+  line-height: 1.4;
+  margin-block: 0.4rem 0.65rem;
+}
+.card-meta {
+  font-size: 0.72rem;
+  justify-content: space-between;
+}
+.completed-tickets > summary {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-block-end: 0.75rem;
+}
+.section-label {
+  font-size: 0.9rem;
+  margin-block: 1.25rem 0.75rem;
+}
+.queue-entry h2,
+.todo-list h2 {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.queue-entry {
+  padding: 1rem 1.15rem;
+}
+.queue-entry > p {
+  margin-block: 0.5rem;
+}
+.queue-entry > details {
+  margin-block: 0.65rem;
+}
+.queue-entry > details > summary {
+  font-size: 0.82rem;
+}
+.ticket-dialog .ticket-layout {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+.ticket-dialog .ticket-properties {
+  border-inline-start: 0;
+  border-block-start: 1px solid var(--line);
+  padding: 0.8rem 0 0;
+}
+.ticket-dialog .ticket-status-summary {
+  margin-block-end: 0.8rem;
+  padding: 1rem;
+}
+.ticket-dialog .ticket-next-action {
+  padding-block-end: 0.8rem;
+  margin-block-end: 1rem;
+}
+.ticket-dialog .ticket-section {
+  margin-block-end: 0.6rem;
+}
+.ticket-dialog .ticket-screenshots {
+  margin-block: 0.75rem;
+}
+.ticket-dialog .check-screenshots {
+  margin-block: 0.75rem;
+}
+.review-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin-block-end: 1rem;
+  font-size: 0.875rem;
+}
+.review-output {
+  padding-block: 0.85rem;
+}
+.review-output > details {
+  margin-block: 0.6rem;
+}
+#review-evidence,
+#review-decision {
+  scroll-margin-block-start: 1rem;
+}
+@media (min-width: 981px) {
+  .sidebar {
+    position: sticky;
+    inset-block-start: 0;
+    block-size: 100dvh;
+    min-block-size: 0;
+    overflow-y: auto;
+    padding-block: 1.5rem 1rem;
+  }
+  .brand {
+    padding-block-end: 1.5rem;
+  }
+  .sidebar-footer {
+    padding-block-start: 1.5rem;
+  }
+  .topbar {
+    height: 60px;
+    padding-inline: 1.5rem;
+  }
+  main {
+    padding: 1.5rem;
+  }
+}
+@media (max-width: 620px) {
+  .page-heading {
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .toolbar-controls {
+    inline-size: 100%;
+  }
+  .toolbar-controls select,
+  .search-box,
+  .search-box input {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    inline-size: 100%;
+  }
+  .autopilot-compact .toolbar {
+    align-items: start;
+  }
+}

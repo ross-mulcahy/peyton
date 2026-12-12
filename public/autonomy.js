@@ -55,38 +55,12 @@ export function autopilotBanner(project, data) {
   const running = run?.status === 'running';
   const report = run?.report;
   const verified = report?.tickets.filter(ticket => ticket.verified).length ?? 0;
-  return html`<section class="project-banner" aria-labelledby="autopilot-heading">
-      <div>
-        <h2 id="autopilot-heading">Project autopilot</h2>
-        <p>${
-          running
-            ? `Running since ${new Date(run.startedAt).toLocaleString()} · caps ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens. Tickets that need you are skipped while independent tickets keep running; Peyton stops when nothing else can run or a run fails.`
-            : run?.status === 'stopped'
-              ? `Stopped: ${run.stopReason}`
-              : run?.status === 'finished'
-                ? `Finished: ${verified} of ${report.tickets.length} tickets verified by Peyton, ${report.minutes} min, ${report.tokens.toLocaleString()} tokens. Review and accept them, prerequisites first.`
-                : 'Start runs every open ticket in dependency order. Importing reviewed draft tickets starts it too.'
-        }</p>
-        ${
-          run?.status !== 'finished' &&
-          run?.waiting?.length > 0 &&
-          html`<h3>Waiting</h3>
-            <ul>
-              ${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}
-            </ul>`
-        }
-        ${
-          report &&
-          html`<ul>${report.tickets.map(
-            ticket =>
-              html`<li>${ticket.title} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}${ticket.followUps ? ` · ${ticket.followUps} reviewer follow-up(s)` : ''}</li>`
-          )}</ul>`
-        }
-      </div>
-      ${
-        running
-          ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>`
-          : html`<button class="button primary" type="button" data-action="autopilot-start" data-id="${project.id}">${run ? 'Start again' : 'Start autopilot'}</button>`
-      }
-    </section>`;
+  const status = running
+    ? 'Running'
+    : run?.status === 'finished'
+      ? `${verified} of ${report?.tickets.length ?? 0} verified · awaiting your acceptance`
+      : run?.status === 'stopped'
+        ? `Stopped · ${run.waiting?.length ?? 0} ${run.waiting?.length === 1 ? 'ticket' : 'tickets'} waiting`
+        : 'Not started';
+  return html`<section class="autopilot-compact" aria-labelledby="autopilot-heading"><div class="toolbar"><div><h2 id="autopilot-heading">Project autopilot</h2><p class="hint">${status}</p></div>${running ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>` : html`<button class="button" type="button" data-action="autopilot-start" data-id="${project.id}">${run ? 'Start again' : 'Start autopilot'}</button>`}</div><details><summary>Autopilot details${run?.waiting?.length ? ` · ${run.waiting.length} waiting` : ''}</summary><p class="prewrap">${run?.stopReason || (running ? `Running since ${new Date(run.startedAt).toLocaleString()}. Caps: ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens.` : 'Start runs open tickets in dependency order within a time and token cap. New permissions, spending gates and final acceptance still wait for you.')}</p>${run?.waiting?.length > 0 && html`<ul>${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}</ul>`}${report && html`<p>${report.minutes} min · ${report.tokens.toLocaleString()} tokens</p><ul>${report.tickets.map(ticket => html`<li>${ticket.title} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}</li>`)}</ul>`}</details></section>`;
 }

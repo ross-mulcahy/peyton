@@ -1,3 +1,4 @@
+import { queueView as renderQueue, updatesView as renderUpdates } from './activity-views.js';
 import { benchmarkMarkup } from './benchmarks.js';
 import { usageMarkup } from './usage.js';
 import { learningMarkup } from './learning.js';
@@ -105,18 +106,15 @@ export function createAutomationUI({
   function queueView() {
     const jobs = here(state.data.queue ?? []),
       paused = state.data.queueSettings?.paused;
-    return `<div class="page-heading"><div><p class="eyebrow">TASK QUEUE</p><h1 id="page-title" tabindex="-1">Work that keeps moving</h1><p>One phase at a time across both workspaces. Paused tickets let other ready tickets proceed.</p></div><button class="button" data-action="queue-toggle">${paused ? 'Resume queue dispatch' : 'Pause queue dispatch'}</button></div>${paused ? '<p class="notice">Dispatch is paused across Work and Personal. A running phase may finish.</p>' : ''}<p class="hint">Showing ${state.workspace === 'work' ? 'Work' : 'Personal'} entries. Ready tickets run in queue order; blocked tickets wait for accepted prerequisites. Restarting Peyton or restoring a backup pauses unfinished entries.</p>${
-      jobs.length
-        ? `<div class="row-list">${jobs
-            .toReversed()
-            .map(job => {
-              const ticket = state.data.tickets.find(t => t.id === job.ticketId);
-              return `<article class="queue-entry"><span class="badge neutral">${escape(job.status.replaceAll('_', ' '))}</span><h2>${escape(ticket?.title ?? 'Ticket in Trash')}</h2><p>${job.mode === 'continue' ? 'Continue through assigned phases' : 'One phase only'} · ${job.runIds.length} attempt(s)</p><p class="prewrap">${escape(job.reason)}</p>${ticket ? `<button class="text-button" data-action="ticket" data-id="${ticket.id}">Open ticket & progress</button>` : ''}${jobActions(job)}</article>`;
-            })
-            .join('')}</div>`
-        : '<div class="empty-state"><h2>No queued tasks yet.</h2><p>Open a ticket and choose Add to task queue.</p></div>'
-    }`;
+    return String(
+      renderQueue({
+        jobs: jobs.map(job => ({ ...job, actions: jobActions(job) })),
+        paused,
+        tickets: state.data.tickets
+      })
+    );
   }
+
   function reviewMarkup() {
     const review = state.data.reviewSettings ?? {
       enabled: true,
@@ -161,8 +159,15 @@ export function createAutomationUI({
     const supported = 'Notification' in window && window.isSecureContext;
     const enabled =
       localStorage.getItem('peyton-desktop-alerts') === 'on' && supported && Notification.permission === 'granted';
-    return `<p class="eyebrow">UPDATES</p><h1 id="page-title" tabindex="-1">Know when you’re needed</h1><p>Questions, stopped work, paid approvals, and completed phases stay here until you review them.</p><div class="actions">${supported ? `<button class="button" data-action="desktop-${enabled ? 'disable' : 'enable'}">${enabled ? 'Turn off desktop alerts' : 'Enable desktop alerts'}</button>` : ''}<button class="button" data-action="updates-read">Mark these updates read</button></div><p class="hint">${enabled ? 'Desktop alerts enabled.' : supported ? 'Desktop alerts are off or awaiting browser permission.' : 'This browser or connection does not support desktop notifications.'} Keep a Peyton tab open for desktop alerts. Notifications contain a generic workspace message; ticket details stay in Peyton. Remote browsers may need HTTPS. Missed events remain in this inbox.</p>${updates.length ? `<div class="row-list">${updates.map(update => `<article class="queue-entry"><span class="badge neutral">${update.readAt ? 'Read' : 'Unread'} · ${escape(new Date(update.createdAt).toLocaleString())}</span><h2>${escape(update.title)}</h2><p class="prewrap">${escape(update.message)}</p>${fileAllow(update)}<button class="button" data-action="open-update" data-id="${update.id}">Open update</button>${!update.readAt ? `<button class="text-button" data-action="update-read" data-id="${update.id}">Mark read</button>` : ''}</article>`).join('')}</div>` : '<div class="empty-state"><h2>No updates yet.</h2><p>Completed work and anything needing your attention will appear here.</p></div>'}`;
+    return String(
+      renderUpdates({
+        updates: updates.map(update => ({ ...update, fileAllow: fileAllow(update) })),
+        supported,
+        enabled
+      })
+    );
   }
+
   function queueDialog(key) {
     const ticket = state.data.tickets.find(t => t.id === key);
     const ask = projectAutonomy(state.data.projects.find(p => p.id === ticket.projectId)) === 'L0';
