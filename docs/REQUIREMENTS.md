@@ -176,3 +176,17 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 4. The checked source is committed to a release branch, pushed, and opened as a pull request; the owner merges it after the Validate check passes.
 5. Any local installation waits for idle, saves a verified recovery backup and proves history preservation.
 6. Delivery names what is complete, what remains, the next actor, installed version/build and the release pull request. Human deliverable acceptance remains human.
+
+## Stabilization milestone
+
+New feature development is paused until the owner explicitly accepts the
+[stabilization milestone](STABILIZATION.md). Track merged, installed, verified and
+accepted status separately. Do not begin version 0.47, host experiments or ticket
+stacking as part of stabilization. Project-specific acceptance actions and private
+evidence remain in local workspace records.
+
+Release source policy includes the reviewed root tooling files
+`.git-blame-ignore-revs`, `.prettierignore`, `.prettierrc.json`,
+`eslint.config.mjs` and `tsconfig.json` by exact name. They remain subject to the
+same manifest, text/binary, symlink, size, configured-credential and Gitleaks checks
+as other source; unknown root configuration files remain refused.
