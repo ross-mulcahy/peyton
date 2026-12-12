@@ -1,8 +1,9 @@
 import { html } from './html.js';
 
 // "What Peyton saw": screenshots that Peyton's own checks (native smoke, signed-app smoke, browser checks)
-// saved with a run, shown on the ticket so the owner can see the app without opening run history.
-// The images are the run's own saved evidence: they are bounded by the run's evidence limit and go with the run.
+// saved with a run. A shared smoke suite can capture screens unrelated to the ticket.
+// Promote only checks explicitly scoped to this ticket in the saved run context;
+// keep general screenshots collapsed and previous revisions in run history.
 
 export const CHECK_SCREENSHOT_RUNS = 3;
 export const CHECK_SCREENSHOT_IMAGES = 12;
@@ -42,36 +43,68 @@ export function checkBuild(report) {
   return '';
 }
 
-/** Check runs with screenshots for one ticket, newest first, capped to a few runs and images. */
-export function checkScreenshotGroups(ticketId, runs) {
+// Use the profile saved when the check ran, never today's mutable project settings.
+// A ticket association on a run only says why the shared suite was launched.
+const scopedToTicket = (run, ticket) => {
+  const scope = run.context?.project?.testProfile?.ticketIds;
+  return (
+    Array.isArray(scope) &&
+    scope.length === 1 &&
+    scope[0] === ticket.id &&
+    run.context?.ticket?.id === ticket.id &&
+    run.context?.ticket?.revision === ticket.revision
+  );
+};
+
+/** Current-revision check screenshots, explicitly scoped ones first, with shared bounds. */
+export function checkScreenshotGroups(ticket, runs) {
   const withImages = runs
-    .filter(run => run.ticketId === ticketId && !run.deletedAt && run.report && run.artifacts?.some(isCheckImage))
+    .filter(
+      run =>
+        run.ticketId === ticket.id &&
+        run.type === 'verification' &&
+        run.provider === 'local' &&
+        !run.deletedAt &&
+        run.report &&
+        run.artifacts?.some(isCheckImage)
+    )
     .toSorted((a, b) => String(b.endedAt || b.startedAt).localeCompare(String(a.endedAt || a.startedAt)));
+  const current = withImages.filter(
+    run => Number.isSafeInteger(ticket.revision) && ticket.revision > 0 && run.revision === ticket.revision
+  );
+  const scoped = current.filter(run => scopedToTicket(run, ticket));
+  const general = current.filter(run => !scopedToTicket(run, ticket));
   let left = CHECK_SCREENSHOT_IMAGES;
   const groups = [];
-  for (const run of withImages.slice(0, CHECK_SCREENSHOT_RUNS)) {
+  for (const run of [...scoped, ...general].slice(0, CHECK_SCREENSHOT_RUNS)) {
     if (left <= 0) break;
     const images = run.artifacts
       .filter(isCheckImage)
       .slice(0, left)
       .map(artifact => ({ artifact, ...checkScreenshotLabel(artifact, run.report) }));
     left -= images.length;
-    groups.push({ run, build: checkBuild(run.report), passed: run.report.passed === true, images });
+    groups.push({
+      run,
+      scope: scopedToTicket(run, ticket) ? 'ticket' : 'general',
+      build: checkBuild(run.report),
+      passed: run.report.passed === true,
+      images
+    });
   }
   return { groups, older: withImages.length - groups.length };
 }
 
 export function checkScreenshotsMarkup(ticket, runs, { date }) {
-  const { groups, older } = checkScreenshotGroups(ticket.id, runs);
-  if (!groups.length) return '';
+  const { groups, older } = checkScreenshotGroups(ticket, runs);
+  if (!groups.length && !older) return '';
+  const scoped = groups.filter(group => group.scope === 'ticket');
+  const general = groups.filter(group => group.scope === 'general');
   const status = passed => (passed === true ? 'Passed' : passed === false ? 'Failed' : '');
-  return html`<section class="check-screenshots" aria-labelledby="check-screenshots-${ticket.id}">
-    <h2 id="check-screenshots-${ticket.id}">What Peyton saw</h2>
-    <p class="hint">Screenshots from Peyton's own checks of the app, newest first. Select one to open it full size.</p>
-    ${groups.map(
+  const gallery = (selected, shared = false) =>
+    html`${selected.map(
       ({ run, build, passed, images }) =>
         html`<h3 class="check-screenshots-run">
-            <span class="badge ${passed ? '' : 'neutral'}">${passed ? 'Checks passed' : 'Checks failed'}</span>
+            <span class="badge ${passed ? '' : 'neutral'}">${shared ? 'General checks' : 'Checks'} ${passed ? 'passed' : 'failed'}</span>
             ${[run.phaseName ? `After ${run.phaseName}` : 'Checks', build, date(run.endedAt || run.startedAt)]
               .filter(Boolean)
               .join(' · ')}
@@ -80,23 +113,32 @@ export function checkScreenshotsMarkup(ticket, runs, { date }) {
             ${images.map(({ artifact, label, passed: shotPassed }) => {
               const url = `/api/runs/${run.id}/artifacts/${artifact.id}/image`;
               return html`<figure>
-                <a href="${url}" target="_blank" rel="noopener"
-                  ><img loading="lazy" src="${url}" alt="${label}"
-                /></a>
+                <a href="${url}" target="_blank" rel="noopener"><img loading="lazy" src="${url}" alt="${label}" /></a>
                 <figcaption>
                   <strong>${label}</strong>${status(shotPassed) ? html`<p class="hint">${status(shotPassed)}</p>` : ''}
                 </figcaption>
               </figure>`;
             })}
           </div>`
-    )}
+    )}`;
+  return html`<section class="check-screenshots" aria-labelledby="check-screenshots-${ticket.id}">
+    <h2 id="check-screenshots-${ticket.id}">What Peyton saw</h2>
     ${
-      older > 0
-        ? html`<p class="hint">
-          ${older} earlier check run${older === 1 ? '' : 's'} with screenshots ${older === 1 ? 'is' : 'are'} in Run
-          history.
-        </p>`
-        : ''
+      scoped.length
+        ? html`<p class="hint">Screenshots from checks configured only for this ticket and revision, newest first. Passing checks alone does not establish acceptance. Select an image to open it full size.</p>${gallery(scoped)}`
+        : html`<p class="hint">No ticket-specific screenshots are recorded for this revision. General app screenshots do not show whether this ticket's acceptance criteria were met.</p>`
+    }
+    ${
+      general.length > 0 &&
+      html`<details>
+        <summary>General app check screenshots (${general.reduce((sum, group) => sum + group.images.length, 0)})</summary>
+        <p class="hint">These screenshots came from shared app checks. They are not tied to this ticket's acceptance criteria and may show other parts of the app.</p>
+        ${gallery(general, true)}
+      </details>`
+    }
+    ${
+      older > 0 &&
+      html`<p class="hint">${older} earlier check run${older === 1 ? '' : 's'} with screenshots, including previous revisions, ${older === 1 ? 'is' : 'are'} in Run history.</p>`
     }
   </section>`.toString();
 }

@@ -56,6 +56,11 @@ test('publishing paths reject private, binary and generated state even when insi
     'README.md',
     'LICENSE',
     '.env.example',
+    '.git-blame-ignore-revs',
+    '.prettierignore',
+    '.prettierrc.json',
+    'eslint.config.mjs',
+    'tsconfig.json',
     'scripts/release.mjs',
     'docs/REQUIREMENTS.md',
     'test/source.test.mjs'
@@ -65,6 +70,9 @@ test('publishing paths reject private, binary and generated state even when insi
     'data/tickets.json',
     '.env',
     '.env.local',
+    '.npmrc',
+    '.gitconfig',
+    '.unknown-tool.json',
     'docs/secrets/key.json',
     'public/screenshot.png',
     'dist/Peyton.app',
@@ -72,6 +80,26 @@ test('publishing paths reject private, binary and generated state even when insi
     'private.txt'
   ])
     assert.equal(publishable(path), false, path);
+});
+test('reviewed root tooling files remain in the scanned source manifest', async t => {
+  const f = await fixture(t);
+  const tooling = {
+    '.git-blame-ignore-revs': '# Synthetic formatting commit\n' + 'a'.repeat(40) + '\n',
+    '.prettierignore': 'data/\n.cache/\n',
+    '.prettierrc.json': '{"singleQuote":true}\n',
+    'eslint.config.mjs': 'export default [];\n',
+    'tsconfig.json': '{"compilerOptions":{"noEmit":true}}\n'
+  };
+  for (const [path, content] of Object.entries(tooling)) await writeFile(join(f.root, path), content);
+  const manifest = await sourceManifest(f.root);
+  for (const path of Object.keys(tooling)) {
+    const file = manifest.files.find(file => file.path === path);
+    assert.match(file?.sha256 ?? '', /^[a-f0-9]{64}$/, path);
+    assert.equal(file.deleted, undefined);
+  }
+  // Exact names do not exempt these files from the existing binary guard.
+  await writeFile(join(f.root, '.prettierignore'), Buffer.from([0]));
+  await assert.rejects(sourceManifest(f.root), /Refusing binary source/);
 });
 test('automatic publishing commits and pushes only after every gate succeeds', async t => {
   const f = await fixture(t),

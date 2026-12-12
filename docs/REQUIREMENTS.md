@@ -87,7 +87,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | EV-05 | Supply the newest three active screenshots as image inputs to Codex, with captions and hashes. DeepSeek receives captions only and is told pixels are unavailable. Keep screenshots ticket-scoped; never send them to Context7 or every project ticket. |
 | EV-06 | Preserve immutable screenshot references in deliverable reviews and old runs. Removal excludes an image from future prompts without erasing historical review evidence. |
 | EV-07 | Preserve evidence when a phase is blocked or failed. A completed worker turn must not be presented as a completed ticket or independently verified claim. |
-| EV-08 | Show screenshots saved by Peyton's own checks (native app smoke, signed-app smoke, browser checks) on the ticket and in deliverable review as "What Peyton saw": newest check run first, at most three runs and twelve images, each named by check and viewport with its pass state and the app build when the smoke report gives one. Images stay run evidence in the data folder (run evidence limit, removed with the run) and are served inline only for raster image types. Screenshots are saved before traces so traces cannot crowd them out. |
+| EV-08 | Show screenshots from Peyton's own local verification runs on the ticket and in deliverable review as "What Peyton saw". Only the current ticket revision may have an inline gallery. Promote screenshots only when the run's saved project test profile explicitly scopes checks to this one ticket and its saved ticket ID/revision agree; a run belonging to a ticket alone does not establish screenshot relevance. Keep shared or unscoped app screenshots under a closed "General app check screenshots" disclosure, explicitly stating they are not tied to ticket acceptance criteria; show a plain empty state when no ticket-specific screenshots exist. Earlier revisions remain in Run history. Prioritize scoped runs, newest first within each group, and retain the combined limit of three runs and twelve images. Each image keeps its check/viewport name, pass state and reported app build; passing checks alone do not establish acceptance. Preserve run evidence in the data folder and serve inline only raster image types. Screenshots are saved before traces so traces cannot crowd them out. |
 
 ## 6. Project access and verification
 
@@ -176,3 +176,17 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 4. The checked source is committed to a release branch, pushed, and opened as a pull request; the owner merges it after the Validate check passes.
 5. Any local installation waits for idle, saves a verified recovery backup and proves history preservation.
 6. Delivery names what is complete, what remains, the next actor, installed version/build and the release pull request. Human deliverable acceptance remains human.
+
+## Stabilization milestone
+
+New feature development is paused until the owner explicitly accepts the
+[stabilization milestone](STABILIZATION.md). Track merged, installed, verified and
+accepted status separately. Do not begin version 0.47, host experiments or ticket
+stacking as part of stabilization. Project-specific acceptance actions and private
+evidence remain in local workspace records.
+
+Release source policy includes the reviewed root tooling files
+`.git-blame-ignore-revs`, `.prettierignore`, `.prettierrc.json`,
+`eslint.config.mjs` and `tsconfig.json` by exact name. They remain subject to the
+same manifest, text/binary, symlink, size, configured-credential and Gitleaks checks
+as other source; unknown root configuration files remain refused.
