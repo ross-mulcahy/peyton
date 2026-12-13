@@ -15,21 +15,34 @@ message selection on a current validated build. Those flows differ. Do not
 describe the missing adapter support as absent owner authorization or widen the
 saved limits to make the check pass.
 
-Candidate 0.47.1 reuses an identical existing grant for its original ticket without
+Release 0.47.1 reuses an identical existing grant for its original ticket without
 another approval or an authority rewrite. It reports the older attachment flow
 as approved access with a Peyton-owned technical blocker and removes its repeated
 approval prompt. The actual live attachment check remains unverified. Final
-acceptance remains with the owner. Release and installation evidence follows
-after the gates complete; neither is implied by these source changes.
+acceptance remains with the owner. PR #74 passed macOS Validate and was merged at
+`87a17b1`; Build 157 is installed and its real attachment ticket was inspected.
 
 ## Delivery states
 
 | State | Evidence | Current result |
 | --- | --- | --- |
-| Merged | GitHub main `ad463cd`, [PR #72](https://github.com/ross-mulcahy/peyton/pull/72); Peyton 0.47.0, Build 154 | Confirmed after reviewed macOS Validate success |
-| Installed | Native Info.plist and live `/api/build`: Peyton 0.47.0, Build 154; original data directory | Confirmed; signed Peyton Mail 0.7.1 Build 100 also installed at a stable Applications path after real send testing |
-| Verified | 421 tests, 29 offline evaluations, signature/native smoke, matching packaged source, preserved history/configuration; actual native Mail send/reply, recipient receipt and Gmail conversation/header checks | Core installed release verified; live attachment connector operation still needs its concrete owner-approved scope |
+| Merged | GitHub main `87a17b1`, [PR #74](https://github.com/ross-mulcahy/peyton/pull/74); Peyton 0.47.1, Build 157 | Confirmed after reviewed macOS Validate success |
+| Installed | Native Info.plist and live `/api/build`: Peyton 0.47.1, Build 157; original data directory | Confirmed; signed Peyton Mail 0.7.1 Build 100 also remains installed after real send testing |
+| Verified | 425 tests, 29 offline evaluations, signature/native smoke, matching packaged source, preserved history/configuration; actual native Mail send/reply and installed attachment permission display | Permission reuse contract and real installed display verified; live attachment operation remains blocked by adapter/saved-scope mismatch |
 | Accepted | No stabilization acceptance has been given | Final milestone and product acceptance remain owner actions |
+
+Build 157 runtime SHA-256:
+`089f7263007fd51e8d6d6247a187f0d43bc1eac78239467144d0005b34a1b4af`.
+The portable backup correctly refused the workspace at its existing 96 MiB cap;
+the cap was not bypassed. Before switching, preserve a complete stopped workspace
+clone and the old app; that clone’s SQLite integrity check returned `ok`.
+All 4 projects, 44 tickets, 307 runs, 4 captures and 4 Trash records compared
+exactly afterward, as did private configuration hashes. Restore the prior
+dispatch setting. The actual native attachment ticket shows approved access,
+attributes the technical blocker to Peyton and offers no repeated approval.
+No live attachment operation, permission change or final acceptance was made.
+Private evidence: `.cache/permission-reuse/install-recovery/`. Release gates:
+`.cache/releases/2026-12-13T02-18-07.410Z-9e4eb657-f514-4ff9-8df5-60fcea86102c/`.
 
 Baseline main runtime SHA-256:
 `2adfe9f32f278e8ef74acc850be4866227e94d3806ffbcba239caecc862de361`.
