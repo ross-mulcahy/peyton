@@ -1,5 +1,16 @@
 import { html } from './html.js';
 
+export function chatRecordsChanged(turns, tickets, projectId, ticketId) {
+  const at = Date.parse(turns.findLast(turn => turn.role === 'peyton')?.at ?? '');
+  return (
+    Number.isFinite(at) &&
+    tickets.some(
+      ticket =>
+        ticket.projectId === projectId && (!ticketId || ticket.id === ticketId) && Date.parse(ticket.updatedAt) > at
+    )
+  );
+}
+
 // Ask Peyton: a small chat panel that answers questions about a project from Peyton's own records.
 // It lives outside the re-rendered views so a half-typed question survives the board refreshing. Links in
 // answers only open tickets; nothing here changes any state except the conversation itself.
@@ -9,7 +20,9 @@ export function createAskPeyton({ state, api, modal }) {
     turns = [],
     allowanceUsd = 0.25,
     loadedFor = '',
-    error = '';
+    error = '',
+    draft = '',
+    draftScope = '';
 
   const ticketCode = ticket => `PT-${ticket.id.slice(0, 5).toUpperCase()}`;
   // What the question is about: the open ticket, else the selected project, else the only project here.
@@ -30,6 +43,11 @@ export function createAskPeyton({ state, api, modal }) {
   function render() {
     if (!panel) return;
     const { project, ticket } = scope();
+    const key = `${project?.id ?? ''}:${ticket?.id ?? ''}`;
+    if (key !== draftScope) {
+      draft = '';
+      draftScope = key;
+    }
     const examples = ticket
       ? ['What do you need from me on this ticket?', 'Why is it stuck?']
       : ['What do you need from me?', 'Which ticket should I review first?'];
@@ -55,10 +73,11 @@ export function createAskPeyton({ state, api, modal }) {
                               )}</div>`
                           : ''
                       }
-                      ${turn.role === 'peyton' ? html`<p class="hint">${turn.provider === 'codex' ? 'Codex' : turn.provider === 'openrouter' ? 'OpenRouter' : 'DeepSeek'} · ${cost(turn.costUsd)}</p>` : ''}
+                      ${turn.role === 'peyton' ? html`<p class="hint">${turn.at ? `${new Date(turn.at).toLocaleString()} · ` : ''}${turn.provider === 'codex' ? 'Codex' : turn.provider === 'openrouter' ? 'OpenRouter' : 'DeepSeek'} · ${cost(turn.costUsd)}</p>` : ''}
                     </li>`
                 )}
               </ol>
+              <p class="notice" data-ask-stale ${chatRecordsChanged(turns, state.data.tickets, project.id, ticket?.id) ? '' : 'hidden'}>Ticket records changed since the last reply. Ask again for the current status.</p>
               ${
                 !turns.length
                   ? html`<div class="actions">${examples.map(text => html`<button type="button" class="text-button" data-ask="example">${text}</button>`)}</div>`
@@ -66,7 +85,7 @@ export function createAskPeyton({ state, api, modal }) {
               }
               <form data-ask="form" aria-labelledby="ask-title">
                 <label class="visually-hidden" for="ask-question">Your question</label>
-                <textarea id="ask-question" name="question" rows="2" maxlength="2000" required placeholder="Ask about tickets or what Peyton needs from you" ${busy ? 'disabled' : ''}></textarea>
+                <textarea id="ask-question" name="question" rows="2" maxlength="2000" required placeholder="Ask about tickets or what Peyton needs from you" ${busy ? 'disabled' : ''}>${draft}</textarea>
                 ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
                 <div class="form-footer">
                   <span class="hint">Answers come from Peyton’s records and can’t change anything. Paid answers stay within $${allowanceUsd.toFixed(2)} per project per day, otherwise Codex answers at no API cost.</span>
@@ -81,29 +100,36 @@ export function createAskPeyton({ state, api, modal }) {
     const { project } = scope();
     if (!project || loadedFor === project.id) return render();
     const result = await api(`/api/projects/${project.id}/chat`, undefined, 'GET');
+    if (scope().project?.id !== project.id) return;
     turns = result.turns;
     allowanceUsd = result.allowanceUsd;
     loadedFor = project.id;
     render();
   }
   function place() {
-    const parent = modal.open ? modal : document.body;
-    if (panel.parentElement !== parent) parent.append(panel);
+    // Its own top-layer dialog escapes the ticket's scroll/clipping boundary.
+    // Keeping one node outside rendered views also preserves an in-flight reply.
+    if (panel.parentElement !== document.body) document.body.append(panel);
   }
   async function open() {
     if (!panel) {
-      panel = document.createElement('aside');
+      panel = document.createElement('dialog');
       panel.id = 'ask-peyton';
       panel.className = 'ask-panel';
       panel.setAttribute('aria-labelledby', 'ask-title');
       panel.addEventListener('click', onClick);
       panel.addEventListener('submit', onSubmit);
+      panel.addEventListener('input', event => {
+        if (event.target.id === 'ask-question') draft = event.target.value;
+      });
       modal.addEventListener('close', () => panel?.isConnected && close());
     }
     error = '';
+    if (scope().project?.id !== loadedFor) turns = [];
     place();
     panel.hidden = false;
     render();
+    if (!panel.open) panel.showModal();
     try {
       await load();
     } catch (caught) {
@@ -113,23 +139,30 @@ export function createAskPeyton({ state, api, modal }) {
     panel.querySelector('#ask-question')?.focus();
   }
   function close() {
+    if (panel?.open) panel.close();
     if (panel) panel.hidden = true;
   }
   async function ask(question) {
     const { project, ticket } = scope();
     if (!project || busy || !question.trim()) return;
     busy = true;
+    draft = '';
     error = '';
     turns = [...turns, { role: 'owner', text: question }];
     render();
     try {
       const result = await api(`/api/projects/${project.id}/chat`, { question, ticketId: ticket?.id });
-      turns = result.turns;
-      allowanceUsd = result.allowanceUsd;
-      loadedFor = project.id;
+      if (scope().project?.id === project.id) {
+        turns = result.turns;
+        allowanceUsd = result.allowanceUsd;
+        loadedFor = project.id;
+      }
     } catch (caught) {
-      turns = turns.slice(0, -1);
-      error = caught.message;
+      if (scope().project?.id === project.id) {
+        turns = turns.slice(0, -1);
+        error = caught.message;
+        draft = question;
+      }
     }
     busy = false;
     render();
@@ -157,10 +190,13 @@ export function createAskPeyton({ state, api, modal }) {
   }
   // Called after the app re-renders: keep the panel above whatever is open and follow a project change.
   function sync() {
-    if (!panel || panel.hidden) return;
+    if (!panel?.open || panel.hidden) return;
     place();
     const { project } = scope();
     if (project && project.id !== loadedFor && !busy) load().catch(() => {});
+    const notice = panel.querySelector('[data-ask-stale]');
+    if (notice && project)
+      notice.hidden = !chatRecordsChanged(turns, state.data.tickets, project.id, scope().ticket?.id);
   }
   function launcher() {
     return html`<button type="button" class="ask-launcher" data-action="ask-peyton" aria-haspopup="dialog">Ask Peyton</button>`;

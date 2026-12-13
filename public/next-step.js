@@ -45,18 +45,27 @@ export function nextStep(ticket, data) {
     action = primaryAction(ticket, data),
     unblocks = ticket.status === 'done' ? [] : unblockedBy(ticket, data.tickets ?? []);
   const notStarted = owner === 'you' && /^Not started/.test(summary.headline);
+  const peytonStatus = summary.running
+    ? 'Peyton is working'
+    : summary.activity === 'blocked'
+      ? 'Blocked on Peyton'
+      : summary.activity === 'queued'
+        ? 'Queued for Peyton'
+        : 'Waiting for Peyton';
   const status =
     ticket.status === 'done'
       ? 'Done'
       : owner === 'ticket'
         ? 'Waiting on another ticket'
-        : owner === 'peyton'
-          ? 'Peyton is working'
-          : ticket.status === 'review' && owner === 'you'
-            ? 'Ready for your review'
-            : notStarted
-              ? 'Not started'
-              : 'Needs you';
+        : summary.activity === 'paused'
+          ? 'Paused'
+          : owner === 'peyton'
+            ? peytonStatus
+            : ticket.status === 'review' && owner === 'you'
+              ? 'Ready for your review'
+              : notStarted
+                ? 'Not started'
+                : 'Needs you';
   return {
     owner,
     status,

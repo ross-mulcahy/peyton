@@ -51,7 +51,7 @@ test('review keeps the latest failed worker and separate checks visible before e
   });
   const current = markup.slice(markup.indexOf('id="review-evidence"'), markup.indexOf('id="artifact-preview"'));
   assert.match(current, /latest-worker/);
-  assert.match(current, /failed · latest attempt/);
+  assert.match(current, /Run failed · latest attempt/);
   assert.match(current, /latest-check/);
   assert.doesNotMatch(current, /earlier-worker/);
   const history = markup.slice(markup.indexOf('<summary>Earlier attempts'));

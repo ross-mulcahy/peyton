@@ -492,3 +492,8 @@ smoke tests often capture other features. Their images stay under the closed
 acceptance criteria. If no ticket-specific screenshots were recorded, Peyton says
 so. Screenshots from earlier revisions remain available in Run history. No saved
 images are deleted or reclassified by guessing from filenames or ticket wording.
+
+
+## Ask Peyton and saved answers
+
+Use **Ask about this ticket** for a ticket question or **Ask Peyton** for the selected project. The chat window fits inside the app window; close it or press Escape to return to the ticket. An unsent question stays available when you reopen the same context. Reply times identify saved answers. If the records changed since a reply, ask again for current status. Chat explains records; permission approvals and acceptance remain in their normal controls.

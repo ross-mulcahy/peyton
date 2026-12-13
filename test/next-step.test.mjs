@@ -109,3 +109,46 @@ test('the to-do list holds only owner steps, most unblocking first', () => {
   assert.equal(nextStep(tickets[6], data).needsYou, false);
   assert.equal(todoList(data, { workspace: 'work', projectId: 'elsewhere' }).length, 0);
 });
+
+test('Peyton ownership does not imply a running worker', () => {
+  const blocked = ticket('blocked', {
+    condition: 'blocked',
+    executionBlocker: { reason: 'Native capability unavailable.', nextAction: 'Retain the evidence.' }
+  });
+  const queued = ticket('queued');
+  const pending = ticket('assessment', { decisionReviews: [{ status: 'pending' }] });
+  const data = {
+    tickets: [blocked, queued, pending],
+    runs: [],
+    queue: [
+      { ticketId: blocked.id, status: 'paused' },
+      { ticketId: queued.id, status: 'queued' }
+    ]
+  };
+  assert.equal(nextStep(blocked, data).status, 'Blocked on Peyton');
+  assert.equal(nextStep(blocked, data).needsYou, false);
+  assert.match(nextStep(blocked, data).detail, /Native capability unavailable/);
+  assert.match(nextStep(blocked, data).detail, /Retain the evidence/);
+  assert.equal(nextStep(queued, data).status, 'Queued for Peyton');
+  assert.equal(nextStep(pending, data).status, 'Queued for Peyton');
+  assert.equal(nextStep(queued, { ...data, queueSettings: { paused: true } }).status, 'Paused');
+  const active = {
+    ...data,
+    runs: [
+      {
+        id: 'active',
+        ticketId: blocked.id,
+        status: 'running',
+        type: 'verification',
+        phaseName: 'Checks',
+        provider: 'local'
+      }
+    ]
+  };
+  assert.equal(nextStep(blocked, active).status, 'Peyton is working');
+  assert.equal(
+    nextStep(blocked, { ...data, active: true }).status,
+    'Blocked on Peyton',
+    'another ticket running cannot make this one active'
+  );
+});
