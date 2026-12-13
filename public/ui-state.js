@@ -1,5 +1,6 @@
 import { plainReason } from './plain-reason.js';
 import { ownerFileRequest } from './owner-file.js';
+import { saveAsBuild } from './app-connector.js';
 export function recentProjects(projects, workspace, opened = [], limit = 5) {
   const available = projects.filter(project => project.workspace === workspace);
   const ordered = [...new Set(opened)].map(id => available.find(project => project.id === id)).filter(Boolean);
@@ -108,14 +109,21 @@ export function primaryAction(ticket, data) {
     ticket.appCheckAccess &&
     data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
   )
-    return {
-      key: 'results',
-      label: 'View verification blocker',
-      message:
-        ticket.appCheckAccess.state === 'adapter-blocked'
-          ? ticket.appCheckAccess.detail
-          : 'Access is already approved. Peyton will use the saved permission when the queue permits.'
-    };
+    return saveAsBuild(ticket, data)
+      ? {
+          key: 'app-connector',
+          label: 'Review corrected app',
+          message:
+            'The corrected Save As connector passed isolated checks. Review the change from the older pinned build.'
+        }
+      : {
+          key: 'results',
+          label: 'View verification blocker',
+          message:
+            ticket.appCheckAccess.state === 'adapter-blocked'
+              ? ticket.appCheckAccess.detail
+              : 'Access is already approved. Peyton will use the saved permission when the queue permits.'
+        };
   if (
     !ticket.appConnector &&
     ticket.executionBlocker?.owner === 'peyton' &&
@@ -305,16 +313,23 @@ export function ticketStatusSummary(ticket, data) {
     ticket.appCheckAccess &&
     data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
   )
-    return set(
-      ticket.appCheckAccess.state === 'adapter-blocked'
-        ? 'Approved access — blocked on Peyton'
-        : 'Access already approved',
-      'Peyton',
-      ticket.appCheckAccess.state === 'adapter-blocked'
-        ? ticket.appCheckAccess.detail
-        : 'Peyton will use the saved permission when the queue permits. No new approval is needed.',
-      ticket.appCheckAccess.state === 'adapter-blocked' ? 'blocked' : 'queued'
-    );
+    return saveAsBuild(ticket, data)
+      ? set(
+          'Corrected app ready for review',
+          'You',
+          'The Save As connector passed isolated checks. Your approved attachment access names an older build; review the corrected app target once.',
+          'blocked'
+        )
+      : set(
+          ticket.appCheckAccess.state === 'adapter-blocked'
+            ? 'Approved access — blocked on Peyton'
+            : 'Access already approved',
+          'Peyton',
+          ticket.appCheckAccess.state === 'adapter-blocked'
+            ? ticket.appCheckAccess.detail
+            : 'Peyton will use the saved permission when the queue permits. No new approval is needed.',
+          ticket.appCheckAccess.state === 'adapter-blocked' ? 'blocked' : 'queued'
+        );
   if (
     !ticket.appConnector &&
     ticket.executionBlocker?.owner === 'peyton' &&

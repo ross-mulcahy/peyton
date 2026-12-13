@@ -104,3 +104,12 @@ its permission record and one-operation consumption remain unchanged. Legacy
 owner-selected-message/build-specific grants stay approved but cannot authorize
 the different automatic-selection flow. The UI attributes that adapter mismatch
 to Peyton and does not ask the owner to repeat the approval.
+
+The corrected Save As path passes the owner’s fixed destination to the same
+app action used after interactive destination selection. It does not pretend to
+press the OS chooser’s Save button. A build-specific old grant still needs an
+explicit corrected-target decision; preserve it in history and share its durable
+operation counter with the replacement. Native-only checks requested after an
+AI mission stops do not renew that mission’s time/token allowance or dispatch a
+worker. Their queue entry remains paused after the check. A native fixture pass
+does not establish the real account operation.

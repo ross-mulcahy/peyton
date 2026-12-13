@@ -15,7 +15,10 @@ struct ConnectorFixture {
             } else {
                 complete(.success(PeytonConnectorAttachment(data:Data("synthetic attachment".utf8),readPreserved:setting() != "changed",labelsPreserved:true,starsPreserved:true)))
             }
-        },disconnected:{ exit(0) })
+        },disconnected:{ exit(0) },saveAs:{ _,complete in
+            complete(setting() == "save-as" || setting() == "save-as-twice")
+            if setting() == "save-as-twice" { complete(true) }
+        })
         connector.start()
         RunLoop.main.run()
     }

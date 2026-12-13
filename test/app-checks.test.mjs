@@ -11,6 +11,7 @@ import { connectorPolicy, connectorPermission } from '../lib/app-connector.mjs';
 import { grantPermission } from '../lib/project-permissions.mjs';
 import { capabilityRecoveryKey } from '../lib/verification.mjs';
 import { now } from '../lib/store.mjs';
+import { attachmentGrant } from './fixtures/attachment-grant.mjs';
 const until = async fn => {
   for (let n = 0; n < 1000; n++) {
     if (await fn()) return;
@@ -176,6 +177,114 @@ async function fixture(t, { unbound = false, legacy = false, paused = false } = 
     key: await capabilityRecoveryKey(project, ticket)
   };
 }
+
+test(
+  'the corrected Save As flow retains original actions, consumes the source operation once and returns minimal evidence',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await fixture(t, { paused: true, unbound: true });
+    const source = attachmentGrant(f.project, f.ticket);
+    f.app.store.put('projects', { ...f.app.store.get('projects', f.project.id), permissions: [source] });
+    const preview = await f.request(`/api/tickets/${f.ticket.id}/app-connector/save-as-preview`, undefined, 'GET');
+    assert.equal(preview.status, 200);
+    assert.deepEqual(preview.data.permission.actions, source.actions);
+    assert.equal(f.app.store.get('projects', f.project.id).permissions[0].status, 'approved');
+    const body = { approve: true, mode: 'save-as', signature: preview.data.signature };
+    assert.equal((await f.request(`/api/tickets/${f.ticket.id}/app-connector`, body)).status, 400);
+    await f.post(`/api/tickets/${f.ticket.id}/app-connector`, {
+      ...body,
+      selector: 'read-peyton-test',
+      destination: 'ticket-root'
+    });
+    const permissions = f.app.store.get('projects', f.project.id).permissions;
+    assert.equal(permissions[0].status, 'revoked');
+    assert.deepEqual(permissions[0].actions, source.actions);
+    assert.equal(permissions[0].limits, source.limits);
+    assert.equal(permissions[1].sourcePermissionId, source.id);
+    await writeFile(join(f.root, 'mode.txt'), 'save-as-twice');
+    await f.post('/api/queue/settings', { paused: false });
+    await until(() => f.app.store.get('tickets', f.ticket.id).appConnector.status === 'passed');
+    const run = f.app.store.where('runs', 'ticketId', f.ticket.id).find(r => r.appConnector);
+    await until(() => f.app.store.get('runs', run.id).status === 'succeeded');
+    const check = f.app.store.get('runs', run.id).report.checks.at(-1);
+    assert.equal(check.fileAppeared, true);
+    assert.equal(check.appBuild, '7');
+    assert.equal(check.sha256, undefined);
+    assert.equal(check.bytes, undefined);
+    assert.equal(f.app.store.get('local_settings', `app-check:${source.id}`).operationId, run.id);
+    assert.notEqual(f.app.store.get('tickets', f.ticket.id).status, 'done');
+  }
+);
+
+test(
+  'a target correction cannot reset a consumed legacy grant or alter an unknown scope',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await fixture(t, { paused: true, unbound: true });
+    const source = attachmentGrant(f.project, f.ticket);
+    f.app.store.put('projects', {
+      ...f.app.store.get('projects', f.project.id),
+      permissions: [{ ...source, limits: source.limits + ' Extra constraint.' }]
+    });
+    assert.equal(
+      (await f.request(`/api/tickets/${f.ticket.id}/app-connector/save-as-preview`, undefined, 'GET')).status,
+      409
+    );
+    f.app.store.put('projects', { ...f.app.store.get('projects', f.project.id), permissions: [source] });
+    f.app.store.put('local_settings', { id: `app-check:${source.id}`, operationId: randomUUID(), at: now() });
+    assert.equal(
+      (await f.request(`/api/tickets/${f.ticket.id}/app-connector/save-as-preview`, undefined, 'GET')).status,
+      409
+    );
+    assert.equal(f.app.store.get('projects', f.project.id).permissions.length, 1);
+    assert.equal(f.calls, 0);
+  }
+);
+
+test(
+  'one owner-requested native check can finish while an expired AI mission stays stopped',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await fixture(t, { paused: true, unbound: true });
+    const source = attachmentGrant(f.project, f.ticket);
+    f.app.store.put('projects', { ...f.app.store.get('projects', f.project.id), permissions: [source] });
+    const mission = {
+      id: `autopilot:${f.project.id}`,
+      projectId: f.project.id,
+      runId: randomUUID(),
+      status: 'stopped',
+      stopKind: 'stopped',
+      stopReason: 'The time cap was reached.',
+      stoppedAt: now(),
+      startedAt: '2020-01-01T00:00:00.000Z',
+      limits: { maxMinutes: 1, maxTokens: 1 },
+      ticketIds: [f.ticket.id]
+    };
+    f.app.store.put('local_settings', mission);
+    const preview = (await f.request(`/api/tickets/${f.ticket.id}/app-connector/save-as-preview`, undefined, 'GET'))
+      .data;
+    assert.equal(preview.checkOnly, true);
+    const body = {
+      approve: true,
+      mode: 'save-as',
+      signature: preview.signature,
+      selector: 'read-peyton-test',
+      destination: 'ticket-root'
+    };
+    assert.equal((await f.request(`/api/tickets/${f.ticket.id}/app-connector`, body)).status, 409);
+    await f.post(`/api/tickets/${f.ticket.id}/app-connector`, { ...body, checkOnly: true });
+    await writeFile(join(f.root, 'mode.txt'), 'save-as');
+    await f.post('/api/queue/settings', { paused: false });
+    await until(() => f.app.store.get('tickets', f.ticket.id).appConnector.status === 'passed');
+    await until(() => !f.app.store.get('queue', f.job.id).appConnectorOnly);
+    const job = f.app.store.get('queue', f.job.id);
+    assert.equal(job.status, 'paused');
+    assert.match(job.reason, /AI mission was not restarted/);
+    assert.equal(f.calls, 0);
+    assert.deepEqual(f.app.store.get('local_settings', mission.id), mission);
+    assert.notEqual(f.app.store.get('tickets', f.ticket.id).status, 'done');
+  }
+);
 
 test(
   'an identical project permission automatically binds and runs without another approval, honoring pauses',

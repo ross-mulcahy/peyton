@@ -16,6 +16,8 @@ import {
   createAppConnectorManager,
   verifySavedAttachment
 } from '../lib/app-connector.mjs';
+import { legacyAttachmentSource, saveAsPermission, saveAsConnectorPolicy } from '../lib/app-connector.mjs';
+import { attachmentGrant } from './fixtures/attachment-grant.mjs';
 const exec = promisify(execFile);
 const ticketId = '11111111-1111-4111-8111-111111111111';
 const project = {
@@ -28,6 +30,40 @@ const project = {
     identitySha1: 'A'.repeat(40)
   }
 };
+
+test('a pinned legacy scope stays non-executable until an explicit corrected-target grant exists', () => {
+  const ticket = { id: ticketId },
+    source = attachmentGrant(project, ticket);
+  const scoped = { ...project, permissions: [source] };
+  assert.equal(legacyAttachmentSource(scoped, ticket)?.id, source.id);
+  assert.equal(connectorGrant(scoped, ticket), null);
+  const grant = {
+    ...source,
+    id: randomUUID(),
+    ...saveAsPermission(source),
+    sourcePermissionId: source.id,
+    appConnector: saveAsConnectorPolicy(project, ticket.id, source.id)
+  };
+  assert.ok(validConnectorPolicy(grant.appConnector));
+  assert.equal(connectorGrant({ ...scoped, permissions: [source, grant] }, ticket)?.id, grant.id);
+  for (const change of [
+    { actions: ['send mail'] },
+    { limits: source.limits + ' Read other messages too.' },
+    { projectPath: '/outside' },
+    { approvedBy: 'worker' }
+  ])
+    assert.equal(legacyAttachmentSource({ ...project, permissions: [{ ...source, ...change }] }, ticket), null);
+  assert.equal(connectorGrant({ ...project, permissions: [grant] }, ticket), null, 'source authority cannot disappear');
+  assert.equal(
+    connectorGrant(
+      { ...scoped, permissions: [source, { ...grant, limits: grant.limits + ' Broader access.' }] },
+      ticket
+    ),
+    null
+  );
+  assert.equal(validConnectorPolicy({ ...grant.appConnector, destination: '../outside' }), false);
+  assert.throws(() => connectorFrame(null));
+});
 
 test('identical saved permission needs no adapter approval; legacy restrictions remain technical blockers', () => {
   const grant = {
