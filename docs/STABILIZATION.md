@@ -1,16 +1,18 @@
 # Peyton stabilization and acceptance
 
-Milestone opened 12 December 2026. New feature development is paused. Version
-0.47 work requires the owner's explicit acceptance of this milestone. Tests,
-merges, installation and owner acceptance are separate events.
+Milestone opened 12 December 2026. On 13 December the owner lifted the feature
+freeze for scoped autonomy work and delegated reviewed merges and draft cleanup.
+The milestone is not thereby accepted. Gmail approvals/final acceptance, host
+experiments and ticket stacking retain their existing boundaries. Tests, merges,
+installation and owner acceptance are separate events.
 
 ## Delivery states
 
 | State | Evidence | Current result |
 | --- | --- | --- |
-| Merged | GitHub main `3ac1af6`, PR #68 merged; package version 0.46.2, Build 138 | Confirmed; next stabilization patch awaits its release PR |
-| Installed | Native Info.plist, window title and live `/api/build`: patch candidate 0.46.4, Build 146 | Confirmed; unmerged candidate |
-| Verified | 405 tests, 29 offline evaluations, signature/native smoke and isolated permission/status/evidence checks | Native installation and preserved history verified; owner acceptance is separate |
+| Merged | GitHub main `43d69fc`, PR #70 merged; package version 0.46.4, Build 146 | Confirmed; next dispatch fix awaits its release gates |
+| Installed | Native Info.plist and live `/api/build`: patch candidate 0.46.5, Build 148 | Confirmed; dispatch fix awaits release integration |
+| Verified | 408 tests, 29 offline evaluations, signature/native smoke and isolated dispatch/permission/status/evidence checks | Native installation and preserved history verified; owner acceptance is separate |
 | Accepted | No stabilization acceptance has been given | Owner action required |
 
 Baseline main runtime SHA-256:
@@ -407,3 +409,42 @@ Ignored local evidence: `.cache/stabilization/permission-validate.log`,
 `permission-native-smoke/bundle-verification.json` and
 `permission-recovery/post-install-verification.json` (the latter two directories
 are also under `.cache/stabilization/`). Full private records stay outside Git.
+
+## Autonomous continuation: dispatch contention
+
+- [x] Review and merge PR #70 after macOS validation under the owner's delegated
+      merge authority. Main is `43d69fc`; close superseded #69 and defer #55 without
+      deleting its design branch. Neither merge authority nor the lifted feature
+      freeze implies acceptance or broader account access.
+- [x] Audit the installed L3 project privately. It had stopped the whole project
+      after “Work is already active,” with many independent entries paused by that
+      stop. Permission inheritance was already enabled; this was a scheduling race.
+- [x] Reserve the execution slot before asynchronous authentication, working-copy
+      setup and file checks. Treat typed contention as a deferred launch in queue,
+      decision and recovery pumps, then wake automatically. Keep actual failures
+      and all spending/scope/owner gates. Recheck owner edits, provider policy and
+      queue pause/cancel after file fingerprinting, before executing.
+- [x] Full validation: 408 tests and 29 offline evaluations pass, no skipped tests
+      or offline model calls. The complete suite exposed an overstrict initial
+      reservation gate on unstarted-ticket edits; retain those owner edits and
+      reject stale launches instead of disabling that contract.
+- [x] Package, fingerprint, strict-signature check and isolated native smoke pass
+      for 0.46.5, Build 148. Validate a 93,831,915-byte portable backup and retain
+      the prior app plus stopped workspace clone (SQLite integrity `ok`). All four
+      projects, 44 tickets, 290 runs, four captures and four Trash entries compare
+      identically across restart; private configuration hashes match.
+- [x] Recover only the confirmed false scheduling stop after checking its plan is
+      unchanged. Resume the existing L3 mission after subtracting previous usage:
+      162 minutes and 20,299,675 tokens remain. Preserve manual/owner gates and
+      restore original global dispatch. This is not a new allowance.
+- [ ] Publish and merge the dispatch fix after the required release and macOS gates.
+- [ ] Implement and independently verify a narrowly scoped app/session connector.
+      Permission approval does not provide missing signed-in application control.
+      Do not label live account tests passed based on offline recovery checks.
+- [ ] Owner accepts remaining deliverables and the stabilization milestone.
+
+Direction and completion criteria: [AUTONOMY.md](AUTONOMY.md). Private evidence:
+`.cache/stabilization/autonomy-audit.json`, `dispatch-validate-final.log`,
+`dispatch-native-smoke/bundle-verification.json`,
+`dispatch-recovery/post-install-verification.json` and
+`dispatch-recovery/autonomy-resume.json` (all under `.cache/stabilization/`).

@@ -584,7 +584,7 @@ test('dispatch rechecks workspace permission after pending authentication comple
   gateEnabled = true;
   const pending = f.request('/api/runs', { type: 'execute', ticketId: ticket.id });
   await authenticating;
-  await f.request('/api/provider-policies', { work: [], personal: [] });
+  assert.equal((await f.request('/api/provider-policies', { work: [], personal: [] })).status, 200);
   release();
   assert.equal((await pending).status, 403);
   assert.equal(calls, 0);
