@@ -19,7 +19,7 @@ const until = async fn => {
   throw Error('App recovery timed out');
 };
 let executable;
-async function fixture(t) {
+async function fixture(t, { unbound = false, legacy = false, paused = false } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-app-checks-'))),
     dataDir = root + '-data';
   await writeFile(join(root, 'App.swift'), '// synthetic');
@@ -126,12 +126,19 @@ async function fixture(t) {
   // substitutes a synthetic authority, never makes an account call.
   const grant = {
     ...grantPermission(project, { ...connectorPermission, approve: true }),
-    appConnector: connectorPolicy(project, ticket.id)
+    sourceTicketId: ticket.id,
+    ...(!unbound ? { appConnector: connectorPolicy(project, ticket.id) } : {}),
+    ...(legacy
+      ? {
+          resource: 'Peyton Mail · one owner-selected [Peyton test] Gmail message',
+          limits: 'Use only build 104 and the message the owner selects.'
+        }
+      : {})
   };
   app.store.put('projects', { ...project, permissions: [grant] });
   ticket = app.store.put('tickets', {
     ...ticket,
-    appConnector: { grantId: grant.id, revision: ticket.revision, status: 'queued' },
+    ...(!unbound ? { appConnector: { grantId: grant.id, revision: ticket.revision, status: 'queued' } } : {}),
     executionBlocker: {
       kind: 'capability_unavailable',
       owner: 'peyton',
@@ -146,6 +153,7 @@ async function fixture(t) {
   // App protocol mode is deliberately live in this fixture executable only when
   // explicitly requested by its synthetic mode file (no credentials exist).
   await writeFile(join(root, 'mode.txt'), 'live-needs-sign-in');
+  if (paused) await post('/api/queue/settings', { paused: true });
   const job = await post('/api/queue', { ticketId: ticket.id, mode: 'continue' });
   return {
     app,
@@ -168,6 +176,45 @@ async function fixture(t) {
     key: await capabilityRecoveryKey(project, ticket)
   };
 }
+
+test(
+  'an identical project permission automatically binds and runs without another approval, honoring pauses',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await fixture(t, { unbound: true, paused: true });
+    const before = f.app.store.get('projects', f.project.id).permissions;
+    await f.post(`/api/queue/${f.job.id}/pause`, {});
+    await writeFile(join(f.root, 'mode.txt'), 'live-ready');
+    await f.post('/api/queue/settings', { paused: false });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(f.calls, 0);
+    assert.equal(f.app.store.where('runs', 'ticketId', f.ticket.id).filter(r => r.appConnector).length, 0);
+    assert.equal(f.app.store.get('queue', f.job.id).status, 'paused');
+    await f.post(`/api/queue/${f.job.id}/resume`, {});
+    await until(() => f.app.store.get('tickets', f.ticket.id).appConnector?.status === 'passed');
+    await until(() => f.calls > 0);
+    assert.deepEqual(f.app.store.get('projects', f.project.id).permissions, before);
+    assert.equal(before.length, 1);
+    assert.equal(before[0].appConnector, undefined);
+    assert.notEqual(f.app.store.get('tickets', f.ticket.id).status, 'done');
+  }
+);
+
+test(
+  'legacy attachment access is reported as approved but cannot authorize a different execution flow',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await fixture(t, { unbound: true, legacy: true, paused: true });
+    const state = (await f.request('/api/state', undefined, 'GET')).data;
+    assert.equal(state.tickets.find(t => t.id === f.ticket.id).appCheckAccess.state, 'adapter-blocked');
+    await f.post('/api/queue/settings', { paused: false });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(f.app.store.get('tickets', f.ticket.id).appConnector, undefined);
+    assert.equal(f.app.store.where('runs', 'ticketId', f.ticket.id).filter(r => r.appConnector).length, 0);
+    assert.equal(f.calls, 0);
+    assert.equal(f.app.store.get('projects', f.project.id).permissions.length, 1);
+  }
+);
 
 test(
   'scoped app check resumes sign-in readiness and returns evidence to its worker without acceptance',

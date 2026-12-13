@@ -222,6 +222,15 @@ from one already-read Inbox message starting with `[Peyton test]`, in the ticket
 naming an owner-selected message, Save As or a particular build are not widened.
 The owner reviews the implemented scope and validated build before enabling it.
 
+An identical active permission already saved for the same project folder and
+ticket must be reused automatically, even if it lacks connector execution
+metadata. Derive that binding locally without rewriting the owner’s grant or
+resetting its consumed operation. Preserve queue pauses, plan checks and mission
+caps. A saved legacy attachment permission that the adapter cannot execute is a
+Peyton-owned technical blocker, not a request for the owner to approve access
+again. Report the mismatch honestly and do not silently substitute a new message
+selection, build policy or save flow.
+
 The connector is bound to the project folder, ticket, revision, approved signing
 certificate, bundle identifier, immutable signed build and current source/check
 fingerprints. Rebuilt apps need fresh checks and the native connector fixture,

@@ -10,6 +10,7 @@ import {
   connectorFrame,
   connectorPolicy,
   connectorGrant,
+  connectorAccess,
   connectorPermission,
   validConnectorPolicy,
   createAppConnectorManager,
@@ -27,6 +28,45 @@ const project = {
     identitySha1: 'A'.repeat(40)
   }
 };
+
+test('identical saved permission needs no adapter approval; legacy restrictions remain technical blockers', () => {
+  const grant = {
+    id: 'existing',
+    projectId: project.id,
+    projectPath: project.path,
+    status: 'approved',
+    approvedBy: 'owner',
+    sourceTicketId: ticketId,
+    ...connectorPermission
+  };
+  const saved = structuredClone(grant),
+    withGrant = { ...project, permissions: [grant] };
+  assert.equal(connectorGrant(withGrant, { id: ticketId })?.id, grant.id);
+  assert.deepEqual(grant, saved, 'deriving execution metadata must not rewrite owner authority');
+  assert.deepEqual(connectorAccess(withGrant, { id: ticketId }), { state: 'approved', grantId: grant.id });
+  for (const change of [
+    { sourceTicketId: randomUUID() },
+    { resource: 'all messages' },
+    { limits: connectorPermission.limits + ' Only build 104.' },
+    { actions: [connectorPermission.actions[0]] },
+    { appConnector: null },
+    { status: 'revoked' },
+    { projectPath: '/elsewhere' },
+    { approvedBy: 'worker' }
+  ])
+    assert.equal(connectorGrant({ ...project, permissions: [{ ...grant, ...change }] }, { id: ticketId }), null);
+  const legacy = {
+    ...grant,
+    resource: 'Peyton Mail · one owner-selected [Peyton test] Gmail message',
+    actions: ['Read attachment metadata for the one already-read message Ross selects.'],
+    limits: 'Build 104 only.'
+  };
+  const legacyProject = { ...project, permissions: [legacy] };
+  assert.equal(connectorGrant(legacyProject, { id: ticketId }), null);
+  assert.equal(connectorAccess(legacyProject, { id: ticketId }).state, 'adapter-blocked');
+  assert.equal(connectorAccess(legacyProject, { id: randomUUID() }), null);
+  assert.equal(connectorAccess({ ...legacyProject, path: '/moved' }, { id: ticketId }), null);
+});
 
 test('VF-01a: app checks need an exact owner grant and cannot cross project, ticket, identity, folder or action', () => {
   const policy = connectorPolicy(project, ticketId);

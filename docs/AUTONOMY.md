@@ -97,3 +97,10 @@ This is scoped operation support, not general desktop autonomy. Projects without
 the adapter still report the missing capability. Existing account grants are not
 silently converted. Owner sign-in, a genuinely new scope, budget exhaustion and
 final acceptance remain explicit boundaries.
+
+Connector execution metadata is not additional authorization. An exact saved
+scope for its original ticket can acquire that local binding automatically;
+its permission record and one-operation consumption remain unchanged. Legacy
+owner-selected-message/build-specific grants stay approved but cannot authorize
+the different automatic-selection flow. The UI attributes that adapter mismatch
+to Peyton and does not ask the owner to repeat the approval.

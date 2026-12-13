@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { appConnectorMarkup } from '../public/app-connector.js';
 import {
   recentProjects,
   rememberProject,
@@ -9,6 +10,40 @@ import {
   ticketStatusSummary,
   runOutcome
 } from '../public/ui-state.js';
+test('saved attachment permission is a Peyton adapter blocker, not another owner approval', () => {
+  const ticket = {
+    id: 'a',
+    projectId: 'p',
+    status: 'ready',
+    revision: 1,
+    baseline: {},
+    phases: [{ id: 'b', name: 'Build', status: 'pending' }],
+    questions: [],
+    dependencies: [],
+    decisionReviews: [],
+    condition: 'blocked',
+    executionBlocker: { owner: 'peyton', reason: 'Adapter unavailable', nextAction: 'Implement it' },
+    appCheckAccess: {
+      state: 'adapter-blocked',
+      detail: 'Attachment access is already approved. Peyton owns this technical blocker.'
+    }
+  };
+  const data = {
+    projects: [{ id: 'p', signing: { bundle: 'build/Peyton Mail.app' } }],
+    tickets: [ticket],
+    runs: [],
+    queue: []
+  };
+  assert.equal(primaryAction(ticket, data).key, 'results');
+  const summary = ticketStatusSummary(ticket, data);
+  assert.equal(summary.owner, 'Peyton');
+  assert.match(summary.headline, /Approved access/);
+  assert.doesNotMatch(appConnectorMarkup(ticket, data), /app-connector-preview/);
+  assert.match(appConnectorMarkup(ticket, data), /already approved/);
+  const unapproved = { ...ticket, appCheckAccess: null };
+  assert.equal(primaryAction(unapproved, data).key, 'app-connector');
+  assert.match(appConnectorMarkup(unapproved, data), /app-connector-preview/);
+});
 test('recent projects are deduplicated, Space-specific, recover from stale entries and limited to five', () => {
   const projects = Array.from({ length: 7 }, (_, i) => ({
     id: `p${i}`,
