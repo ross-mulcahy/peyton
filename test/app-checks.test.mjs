@@ -179,6 +179,88 @@ async function fixture(t, { unbound = false, legacy = false, paused = false } = 
 }
 
 test(
+  'an explicit missing-message retry preserves consumed history, rejects stale or uncertain evidence and starts no AI work',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await fixture(t, { paused: true, unbound: true });
+    const source = attachmentGrant(f.project, f.ticket);
+    f.app.store.put('projects', { ...f.app.store.get('projects', f.project.id), permissions: [source] });
+    const mission = {
+      id: `autopilot:${f.project.id}`,
+      projectId: f.project.id,
+      runId: randomUUID(),
+      status: 'stopped',
+      stopKind: 'stopped',
+      stopReason: 'The time cap was reached.',
+      stoppedAt: now(),
+      startedAt: '2020-01-01T00:00:00.000Z',
+      limits: { maxMinutes: 1, maxTokens: 1 },
+      ticketIds: [f.ticket.id]
+    };
+    f.app.store.put('local_settings', mission);
+    const path = `/api/tickets/${f.ticket.id}/app-connector`;
+    const original = (await f.request(path + '/save-as-preview', undefined, 'GET')).data;
+    await f.post(path, {
+      approve: true,
+      mode: 'save-as',
+      signature: original.signature,
+      selector: 'read-peyton-test',
+      destination: 'ticket-root',
+      checkOnly: true
+    });
+    assert.equal((await f.request(path + '/retry-preview', undefined, 'GET')).status, 409);
+    await writeFile(join(f.root, 'mode.txt'), 'no-test-message');
+    await f.post('/api/queue/settings', { paused: false });
+    await until(() => f.app.store.get('tickets', f.ticket.id).appConnector.status === 'failed');
+    await until(() => !f.app.store.get('queue', f.job.id).appConnectorOnly);
+    await f.post('/api/queue/settings', { paused: true });
+    const used = structuredClone(f.app.store.get('local_settings', `app-check:${source.id}`));
+    const failed = f.app.store.get('tickets', f.ticket.id),
+      oldGrant = failed.appConnector.grantId;
+    f.app.store.put('tickets', {
+      ...failed,
+      appConnector: {
+        ...failed.appConnector,
+        detail: 'The app check stopped. An attempted operation will not be repeated automatically.'
+      }
+    });
+    assert.equal((await f.request(path + '/retry-preview', undefined, 'GET')).status, 409);
+    f.app.store.put('tickets', failed);
+    const preview = (await f.request(path + '/retry-preview', undefined, 'GET')).data;
+    assert.equal((await f.request(path + '/retry', { signature: preview.signature })).status, 403);
+    assert.equal((await f.request(path + '/retry', { approve: true, signature: 'stale' })).status, 409);
+    assert.equal(
+      (await f.request(path + '/retry', { approve: true, signature: preview.signature }, 'POST', 'wrong')).status,
+      403
+    );
+    f.setSource('changed');
+    assert.equal((await f.request(path + '/retry', { approve: true, signature: preview.signature })).status, 409);
+    f.setSource('source');
+    await f.post(path + '/retry', { approve: true, signature: preview.signature });
+    const updated = f.app.store.get('projects', f.project.id),
+      retryGrant = updated.permissions.at(-1);
+    assert.equal(retryGrant.retryOf, oldGrant);
+    assert.equal(retryGrant.retryRunId, used.operationId);
+    assert.equal(updated.permissions.find(g => g.id === oldGrant).status, 'revoked');
+    assert.deepEqual(f.app.store.get('local_settings', `app-check:${source.id}`), used);
+    assert.equal((await f.request(path + '/retry', { approve: true, signature: preview.signature })).status, 409);
+    await writeFile(join(f.root, 'mode.txt'), 'save-as');
+    await f.post('/api/queue/settings', { paused: false });
+    await until(() => f.app.store.get('tickets', f.ticket.id).appConnector.status === 'passed');
+    await until(() => !f.app.store.get('queue', f.job.id).appConnectorOnly);
+    assert.deepEqual(f.app.store.get('local_settings', `app-check:${source.id}`), used);
+    assert.notEqual(f.app.store.get('local_settings', `app-check:${retryGrant.id}`).operationId, used.operationId);
+    assert.equal(f.app.store.where('runs', 'ticketId', f.ticket.id).filter(r => r.appConnector).length, 2);
+    assert.equal(f.app.store.get('runs', used.operationId).status, 'failed');
+    assert.deepEqual(f.app.store.get('local_settings', mission.id), mission);
+    assert.equal(f.calls, 0);
+    assert.equal(f.app.store.get('queue', f.job.id).status, 'paused');
+    assert.notEqual(f.app.store.get('tickets', f.ticket.id).status, 'done');
+    assert.equal((await f.request(path + '/retry-preview', undefined, 'GET')).status, 409);
+  }
+);
+
+test(
   'the corrected Save As flow retains original actions, consumes the source operation once and returns minimal evidence',
   { skip: process.platform !== 'darwin' },
   async t => {

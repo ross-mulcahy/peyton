@@ -72,6 +72,14 @@ and recovery evidence are under `.cache/attachment-saveas/`, including
 `install-final/post-install-verification.json`, `installed-native-check.json`
 and `live-result.json`. No account records or message contents are published.
 
+The owner subsequently authorized creating one synthetic attachment message and
+rerunning the bounded save check. That fixture was sent to the connected Gmail
+account and prepared as already read; no unrelated messages were changed. The
+first missing-message attempt remains recorded. A recovery correction is being
+validated to record the explicitly requested retry separately, preserving the
+consumed original allowance and rejecting uncertain-operation replay. The real
+save remains pending until that correction is installed and exercised.
+
 | State | Evidence | Current result |
 | --- | --- | --- |
 | Merged | GitHub main `2b952d7`, [PR #76](https://github.com/ross-mulcahy/peyton/pull/76); Peyton 0.47.2, Build 160 | Confirmed after reviewed macOS Validate success |
