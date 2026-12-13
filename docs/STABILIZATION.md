@@ -24,17 +24,21 @@ acceptance remains with the owner. PR #74 passed macOS Validate and was merged a
 
 ## Delivery states
 
-The follow-up Save As connector correction is in development as 0.47.2. It routes
+The follow-up Save As connector correction is merged as 0.47.2, Build 160, in
+[PR #76](https://github.com/ross-mulcahy/peyton/pull/76), merge `2b952d7`. It routes
 the already-selected destination through the app’s shared Save As action and
 retains the original operation counter across an explicitly approved target
-update. The native Mail fixture passes the linked action, backend tests and
-signing checks. These are isolated results, not a live Gmail attachment pass.
+update. The native Mail 0.8.1 Build 112 fixture passes the linked action, 76
+backend/OAuth tests and signing checks. These are isolated results, not a live
+Gmail attachment pass.
 The existing owner grant remains unchanged and still pins an older build; a
 corrected-target decision is required before executing newer app code. The
 owner’s message rule and destination selections have been collected privately.
 Do not treat those selections as approval to change the build target.
 
-- [ ] Finish full release gates and publish/merge the correction.
+- [x] Finish full release gates and publish/merge the correction: 429 tests, 29
+      offline evaluations with zero model calls, native package/signature/smoke,
+      source/staged secret scans, configured-credential gate and macOS CI passed.
 - [ ] Install the validated Peyton runtime with a stopped recovery backup and
       preserved-history comparison.
 - [ ] Record the corrected Mail build through the installed native runner.
@@ -42,11 +46,19 @@ Do not treat those selections as approval to change the build target.
       attachment save through the actual app. Keep the stopped AI mission and
       final acceptance unchanged.
 
+Installation is held because native control reports that the Mac is locked.
+The service remains idle on Build 157; the prior dispatch setting was restored
+after baseline capture. No app was stopped/replaced and no permission was
+changed. A recovery-backed transition and real UI inspection resume after the
+owner unlocks the Mac. The corrected-target decision is separately pending.
+Private source backups, selected-resource record, fixture evidence and the held
+installation baseline are under `.cache/attachment-saveas/`.
+
 | State | Evidence | Current result |
 | --- | --- | --- |
-| Merged | GitHub main `87a17b1`, [PR #74](https://github.com/ross-mulcahy/peyton/pull/74); Peyton 0.47.1, Build 157 | Confirmed after reviewed macOS Validate success |
-| Installed | Native Info.plist and live `/api/build`: Peyton 0.47.1, Build 157; original data directory | Confirmed; signed Peyton Mail 0.7.1 Build 100 also remains installed after real send testing |
-| Verified | 425 tests, 29 offline evaluations, signature/native smoke, matching packaged source, preserved history/configuration; actual native Mail send/reply and installed attachment permission display | Permission reuse contract and real installed display verified; live attachment operation remains blocked by adapter/saved-scope mismatch |
+| Merged | GitHub main `2b952d7`, [PR #76](https://github.com/ross-mulcahy/peyton/pull/76); Peyton 0.47.2, Build 160 | Confirmed after reviewed macOS Validate success |
+| Installed | Native Info.plist and live `/api/build`: Peyton 0.47.1, Build 157; original data directory | Build 160 transition held for Mac unlock; signed Peyton Mail Build 100 remains installed |
+| Verified | 429 tests, 29 offline evaluations, native package/signature/smoke and linked Mail Save As action fixture pass | Build 160 installed UI and real Gmail attachment operation remain unverified; historical real Send evidence is unchanged |
 | Accepted | No stabilization acceptance has been given | Final milestone and product acceptance remain owner actions |
 
 Build 157 runtime SHA-256:
