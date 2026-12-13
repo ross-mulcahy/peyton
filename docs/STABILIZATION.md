@@ -8,9 +8,9 @@ merges, installation and owner acceptance are separate events.
 
 | State | Evidence | Current result |
 | --- | --- | --- |
-| Merged | GitHub main `7d67507`, PR #67 merged; package version 0.46.1, Build 134 | Confirmed; UI cleanup awaits its release PR |
-| Installed | Native Info.plist, window title and live `/api/build`: patch candidate 0.46.2, Build 138 | Confirmed; unmerged candidate |
-| Verified | UI cleanup: 396 tests, 29 offline evaluations, signature/native smoke, isolated browser checks and installed native screens | UI cleanup verified; account and owner acceptance gaps remain |
+| Merged | GitHub main `3ac1af6`, PR #68 merged; package version 0.46.2, Build 138 | Confirmed; next stabilization patch awaits its release PR |
+| Installed | Native Info.plist, window title and live `/api/build`: patch candidate 0.46.4, Build 146 | Confirmed; unmerged candidate |
+| Verified | 405 tests, 29 offline evaluations, signature/native smoke and isolated permission/status/evidence checks | Native installation and preserved history verified; owner acceptance is separate |
 | Accepted | No stabilization acceptance has been given | Owner action required |
 
 Baseline main runtime SHA-256:
@@ -145,7 +145,7 @@ or mark the historical claim verified. A later successful build is separate evid
       absence of a real macOS permission prompt.
 - [ ] Owner accepts or requests changes on the outstanding deliverables.
 - [ ] Owner explicitly accepts or rejects this stabilization milestone.
-- [ ] Merge the checklist release PR after review/CI; stabilization acceptance is
+- [x] Merge the checklist release PR after review/CI (PRs #67 and #68); stabilization acceptance is
       a separate decision and is not implied by that merge.
 
 ## Evidence, blockers and next steps
@@ -268,3 +268,142 @@ UI runtime SHA-256:
 Local evidence is ignored under `.cache/stabilization/`: `ui-final-validate.log`,
 `ui-final-static.log`, `ui-bundle-verification.json`, `ui-native-smoke.log`,
 `ui-browser-qa.json` and `ui-recovery/post-install-verification.json`.
+
+
+## Status, evidence and completion stabilization
+
+Owner requested all four follow-ups: truthful status, usable evidence, the Gmail
+acceptance loop, and an end-to-end ordinary ticket lifecycle. This is patch
+stabilization, not permission to begin version 0.47 or accept owner deliverables.
+
+- [x] Correct “Peyton is working” on an idle, paused technical blocker. Add
+      structured activity state so queued, paused, blocked and active work differ.
+      Preserve exact blocker details under the disclosure.
+- [x] Identify review provenance: worker claims versus saved automated checks,
+      reported per-criterion gaps, recorded build, check scope and limitations.
+      Compare saved source/build fingerprints and test configuration when opening
+      review, without changing any record. Exercise stale files/configuration,
+      missing reports, running checks, later failures, foreign Origin and missing IDs.
+- [x] Find and fix the permission-context defect in ticket working copies: a valid
+      existing one-file grant disappeared because the copy changed project.path.
+      Project the active original-folder grants into the copy’s context; retain
+      exact resources/actions/limits/fingerprints. Tests exclude revoked, foreign
+      and previous-folder grants and prove saved project records are untouched.
+- [x] Audit the outstanding Gmail deliverables privately. A current supplied-file
+      approval already exists and the bytes still match. Do not request it again
+      merely because a worker lost its context. Older Gmail-session approvals are
+      bound to a previous project folder and remain unusable.
+- [x] Back up the real workspace, then run the existing isolated CD46A project
+      checks. Build, backend/OAuth tests, network-blocked smoke, approved signing
+      and native smoke all pass on Peyton Mail 0.7.1 Build 98. Verify saved artifact
+      hashes, formatted fixture rendering, active-content controls, plaintext
+      fallback and an empty resource-request log. This is fixture evidence, not
+      a real-account observation. The owner accepted this deliverable after reviewing it.
+- [x] Confirm Attachments’ saved checks still match its working copy, Build 103;
+      the native report includes the attachment list. Its real Gmail save remains
+      unobserved, despite a worker’s “met” label for a partly automated criterion.
+      Prepare an owner-only exact-action assessment on that existing ticket.
+- [x] Test one complete synthetic lifecycle through actual APIs: clarification,
+      assessment/approval, paused and running queue, cancellation, bounded native
+      recovery, Build/Verify, requested rework, stale-review rejection, acceptance,
+      a validated backup and service restart with history retained. Stub workers
+      and a synthetic native report make no claim about live model compliance.
+- [x] Validate 402 tests (zero skips), 29 offline evaluations (zero model calls),
+      runtime fingerprint, deep strict signature and isolated native smoke for
+      candidate 0.46.3, Build 145.
+- [x] Install the candidate after the owner finished their review, with a fresh
+      idle check, recovery copy and preserved-history comparison. All four projects,
+      44 tickets, 276 runs, four captures and four Trash entries compare identically;
+      private configuration hashes match. The owner accepted the HTML deliverable
+      and requested changes on a separate signing deliverable. Dispatch is held
+      during the owner’s signed-build observation so a rebuild cannot replace it.
+- [ ] Complete the real Gmail observation and exact-build Keychain observation
+      where existing permissions and supported app-owned capabilities allow it.
+      No broader host experiment, new session access or synthetic live pass.
+- [ ] Owner accepts or requests changes on the deliverables and explicitly
+      accepts/rejects the stabilization milestone.
+
+Private evidence is under `.cache/stabilization/trust/`: `acceptance-audit.json`,
+`gmail-check-state.json`, `native-report.json`, `native-webkit-resource-requests.json`,
+`lifecycle-test.log`, `validate-final.log`, `bundle-verification.json` and `recovery/`.
+Project-specific decisions and private file details remain outside public Git.
+
+
+### Reported Ask Peyton clipping
+
+The owner reported a chat panel cut off by the ticket dialog. The panel was a
+fixed aside appended inside the scrolling dialog. Give chat its own native
+top-layer dialog outside rendered ticket content, using Modern Web Guidance for
+focus, Escape and clipping boundaries. Preserve the unsent draft and isolate
+asynchronous project responses. Show reply timestamps and changed-record notices.
+Synthetic browser checks sent a question and received a stub response; at 390 px,
+the panel fits from x=20 to x=370 with equal client/scroll widths (348 px). Escape
+closes chat while leaving the ticket open, and reopening retains an unsent draft.
+Installed native WebKit shows the full chat and Ask button, and old saved history
+is explicitly marked stale.
+
+A signing delivery gap was also established without reading credentials or
+changing Keychain: the running mail app came from the project’s ad hoc build,
+while Peyton checked a separate Apple Development-signed copy. Signature checks
+identify the exact signed Build 98 for the owner to observe. This does not yet
+prove repeated prompt behavior or cross-build account access. The owner performs
+any sign-in/Keychain choice and retains final acceptance. No host experiment was
+started and no new Gmail permission was applied by the stabilizer.
+
+
+Final combined validation: 402 tests and 29 offline contract replays passed on
+unchanged source, with zero skipped tests. The cancellation scenario initially
+exposed a race in its synthetic worker: cancellation could precede installing
+its abort listener. The fixture now also handles an already-aborted signal; the
+full suite and standalone scenario pass without raising timeouts or bypassing
+checks. The final package fingerprint/signature/native smoke match Build 145.
+
+The native chat check returned a real read-only reply acknowledging the accepted
+HTML ticket and paused work; it did not claim work was running. Detailed reply
+accuracy remains bounded by the records and provider response. A fresh assessment
+was requested for the repeated newsletter permission request after installing the
+context fix; no new file grant was applied by the stabilizer. The owner’s live
+signed-build observation and outstanding exact-action approval remain owner steps.
+
+## Permission approval during active work
+
+The owner encountered “Finish active work before approving a new project
+permission” while a different ticket was running. The check was global, even
+though the pending ticket's decision and the active worker's saved permissions
+were independent. Existing project-folder access already inherits across phases;
+this fix does not infer Gmail access or other external permissions from it.
+
+- [x] Permit an explicit additional project grant while another ticket runs.
+      Keep the same-ticket active-run, maintenance, stale-assessment and owner
+      approval checks. Replacing a file grant and revocation still wait for idle.
+- [x] Retain the active worker's saved permission context. Adopt the added grant
+      only into future queue plans that matched the unchanged project beforehand.
+      Keep manual pauses, changed plans and other projects untouched; discard
+      old paid estimates so the ordinary spending approval gate runs again.
+- [x] Synthetic API checks hold an actual worker open during approval, prove its
+      context is unchanged, and verify later phases inherit the exact grant.
+      Negative cases cover replay, stale context, missing consent, same-ticket
+      activity, cross-project scope and replacement/revocation adoption.
+- [x] Full validation passes: 405 tests, no failures or skips, and 29 offline
+      evaluations with no model calls. The packaged runtime fingerprint, deep
+      strict signature and isolated native smoke all pass for 0.46.4, Build 146.
+- [x] Validate a 91,310,025-byte portable backup and retain the stopped workspace
+      clone and previous application. Install after an idle check; compare all
+      four projects, 44 tickets, 282 runs, four captures and four Trash records
+      identically across restart. Configuration hashes match; dispatch intent is
+      restored. Native UI and live API show 0.46.4, Build 146, with the owner's
+      attachment permission request still pending. No new access was granted.
+- [ ] Publish the combined update for owner review and merge. It includes the
+      prior chat/status/evidence fixes so only one release needs to be merged.
+- [ ] Owner decides the outstanding attachment access request and acceptance.
+      The stabilizer does not approve it on the owner's behalf.
+
+The owner reported no repeated prompts when reopening the same approved signed
+mail Build 98. That observation is recorded on the original local ticket; it is
+not cross-build Keychain evidence or acceptance. The prior dispatch setting was
+restored after the owner completed that observation. No Keychain settings changed.
+
+Ignored local evidence: `.cache/stabilization/permission-validate.log`,
+`permission-native-smoke/bundle-verification.json` and
+`permission-recovery/post-install-verification.json` (the latter two directories
+are also under `.cache/stabilization/`). Full private records stay outside Git.

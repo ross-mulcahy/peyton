@@ -113,6 +113,7 @@ export function createWorkflowUI({
       run =>
         ['execute', 'verification'].includes(run.type) && run.ticketId === ticketId && run.revision !== ticket.revision
     );
+    const freshness = await api(`/api/tickets/${ticketId}/review-evidence`, undefined, 'GET').catch(() => null);
     const completed = ticket.phases.filter(phase => phase.status === 'completed');
     const restartPhase = completed.find(p => /^build$/i.test(p.name.trim())) ?? completed[0];
     const active = runs.some(run => run.status === 'running');
@@ -144,7 +145,8 @@ export function createWorkflowUI({
           checkScreenshots,
           screenshots,
           providerName,
-          date
+          date,
+          freshness
         })
       ),
       'DELIVERABLE REVIEW'

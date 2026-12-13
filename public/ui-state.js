@@ -196,10 +196,12 @@ export function ticketStatusSummary(ticket, data) {
     owner: 'You',
     next: 'Review the ticket.',
     detail: '',
-    running: false
+    running: false,
+    activity: 'idle'
   };
   if (ticket.status !== 'done') result.remaining.push('Your final acceptance');
-  const set = (headline, owner, nextStep) => Object.assign(result, { headline, owner, next: nextStep });
+  const set = (headline, owner, nextStep, activity = 'idle') =>
+    Object.assign(result, { headline, owner, next: nextStep, activity });
   if (ticket.status === 'done') {
     result.remaining = [];
     return set('Accepted — ticket complete', 'Nobody', 'No further action is required for this ticket.');
@@ -221,7 +223,8 @@ export function ticketStatusSummary(ticket, data) {
       active.type === 'decision'
         ? 'Peyton'
         : `Peyton · ${{ codex: 'Codex', deepseek: 'DeepSeek', openrouter: 'OpenRouter', local: 'local tests' }[active.provider] || 'assigned worker'}`,
-      'No action needed from you while this run continues.'
+      'No action needed from you while this run continues.',
+      'running'
     );
   }
   if (['awaiting_confirmation', 'artifact_unavailable'].includes(ticket.liveConfirmation?.status)) {
@@ -253,7 +256,8 @@ export function ticketStatusSummary(ticket, data) {
       'Peyton',
       data.active
         ? 'Waiting for the current run to finish, then Peyton will review your input.'
-        : 'Peyton will review your saved input. No action needed from you yet.'
+        : 'Peyton will review your saved input. No action needed from you yet.',
+      'queued'
     );
   }
   if (questions.length) {
@@ -261,11 +265,12 @@ export function ticketStatusSummary(ticket, data) {
     return set('Waiting for your answer', 'You', 'Answer the outstanding questions in Questions & Decisions.');
   }
   if (ticket.condition === 'blocked' && ticket.executionBlocker) {
-    result.detail = ticket.executionBlocker.reason;
+    result.detail = ticket.executionBlocker.reason + ' ' + ticket.executionBlocker.nextAction;
     return set(
       'Blocked — phase pending',
       'Peyton',
-      ticket.executionBlocker.reason + ' ' + ticket.executionBlocker.nextAction + ' No answer is requested from you.'
+      'This phase is stopped by a technical blocker. Nothing is running on this ticket. Peyton owns the technical next step; no answer is requested from you. See Progress & details for the saved reason and proposed resolution.',
+      'blocked'
     );
   }
   if (dependencies.length)
@@ -287,7 +292,8 @@ export function ticketStatusSummary(ticket, data) {
       return set(
         'Queue paused — nothing running on this ticket',
         'You',
-        'Unpause dispatch in Queue when you want work to continue.'
+        'Unpause dispatch in Queue when you want work to continue.',
+        'paused'
       );
     if (job.status === 'awaiting_approval')
       return set(
@@ -301,7 +307,8 @@ export function ticketStatusSummary(ticket, data) {
       return set(
         'Ticket paused — nothing running',
         reason.owner === 'peyton' ? 'Peyton' : 'You',
-        reason.text || 'Open Queue to review the pause and resume the ticket.'
+        reason.text || 'Open Queue to review the pause and resume the ticket.',
+        'paused'
       );
     }
     return set(
@@ -309,7 +316,8 @@ export function ticketStatusSummary(ticket, data) {
       'Peyton',
       data.active
         ? 'Waiting for another active run to finish.'
-        : `Peyton will dispatch ${next.name} using the saved assignment.`
+        : `Peyton will dispatch ${next.name} using the saved assignment.`,
+      'queued'
     );
   }
   if (ticket.condition === 'checks_pending' && next?.checksPending)
