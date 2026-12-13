@@ -231,6 +231,26 @@ Peyton-owned technical blocker, not a request for the owner to approve access
 again. Report the mismatch honestly and do not silently substitute a new message
 selection, build policy or save flow.
 
+The Save As connector accepts an owner-selected newest already-read test Inbox
+message rule and the ticket folder as its destination. It calls the app’s shared
+Save As action with that already-chosen destination; the OS folder chooser is not
+operated again. Ordinary interactive Save As retains its chooser. Native app
+fixtures must exercise the linked action, and a live pass requires the real
+signed app plus independent verification of the created file. Reject overwrites,
+links, oversized output, malformed receipts, changed profiles and fixture/live
+substitution. Keep private contents, filenames and hashes out of the saved live
+report when the source permission allows only file-appearance/build evidence.
+
+A grant pinned to an older binary cannot silently authorize corrected executable
+code. Offer an exact validated-target preview and preserve the original grant in
+history. After the owner approves that target policy, retain the same resource
+and actions, consume the original grant’s one operation, and continue without
+further target approval solely for a validated rebuild. Do not reset an uncertain
+operation during migration. An explicit one-off native check may run outside a
+stopped AI mission; it must start no worker, leave the original mission and its
+caps unchanged, and hold the queue afterward. Global/manual pause and genuine
+questions, dependency, provider and access gates still apply.
+
 The connector is bound to the project folder, ticket, revision, approved signing
 certificate, bundle identifier, immutable signed build and current source/check
 fingerprints. Rebuilt apps need fresh checks and the native connector fixture,

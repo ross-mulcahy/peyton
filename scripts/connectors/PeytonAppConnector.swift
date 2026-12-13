@@ -3,6 +3,36 @@
 import Foundation
 import CryptoKit
 import Darwin
+import AppKit
+
+// Save As uses the same destination resolver for UI and connector actions.
+// A destination already chosen by the owner does not reopen the OS chooser.
+// Interactive Save As still presents the ordinary NSSavePanel.
+@MainActor enum PeytonAttachmentSaveAction {
+    static func choose(name: String, window: NSWindow, destination: URL? = nil,
+                       completion: @escaping (URL?) -> Void) {
+        if let destination {
+            guard destination.lastPathComponent == name,
+                  !FileManager.default.fileExists(atPath: destination.path) else { completion(nil); return }
+            completion(destination)
+            return
+        }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { completion(nil); return }
+            completion(url)
+        }
+    }
+
+    nonisolated static func write(_ data: Data, to url: URL) throws {
+        try PeytonAttachmentFile.save(data, to: url)
+    }
+
+    nonisolated static func write(_ data: Data, directory: Int32, name: String) throws {
+        try PeytonAttachmentFile.saveExclusive(data, directory: directory, name: name)
+    }
+}
 
 struct PeytonConnectorRequest: Decodable, Sendable {
     let type: String
@@ -14,6 +44,7 @@ struct PeytonConnectorRequest: Decodable, Sendable {
     let directory: String
     let name: String
     let maxBytes: Int
+    var usesSaveAs: Bool { directory == root }
 
     static func decode(_ data: Data) throws -> Self {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -28,7 +59,7 @@ struct PeytonConnectorRequest: Decodable, Sendable {
               value.operation == "mail.attachment-save", value.selector == "read-peyton-test",
               value.maxBytes == 25_000_000, value.root.hasPrefix("/"),
               String(cString: physical) == value.root,
-              value.directory == value.root + "/build/peyton-checks",
+              [value.root, value.root + "/build/peyton-checks"].contains(value.directory),
               value.name == "attachment-" + value.id + ".bin" else { throw PeytonConnectorFailure.failed }
         return value
     }
@@ -66,6 +97,11 @@ enum PeytonAttachmentFile {
         let root = Darwin.open(request.root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard root >= 0 else { throw PeytonConnectorFailure.failed }
         defer { Darwin.close(root) }
+        if request.usesSaveAs {
+            let copy = dup(root)
+            guard copy >= 0 else { throw PeytonConnectorFailure.failed }
+            return copy
+        }
         let build = openat(root, "build", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard build >= 0 else { throw PeytonConnectorFailure.failed }
         defer { Darwin.close(build) }
@@ -92,11 +128,23 @@ enum PeytonAttachmentFile {
     }
 }
 
+private final class PeytonConnectorOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var used = false
+    func take() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !used else { return false }
+        used = true
+        return true
+    }
+}
+
 final class PeytonAppConnector: @unchecked Sendable {
     static var requested: Bool { CommandLine.arguments.contains("--peyton-connector") }
     private let state: @MainActor () -> String
     private let execute: @MainActor (PeytonConnectorRequest, @escaping @Sendable (Result<PeytonConnectorAttachment, PeytonConnectorFailure>) -> Void) -> Void
     private let disconnected: @MainActor () -> Void
+    private let saveAs: (@MainActor (PeytonConnectorRequest, @escaping @Sendable (Bool) -> Void) -> Void)?
     private let mode: String
     private let version: String
     private let build: String
@@ -109,9 +157,11 @@ final class PeytonAppConnector: @unchecked Sendable {
     init(mode: String, version: String, build: String,
          state: @escaping @MainActor () -> String,
          execute: @escaping @MainActor (PeytonConnectorRequest, @escaping @Sendable (Result<PeytonConnectorAttachment, PeytonConnectorFailure>) -> Void) -> Void,
-         disconnected: @escaping @MainActor () -> Void) {
+         disconnected: @escaping @MainActor () -> Void,
+         saveAs: (@MainActor (PeytonConnectorRequest, @escaping @Sendable (Bool) -> Void) -> Void)? = nil) {
         self.mode = mode; self.version = version; self.build = build
         self.state = state; self.execute = execute; self.disconnected = disconnected
+        self.saveAs = saveAs
     }
 
     @MainActor
@@ -166,31 +216,59 @@ final class PeytonAppConnector: @unchecked Sendable {
 
     @MainActor
     private func perform(_ request: PeytonConnectorRequest) {
-        guard !used, state() == "ready", let directory = try? PeytonAttachmentFile.openOutputDirectory(request) else {
+        guard !used, state() == "ready", !request.usesSaveAs || saveAs != nil,
+              let directory = try? PeytonAttachmentFile.openOutputDirectory(request) else {
             finish(request.id, .failure(.failed)); return
         }
         used = true
+        let resultOnce = PeytonConnectorOnce()
         execute(request) { result in
-            defer { Darwin.close(directory) }
+          guard resultOnce.take() else { return }
+          Task { @MainActor in
             do {
                 let attachment = try result.get()
                 guard attachment.readPreserved, attachment.labelsPreserved, attachment.starsPreserved else {
                     throw PeytonConnectorFailure.failed
                 }
-                try PeytonAttachmentFile.saveExclusive(attachment.data, directory: directory, name: request.name)
-                self.finish(request.id, .success(attachment))
+                if request.usesSaveAs, let saveAs = self.saveAs {
+                    let saveOnce = PeytonConnectorOnce()
+                    saveAs(request) { accepted in
+                        guard saveOnce.take() else { return }
+                        self.save(request, attachment, directory: directory, accepted: accepted)
+                    }
+                } else {
+                    self.save(request, attachment, directory: directory, accepted: true)
+                }
             } catch {
+                Darwin.close(directory)
                 self.finish(request.id, .failure(error as? PeytonConnectorFailure ?? .failed))
             }
+          }
         }
     }
 
-    private func finish(_ id: String, _ result: Result<PeytonConnectorAttachment, PeytonConnectorFailure>) {
+    private func save(_ request: PeytonConnectorRequest, _ attachment: PeytonConnectorAttachment,
+                      directory: Int32, accepted: Bool) {
+        defer { Darwin.close(directory) }
+        do {
+            guard accepted else { throw PeytonConnectorFailure.cancelled }
+            if request.usesSaveAs {
+                try PeytonAttachmentSaveAction.write(attachment.data, directory: directory, name: request.name)
+            } else {
+                try PeytonAttachmentFile.saveExclusive(attachment.data, directory: directory, name: request.name)
+            }
+            finish(request.id, .success(attachment), saveAsUsed: request.usesSaveAs)
+        } catch { finish(request.id, .failure(error as? PeytonConnectorFailure ?? .failed)) }
+    }
+
+    private func finish(_ id: String, _ result: Result<PeytonConnectorAttachment, PeytonConnectorFailure>, saveAsUsed: Bool = false) {
         switch result {
         case .success(let value):
-            send(["type":"result", "id":id, "code":"passed", "bytes":value.data.count,
+            var receipt: [String: Any] = ["type":"result", "id":id, "code":"passed", "bytes":value.data.count,
                   "sha256":SHA256.hash(data: value.data).map { String(format:"%02x", $0) }.joined(),
-                  "readPreserved":value.readPreserved,"labelsPreserved":value.labelsPreserved,"starsPreserved":value.starsPreserved])
+                  "readPreserved":value.readPreserved,"labelsPreserved":value.labelsPreserved,"starsPreserved":value.starsPreserved]
+            if saveAsUsed { receipt["saveAsUsed"] = true }
+            send(receipt)
         case .failure(let failure):
             send(["type":"result", "id":id,"code":failure.rawValue,"bytes":0,"sha256":"",
                   "readPreserved":false,"labelsPreserved":false,"starsPreserved":false])

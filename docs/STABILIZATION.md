@@ -24,6 +24,24 @@ acceptance remains with the owner. PR #74 passed macOS Validate and was merged a
 
 ## Delivery states
 
+The follow-up Save As connector correction is in development as 0.47.2. It routes
+the already-selected destination through the app’s shared Save As action and
+retains the original operation counter across an explicitly approved target
+update. The native Mail fixture passes the linked action, backend tests and
+signing checks. These are isolated results, not a live Gmail attachment pass.
+The existing owner grant remains unchanged and still pins an older build; a
+corrected-target decision is required before executing newer app code. The
+owner’s message rule and destination selections have been collected privately.
+Do not treat those selections as approval to change the build target.
+
+- [ ] Finish full release gates and publish/merge the correction.
+- [ ] Install the validated Peyton runtime with a stopped recovery backup and
+      preserved-history comparison.
+- [ ] Record the corrected Mail build through the installed native runner.
+- [ ] Obtain the explicit corrected-target decision, then execute the one live
+      attachment save through the actual app. Keep the stopped AI mission and
+      final acceptance unchanged.
+
 | State | Evidence | Current result |
 | --- | --- | --- |
 | Merged | GitHub main `87a17b1`, [PR #74](https://github.com/ross-mulcahy/peyton/pull/74); Peyton 0.47.1, Build 157 | Confirmed after reviewed macOS Validate success |

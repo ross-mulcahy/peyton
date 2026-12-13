@@ -39,7 +39,27 @@ test('saved attachment permission is a Peyton adapter blocker, not another owner
   assert.equal(summary.owner, 'Peyton');
   assert.match(summary.headline, /Approved access/);
   assert.doesNotMatch(appConnectorMarkup(ticket, data), /app-connector-preview/);
-  assert.match(appConnectorMarkup(ticket, data), /already approved/);
+  assert.match(summary.next, /already approved/);
+  assert.equal(appConnectorMarkup(ticket, data), '', 'do not duplicate the summary in a second panel');
+  const checked = {
+    ...data,
+    runs: [
+      {
+        ticketId: ticket.id,
+        type: 'verification',
+        revision: 1,
+        status: 'succeeded',
+        report: { passed: true, checks: [{ kind: 'native-smoke', passed: true, connectorSaveAsFixturePassed: true }] }
+      }
+    ]
+  };
+  assert.match(appConnectorMarkup(ticket, checked), /Review corrected app/);
+  assert.equal(ticketStatusSummary(ticket, checked).owner, 'You');
+  const failed = {
+    ...checked,
+    runs: [...checked.runs, { ticketId: ticket.id, revision: 1, type: 'verification', status: 'failed' }]
+  };
+  assert.doesNotMatch(appConnectorMarkup(ticket, failed), /Review corrected app/);
   const unapproved = { ...ticket, appCheckAccess: null };
   assert.equal(primaryAction(unapproved, data).key, 'app-connector');
   assert.match(appConnectorMarkup(unapproved, data), /app-connector-preview/);
