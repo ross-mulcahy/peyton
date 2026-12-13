@@ -71,3 +71,29 @@ reason so future changes demonstrate reduced supervision rather than more labels
 Prompt/model/skill changes require the separately configured, budgeted live
 before/after evaluations in AGENTS.md. No live evaluation budget is inferred from
 this autonomy direction.
+
+## Scoped connector implementation
+
+The v0.47 candidate implements the first native operation described in
+REQUIREMENTS: one bounded attachment save through the project’s signed app. The
+app SDK is `scripts/connectors/PeytonAppConnector.swift`. It uses inherited private
+pipes (FD 3 requests, FD 4 redacted replies), not a network listener or a worker
+command tool. Supported apps must include `PeytonAppConnectorVersion=1` in their
+Info.plist and exercise their linked adapter in their isolated native smoke test,
+recording the exact check name exported as `appConnectorCheck`. The demo fixture
+must use isolated data and must never authenticate. Production hello identifies
+mode `live`; a fixture hello cannot satisfy a real check.
+
+Peyton retains signed builds by project and verification run. Scope previews bind
+the current validated app, ticket revision, source and targets. Approval is an
+owner action, may occur during unrelated work, and adopts only the saved ticket
+plan. A private native runner reserves the normal dispatch slot, records one
+operation before writing to the pipe, validates receipts and saved bytes, then
+returns evidence to the assigned worker. Sign-in readiness wakes the recovery
+pump. Two persisted connection attempts are allowed before any operation; a sent
+operation is never replayed automatically, including after a service restart.
+
+This is scoped operation support, not general desktop autonomy. Projects without
+the adapter still report the missing capability. Existing account grants are not
+silently converted. Owner sign-in, a genuinely new scope, budget exhaustion and
+final acceptance remain explicit boundaries.

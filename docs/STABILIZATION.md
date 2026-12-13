@@ -10,8 +10,8 @@ installation and owner acceptance are separate events.
 
 | State | Evidence | Current result |
 | --- | --- | --- |
-| Merged | GitHub main `43d69fc`, PR #70 merged; package version 0.46.4, Build 146 | Confirmed; next dispatch fix awaits its release gates |
-| Installed | Native Info.plist and live `/api/build`: patch candidate 0.46.5, Build 148 | Confirmed; dispatch fix awaits release integration |
+| Merged | GitHub main `32623ee`, PR #71 merged; package version 0.46.5, Build 148 | Confirmed; scoped connector candidate awaits release gates |
+| Installed | Native Info.plist and live `/api/build`: 0.46.5, Build 148 | Confirmed; scoped connector candidate is not yet installed |
 | Verified | 408 tests, 29 offline evaluations, signature/native smoke and isolated dispatch/permission/status/evidence checks | Native installation and preserved history verified; owner acceptance is separate |
 | Accepted | No stabilization acceptance has been given | Owner action required |
 
@@ -448,3 +448,31 @@ Direction and completion criteria: [AUTONOMY.md](AUTONOMY.md). Private evidence:
 `dispatch-native-smoke/bundle-verification.json`,
 `dispatch-recovery/post-install-verification.json` and
 `dispatch-recovery/autonomy-resume.json` (all under `.cache/stabilization/`).
+
+
+## Scoped connector candidate — 13 December
+
+- [x] Preserve the existing attachment ticket copy and source hashes before
+  integration; pause its blocked job only. No account grant or final acceptance
+  was made on the owner’s behalf.
+- [x] Native private-pipe transport passes bounded write/hash, sign-in readiness,
+  scope/identity mismatch, revocation, altered mailbox, cancellation and linked
+  output negative cases.
+- [x] The linked Mail adapter passes its isolated build, 76 backend/OAuth tests,
+  network-blocked backend smoke, approved signing and native connector smoke.
+- [x] Synthetic server recovery hands successful evidence back to the worker,
+  preserves owner acceptance, rejects forged/stale approvals and does not replay
+  a persisted consumed operation. These are fixture results, not live Gmail proof.
+- [ ] Finish full release gates, publish/review/merge and install the candidate.
+- [ ] Record an immutable validated app snapshot in the installed runner.
+- [ ] Owner reviews the concrete new connector scope. Older build-specific,
+  owner-selected-message/Save As grants are preserved and do not authorize the
+  new prefix-based selection and shared-writer operation.
+- [ ] Observe the approved live check and worker continuation; retain any genuine
+  sign-in, account, budget or product gate. Final ticket acceptance remains open.
+
+Private integration evidence and recoverable original project files live under
+`.cache/app-connector/`; project source, account records and attachments are not
+published with Peyton. New capability release: 0.47.0; build metadata is generated
+by the release tooling after final source changes. The milestone remains
+unaccepted until the owner explicitly accepts it.

@@ -13,6 +13,7 @@ import { instrumentStore } from './lib/server/store-diagnostics.mjs';
 import { createChangeFeed } from './lib/server/changes.mjs';
 import { createServices } from './lib/server/services.mjs';
 import { createRunner } from './lib/server/runs.mjs';
+import { createAppChecks } from './lib/server/app-checks.mjs';
 import { createDecisionPump } from './lib/server/decision-pump.mjs';
 import { createGuidance } from './lib/server/guidance.mjs';
 import { createChat } from './lib/server/chat.mjs';
@@ -40,6 +41,7 @@ export function createApp(
     benchmarkOptions = {},
     context7Options = {},
     priceOptions = {},
+    appConnectorOptions = {},
     ownerFileOptions = {}
   } = /**
    * @type {{
@@ -53,6 +55,7 @@ export function createApp(
    *   benchmarkOptions?: object,
    *   context7Options?: object,
    *   priceOptions?: { fetchImpl?: typeof fetch | null },
+   *   appConnectorOptions?: Parameters<typeof createAppChecks>[1],
    *   ownerFileOptions?: { home?: string }
    * }}
    */ ({})
@@ -99,6 +102,7 @@ export function createApp(
   Object.assign(app, createRunner(app));
   Object.assign(app, createGuidance(app));
   Object.assign(app, createChat(app));
+  Object.assign(app, createAppChecks(app, appConnectorOptions));
   Object.assign(app, createDecisionPump(app));
   const { quoteRun, startRun, kickDecisionReviews } = app;
   // The decision pump runs when the workspace changes, and at least once a
@@ -140,6 +144,7 @@ export function createApp(
   });
   async function close() {
     app.closing = true;
+    app.appChecks.manager.close();
     app.changes.close();
     app.queue.close();
     app.autopilot.close();

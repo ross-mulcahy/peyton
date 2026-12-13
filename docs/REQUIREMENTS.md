@@ -212,3 +212,34 @@ Review evidence: label worker per-criterion statements as reported claims, show 
 Ticket copies retain only grants currently valid for their original project folder, with the same resource, actions, limits and file fingerprint. This is a context projection; it never rewrites an approval, revives revoked/foreign/old-folder access or creates a new grant. A changed project folder requires renewed owner authorization.
 
 Ask Peyton stays entirely within the viewport when opened from a scrolling ticket. Its own native dialog preserves focus and Escape behavior; closing chat leaves the ticket open. Preserve an unsent question across reopening and loading, isolate project histories across asynchronous responses, and label reply times. Warn when ticket records changed after an earlier reply rather than displaying history as live status. Do not automatically spend money to refresh old answers.
+
+### Scoped native app checks (v0.47)
+
+Peyton may finish a supported, explicitly approved signed-in app check through a
+private app connector. The first operation saves one attachment (25 MB maximum)
+from one already-read Inbox message starting with `[Peyton test]`, in the ticket’s
+`build/peyton-checks` folder. This is a new concrete permission; older permissions
+naming an owner-selected message, Save As or a particular build are not widened.
+The owner reviews the implemented scope and validated build before enabling it.
+
+The connector is bound to the project folder, ticket, revision, approved signing
+certificate, bundle identifier, immutable signed build and current source/check
+fingerprints. Rebuilt apps need fresh checks and the native connector fixture,
+while the explicitly approved current-validated-build policy avoids a new grant
+solely for an unchanged rebuild. Credentials, sign-in and private attachment
+contents stay in the app. Peyton receives bounded redacted receipts and verifies
+the saved file hash independently. Read flags, labels and stars must be preserved.
+No mailbox mutation, arbitrary app command, arbitrary path or generic host script
+is exposed. This check covers the app backend and shared attachment file writer;
+it does not claim independent operation of the macOS Save dialog.
+
+An approved check waits for sign-in readiness and resumes automatically without
+Start/requeue coordination. Connection attempts are bounded and persisted. One
+operation is consumed before dispatch and never silently replayed after an
+uncertain result or restart. Revocation, cancellation, stale code, signature or
+scope, malformed output and changed mailbox state fail closed. Global/manual
+pauses, genuine owner questions, dependency, spending and acceptance gates remain.
+A repaired ticket retains its original mission time/token caps while unrelated
+failed tickets stay paused. No new allowance is created.
+A passing app check returns evidence to the worker; it does not accept a ticket
+or declare its Build phase complete by itself.
