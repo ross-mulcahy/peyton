@@ -24,10 +24,10 @@ acceptance remains with the owner. PR #74 passed macOS Validate and was merged a
 
 ## Delivery states
 
-Current installed runtime: 0.47.3, Build 162, merged in
-[PR #79](https://github.com/ross-mulcahy/peyton/pull/79), main `681ce86`.
+Current installed runtime: 0.47.4, Build 163, merged in
+[PR #80](https://github.com/ross-mulcahy/peyton/pull/80), main `dc1aee6`.
 Its source fingerprint, strict signature, live health and native metadata match.
-All 4 projects, 44 tickets, 309 existing runs, 4 captures and 4 Trash records and
+All 4 projects, 44 tickets, 311 existing runs, 4 captures and 4 Trash records and
 private configuration hashes compare identically across its recovery-backed
 installation. Full gates passed: 430 tests, 29 offline evaluations with no model
 calls, native/signature/smoke checks, secret scans and macOS CI.
@@ -45,8 +45,33 @@ removed. The private Mail correction reads to a bounded EOF and accepts only an
 exact encoded length or strict base64 with the corresponding CRLF-to-LF length;
 truncation, invalid encoding and decoded/wire limits remain checked. Mail 0.8.2
 Build 117 passes 77 backend/OAuth tests, blocked-network smoke, signing and linked
-native fixture checks. Its actual Gmail save remains pending installed-runner
-verification and execution. Private evidence is under `.cache/attachment-saveas/`.
+native fixture checks. The installed runner retained its immutable signed copy.
+
+**Real Gmail save: passed.** The installed connector launched that actual signed
+Mail 0.8.2 Build 117, selected the already-read synthetic test message and saved
+one attachment inside the selected ticket folder through the shared Save As
+action. The native runner independently verified the created file, and a separate
+in-memory comparison matched it byte-for-byte to the known synthetic fixture.
+Independent Gmail metadata before/after showed identical read state, labels and
+history ID; the app also reported preserving flags, labels and stars. No new
+build approval or repeated sign-in was required. The real Peyton UI displays the
+successful check and saved-attachment result.
+
+The earlier missing-message and app-failure runs, grants and consumed allowances
+remain recorded. The follow-up stayed within the owner's standing instruction to
+finish this scoped check after fixing the app: same message rule, destination,
+read/save actions and 25 MB limit. No uncertain operation was replayed, no old
+counter was reset and no additional messages were sent. The stopped AI mission
+and its limits are unchanged; the ticket's queue entry remains paused after the
+requested native check. The ticket and stabilization milestone remain unaccepted.
+This verifies this live attachment path, not every attachment scenario or the
+completion of pending worker phases.
+
+Private evidence under `.cache/attachment-saveas/` includes
+`install-confirmed-recovery/post-install-verification.json`,
+`fixed-mail-installed-check.json`, `confirmed-live-result.json` and
+`gmail-preservation.json`. Public records contain no account IDs, attachment
+contents, original filenames or file hashes.
 
 The follow-up Save As connector correction is merged as 0.47.2, Build 160, in
 [PR #76](https://github.com/ross-mulcahy/peyton/pull/76), merge `2b952d7`. It routes
@@ -70,10 +95,10 @@ additional build approval was requested.
 - [x] Record the corrected Mail build through the installed native runner.
 - [x] Execute the authorized live check through the actual signed app; record
       its genuine failure instead of treating isolated fixtures as live proof.
-- [ ] Complete a real attachment save after an eligible test message is available.
+- [x] Complete a real attachment save after an eligible test message is available.
       The stopped AI mission and final acceptance remain unchanged.
 
-The Mac was subsequently unlocked. Build 160 is installed in the original data
+The Mac was subsequently unlocked. Build 160 was installed in the original data
 directory and its real native UI displays the matching version/build. Before
 switching, dispatch was paused and the idle service identity checked; the old
 app and a complete stopped workspace clone were retained. SQLite integrity was
@@ -99,16 +124,16 @@ and `live-result.json`. No account records or message contents are published.
 The owner subsequently authorized creating one synthetic attachment message and
 rerunning the bounded save check. That fixture was sent to the connected Gmail
 account and prepared as already read; no unrelated messages were changed. The
-first missing-message attempt remains recorded. A recovery correction is being
-validated to record the explicitly requested retry separately, preserving the
-consumed original allowance and rejecting uncertain-operation replay. The real
-save remains pending until that correction is installed and exercised.
+first missing-message attempt remains recorded. The recovery corrections were
+validated, merged and installed, preserving every consumed allowance and
+rejecting uncertain-operation replay. The later corrected-app save passed as
+recorded above.
 
 | State | Evidence | Current result |
 | --- | --- | --- |
-| Merged | GitHub main `2b952d7`, [PR #76](https://github.com/ross-mulcahy/peyton/pull/76); Peyton 0.47.2, Build 160 | Confirmed after reviewed macOS Validate success |
-| Installed | Native Info.plist, live `/api/build` and real native UI: Peyton 0.47.2, Build 160; original data directory | History/configuration preserved; signed Peyton Mail Build 100 remains installed separately |
-| Verified | 429 tests, 29 offline evaluations, native package/signature/smoke, installed health/history and linked Mail Save As action fixture pass | Real signed Mail Build 112 check failed with `no-test-message`; live attachment save remains unverified; historical real Send evidence is unchanged |
+| Merged | GitHub main `dc1aee6`, [PR #80](https://github.com/ross-mulcahy/peyton/pull/80); Peyton 0.47.4, Build 163 | Confirmed after reviewed macOS Validate success |
+| Installed | Native Info.plist, live `/api/build` and real native UI: Peyton 0.47.4, Build 163; original data directory | History/configuration preserved; signed Peyton Mail Build 100 remains installed separately |
+| Verified | 430 tests, 29 offline evaluations, native package/signature/smoke, installed health/history; Mail Build 117 native checks and real Gmail attachment save pass | Saved file independently matches synthetic fixture; Gmail read state, labels and history unchanged; earlier failures retained |
 | Accepted | No stabilization acceptance has been given | Final milestone and product acceptance remain owner actions |
 
 Build 157 runtime SHA-256:
