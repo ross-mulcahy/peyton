@@ -241,12 +241,14 @@ links, oversized output, malformed receipts, changed profiles and fixture/live
 substitution. Keep private contents, filenames and hashes out of the saved live
 report when the source permission allows only file-appearance/build evidence.
 
-A confirmed `no-test-message` result may be retried once when the owner explicitly
-requests another attempt after supplying test data. Bind that request to the
-exact failed run and identical validated app, retain the failed run and its
-consumed source allowance, and record a separate one-operation retry grant.
-Reject stale requests, uncertain/interrupted outcomes, other failure codes and
-further retries. Keep the same message rule, destination and mailbox boundaries;
+A confirmed `no-test-message` result may be retried once when the owner requests
+another attempt after supplying test data. A confirmed failed-app receipt with
+no output may receive one follow-up after the app is corrected. Bind each request
+to the exact failed run and current validated signed app, retain every failed run
+and consumed allowance, and record each additional one-operation authorization.
+Reject stale requests, existing output, uncertain/interrupted outcomes and further
+retry chains. A corrected validated build does not require separate build approval
+under an existing current-build policy. Keep the same message rule, destination and mailbox boundaries;
 hold the queue before and after the native check without restarting AI work or
 accepting the ticket. Creating test mail requires separate send authorization.
 
