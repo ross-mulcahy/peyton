@@ -6,6 +6,22 @@ The milestone is not thereby accepted. Gmail approvals/final acceptance, host
 experiments and ticket stacking retain their existing boundaries. Tests, merges,
 installation and owner acceptance are separate events.
 
+## Attachment permission reuse correction
+
+The owner reported another attachment approval despite existing project grants.
+The saved attachment grants were present; they name an owner-selected message,
+Save As and a specific older build. The new connector implements automatic test
+message selection on a current validated build. Those flows differ. Do not
+describe the missing adapter support as absent owner authorization or widen the
+saved limits to make the check pass.
+
+Candidate 0.47.1 reuses an identical existing grant for its original ticket without
+another approval or an authority rewrite. It reports the older attachment flow
+as approved access with a Peyton-owned technical blocker and removes its repeated
+approval prompt. The actual live attachment check remains unverified. Final
+acceptance remains with the owner. Release and installation evidence follows
+after the gates complete; neither is implied by these source changes.
+
 ## Delivery states
 
 | State | Evidence | Current result |
@@ -465,9 +481,10 @@ Direction and completion criteria: [AUTONOMY.md](AUTONOMY.md). Private evidence:
   a persisted consumed operation. These are fixture results, not live Gmail proof.
 - [x] Finish full release gates, publish/review/merge PR #72 and install Build 154.
 - [x] Record an immutable validated Mail 0.8.0 Build 107 snapshot through the installed runner; its native connector fixture passes.
-- [ ] Owner reviews the concrete new connector scope. Older build-specific,
-  owner-selected-message/Save As grants are preserved and do not authorize the
-  new prefix-based selection and shared-writer operation.
+- [ ] Resolve the adapter’s mismatch with the saved attachment limits. The older
+  build-specific, owner-selected-message/Save As grants remain approved. Do not
+  present Peyton’s missing support as another owner approval task. The different
+  prefix-based selection/shared-writer flow has not been authorized.
 - [ ] Observe the approved live check and worker continuation; retain any genuine
   sign-in, account, budget or product gate. Final ticket acceptance remains open.
 

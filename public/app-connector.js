@@ -18,6 +18,11 @@ export function appConnectorMarkup(ticket, data) {
       html`<p role="status">${messages[ticket.appConnector.status] ?? 'App check pending.'}</p>${ticket.appConnector.detail ? html`<p class="hint">${ticket.appConnector.detail}</p>` : ''}`
     );
   if (ticket.executionBlocker?.owner !== 'peyton') return '';
+  if (ticket.appCheckAccess?.state === 'adapter-blocked') return String(html`<p>${ticket.appCheckAccess.detail}</p>`);
+  if (ticket.appCheckAccess?.state === 'approved')
+    return String(
+      html`<p>Access is already approved. Peyton will use the saved permission when the queue permits; no new approval is needed.</p>`
+    );
   return String(
     html`<p>Peyton can check one test attachment through this project’s signed app. Review the exact access before enabling it.</p><button class="button" type="button" data-action="app-connector-preview" data-id="${ticket.id}">Review scoped app check</button>`
   );

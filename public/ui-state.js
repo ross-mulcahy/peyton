@@ -105,6 +105,20 @@ export function primaryAction(ticket, data) {
   if (
     !ticket.appConnector &&
     ticket.executionBlocker?.owner === 'peyton' &&
+    ticket.appCheckAccess &&
+    data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
+  )
+    return {
+      key: 'results',
+      label: 'View verification blocker',
+      message:
+        ticket.appCheckAccess.state === 'adapter-blocked'
+          ? ticket.appCheckAccess.detail
+          : 'Access is already approved. Peyton will use the saved permission when the queue permits.'
+    };
+  if (
+    !ticket.appConnector &&
+    ticket.executionBlocker?.owner === 'peyton' &&
     data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
   )
     return {
@@ -285,6 +299,22 @@ export function ticketStatusSummary(ticket, data) {
     result.remaining.unshift(`${questions.length} unanswered question${questions.length === 1 ? '' : 's'}`);
     return set('Waiting for your answer', 'You', 'Answer the outstanding questions in Questions & Decisions.');
   }
+  if (
+    !ticket.appConnector &&
+    ticket.executionBlocker?.owner === 'peyton' &&
+    ticket.appCheckAccess &&
+    data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
+  )
+    return set(
+      ticket.appCheckAccess.state === 'adapter-blocked'
+        ? 'Approved access — blocked on Peyton'
+        : 'Access already approved',
+      'Peyton',
+      ticket.appCheckAccess.state === 'adapter-blocked'
+        ? ticket.appCheckAccess.detail
+        : 'Peyton will use the saved permission when the queue permits. No new approval is needed.',
+      ticket.appCheckAccess.state === 'adapter-blocked' ? 'blocked' : 'queued'
+    );
   if (
     !ticket.appConnector &&
     ticket.executionBlocker?.owner === 'peyton' &&
