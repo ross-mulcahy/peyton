@@ -241,6 +241,15 @@ links, oversized output, malformed receipts, changed profiles and fixture/live
 substitution. Keep private contents, filenames and hashes out of the saved live
 report when the source permission allows only file-appearance/build evidence.
 
+A confirmed `no-test-message` result may be retried once when the owner explicitly
+requests another attempt after supplying test data. Bind that request to the
+exact failed run and identical validated app, retain the failed run and its
+consumed source allowance, and record a separate one-operation retry grant.
+Reject stale requests, uncertain/interrupted outcomes, other failure codes and
+further retries. Keep the same message rule, destination and mailbox boundaries;
+hold the queue before and after the native check without restarting AI work or
+accepting the ticket. Creating test mail requires separate send authorization.
+
 A grant pinned to an older binary cannot silently authorize corrected executable
 code. Offer an exact validated-target preview and preserve the original grant in
 history. After the owner approves that target policy, retain the same resource
