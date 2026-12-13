@@ -102,6 +102,27 @@ export function primaryAction(ticket, data) {
       label: 'Answer questions',
       message: `${questions.length} unanswered question${questions.length === 1 ? '' : 's'} blocking progress.`
     };
+  if (
+    !ticket.appConnector &&
+    ticket.executionBlocker?.owner === 'peyton' &&
+    data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
+  )
+    return {
+      key: 'app-connector',
+      label: 'Review scoped app check',
+      message: 'Review the implemented access before enabling this check.'
+    };
+  if (ticket.appConnector && ticket.appConnector.status !== 'passed')
+    return {
+      key: 'app-connector',
+      label: 'View app check',
+      message:
+        ticket.appConnector.status === 'needs-sign-in'
+          ? 'Sign in in the app window. Peyton will continue automatically.'
+          : ticket.appConnector.status === 'failed'
+            ? 'The app check stopped. Review the saved result.'
+            : 'Peyton is preparing the approved app check.'
+    };
   if (ticket.condition === 'blocked' && ticket.executionBlocker)
     return {
       key: 'results',
@@ -263,6 +284,42 @@ export function ticketStatusSummary(ticket, data) {
   if (questions.length) {
     result.remaining.unshift(`${questions.length} unanswered question${questions.length === 1 ? '' : 's'}`);
     return set('Waiting for your answer', 'You', 'Answer the outstanding questions in Questions & Decisions.');
+  }
+  if (
+    !ticket.appConnector &&
+    ticket.executionBlocker?.owner === 'peyton' &&
+    data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
+  )
+    return set(
+      'Review a scoped app check',
+      'You',
+      'Review the exact access below. After approval, Peyton will connect the validated app and continue automatically.'
+    );
+  if (ticket.appConnector && ticket.appConnector.status !== 'passed') {
+    if (
+      data.queueSettings?.paused ||
+      job?.pauseRequested ||
+      (job?.status === 'paused' && !/^(Blocked on Peyton:|Peyton restarted\.)/.test(job.reason ?? ''))
+    )
+      return set('App check paused', 'You', 'Resume the saved queue entry when you want Peyton to continue.', 'paused');
+    if (ticket.appConnector.status === 'needs-sign-in')
+      return set(
+        'App check needs sign-in',
+        'You',
+        'Sign in in the Peyton Mail window opened for this check. Peyton will continue automatically.'
+      );
+    if (['failed', 'unavailable'].includes(ticket.appConnector.status))
+      return set(
+        'App check stopped',
+        'You',
+        ticket.appConnector.detail || 'Review the saved check. An uncertain operation will not repeat automatically.'
+      );
+    return set(
+      'Approved app check queued',
+      'Peyton',
+      'Peyton will connect the validated app and run the check when the current work finishes.',
+      'queued'
+    );
   }
   if (ticket.condition === 'blocked' && ticket.executionBlocker) {
     result.detail = ticket.executionBlocker.reason + ' ' + ticket.executionBlocker.nextAction;

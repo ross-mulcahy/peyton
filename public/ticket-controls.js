@@ -1,3 +1,4 @@
+import { appConnectorMarkup, createAppConnectorUI } from './app-connector.js';
 import { html } from './html.js';
 import {
   ticketSignals,
@@ -40,6 +41,7 @@ export function createTicketControls({
   runDialog,
   automationUI
 }) {
+  const connectorUI = createAppConnectorUI({ api, openDialog, refresh, ticketDialog, notify });
   const latest = ticket => ticket.decisionReviews?.at(-1);
   function proposalMarkup(ticket, review) {
     const p = review.proposal;
@@ -323,7 +325,12 @@ export function createTicketControls({
     guidance.innerHTML = guidanceMarkup(ticket, state.data);
     guidance.hidden = !guidance.innerHTML;
     state.dialog.guidanceSignature = guidance.innerHTML;
-    body.append(summary, guidance, rework, live, status, layout);
+    const connector = document.createElement('section');
+    connector.id = 'ticket-app-connector';
+    connector.className = 'ticket-status-summary';
+    connector.innerHTML = appConnectorMarkup(ticket, state.data);
+    connector.hidden = !connector.innerHTML;
+    body.append(summary, connector, guidance, rework, live, status, layout);
     state.dialog.liveSignature = JSON.stringify(ticket.liveConfirmation);
     const requirements = document.createElement('div');
     requirements.append(
@@ -441,6 +448,12 @@ export function createTicketControls({
   }
   function update(ticket) {
     if (!ticket || state.dialog?.kind !== 'ticket') return;
+    const connector = $('#ticket-app-connector');
+    if (connector && !connector.contains(document.activeElement)) {
+      const markup = appConnectorMarkup(ticket, state.data);
+      if (connector.innerHTML !== markup) connector.innerHTML = markup;
+      connector.hidden = !markup;
+    }
     const signals = ticketSignals(ticket, state.data),
       editing = isEditing();
     const liveSignature = JSON.stringify(ticket.liveConfirmation);
@@ -565,6 +578,7 @@ export function createTicketControls({
     true
   );
   async function handleAction(action, key) {
+    if (await connectorUI.handleAction(action, key)) return true;
     if (action === 'run-project-tests') {
       const run = await api('/api/runs', { type: 'verification', ticketId: key });
       await refresh();
@@ -624,6 +638,10 @@ export function createTicketControls({
       return true;
     }
     if (action === 'ticket-focus-section') {
+      if (key === 'app-connector') {
+        $('#ticket-app-connector')?.scrollIntoView({ block: 'nearest' });
+        return true;
+      }
       if (key === 'live') {
         const live = $('#ticket-live-confirmation');
         live?.scrollIntoView({ block: 'start' });
@@ -686,6 +704,7 @@ export function createTicketControls({
     return true;
   }
   async function handleSubmit(form, values, dialog) {
+    if (await connectorUI.handleSubmit(form, values, dialog)) return true;
     if (form.id === 'ticket-answers-form') {
       const answers = Object.keys(values)
         .filter(k => k.startsWith('answer-'))
