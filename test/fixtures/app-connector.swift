@@ -12,6 +12,8 @@ struct ConnectorFixture {
         let connector = PeytonAppConnector(mode:mode,version:"1.2.3",build:"7",state:{ setting().contains("needs-sign-in") ? "needs-sign-in" : "ready" },execute:{ _,complete in
             if setting() == "no-test-message" {
                 complete(.failure(.noTestMessage))
+            } else if setting() == "backend-failed" {
+                complete(.failure(.failed))
             } else if setting() == "delay" {
                 DispatchQueue.main.asyncAfter(deadline:.now()+2) { complete(.success(PeytonConnectorAttachment(data:Data("synthetic attachment".utf8),readPreserved:true,labelsPreserved:true,starsPreserved:true))) }
             } else {

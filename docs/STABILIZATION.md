@@ -24,6 +24,30 @@ acceptance remains with the owner. PR #74 passed macOS Validate and was merged a
 
 ## Delivery states
 
+Current installed runtime: 0.47.3, Build 162, merged in
+[PR #79](https://github.com/ross-mulcahy/peyton/pull/79), main `681ce86`.
+Its source fingerprint, strict signature, live health and native metadata match.
+All 4 projects, 44 tickets, 309 existing runs, 4 captures and 4 Trash records and
+private configuration hashes compare identically across its recovery-backed
+installation. Full gates passed: 430 tests, 29 offline evaluations with no model
+calls, native/signature/smoke checks, secret scans and macOS CI.
+
+The authorized synthetic attachment message was prepared as already read. The
+real signed Mail Build 112 retry found it but returned a failed receipt before
+any output appeared. Both failed attempts and consumed allowances remain intact;
+the AI mission stayed stopped and the ticket was not accepted. The same Build 112
+normal UI displayed the synthetic message and its attachment metadata.
+
+A temporary signed read-only diagnostic isolated the app defect: declared
+encoded size was 98 bytes, but a bounded partial fetch returned 99 bytes before
+EOF. The app rejected the mismatch before Save As. Temporary diagnostic code was
+removed. The private Mail correction reads to a bounded EOF and accepts only an
+exact encoded length or strict base64 with the corresponding CRLF-to-LF length;
+truncation, invalid encoding and decoded/wire limits remain checked. Mail 0.8.2
+Build 117 passes 77 backend/OAuth tests, blocked-network smoke, signing and linked
+native fixture checks. Its actual Gmail save remains pending installed-runner
+verification and execution. Private evidence is under `.cache/attachment-saveas/`.
+
 The follow-up Save As connector correction is merged as 0.47.2, Build 160, in
 [PR #76](https://github.com/ross-mulcahy/peyton/pull/76), merge `2b952d7`. It routes
 the already-selected destination through the app’s shared Save As action and
