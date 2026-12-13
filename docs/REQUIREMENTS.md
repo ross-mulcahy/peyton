@@ -132,7 +132,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | --- | --- |
 | RL-01 | Use semantic versions for releases and an independent monotonically increasing build number. PATCH is for fixes, MINOR for features while pre-1.0; unchanged restarts do not allocate another build. |
 | RL-02 | Run syntax/application checks and matching offline prompt evaluations before a runtime release. Package the actual changed source, verify the signature and test the native bundle against a synthetic workspace before source publication. |
-| RL-03 | `npm run release:publish` performs the required checks, secret scans and source-only commit on a fresh release branch, pushes it and opens a pull request against `main` on the approved `ross-mulcahy/peyton` repository. The owner merges after the macOS Validate check passes. Documentation-only changes skip app checks and packaging but keep every other gate. Ordinary validation is local and never publishes. |
+| RL-03 | `npm run release:publish` performs the required checks, secret scans and source-only commit on a fresh release branch, pushes it and opens a pull request against `main` on the approved `ross-mulcahy/peyton` repository. The owner or an agent explicitly authorized to merge does so after the macOS Validate check passes. Delegated merge authority does not grant product acceptance or external access. Documentation-only changes skip app checks and packaging but keep every other gate. Ordinary validation is local and never publishes. |
 | RL-04 | Refuse publication if checks/scans fail, the scanner is missing, paths are unsafe, local credentials appear in current or historical source, source/index changes during checks, the remote is wrong, the command is not started from `main` (or its own release branch on retry), or GitHub `main` is ahead. Never force-push, merge or push to `main` directly. |
 | RL-05 | Preserve uncommitted source on failure. A failed push leaves the checked commit on its release branch for a reviewed retry. Store gate reports locally outside Git. |
 | RL-06 | Installing the native update remains separate from pushing source: require an idle real workspace, a verified backup and before/after history comparison. The pipeline must not interrupt running work or install over it. |
@@ -180,11 +180,22 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 
 ## Stabilization milestone
 
-New feature development is paused until the owner explicitly accepts the
-[stabilization milestone](STABILIZATION.md). Track merged, installed, verified and
-accepted status separately. Do not begin version 0.47, host experiments or ticket
-stacking as part of stabilization. Project-specific acceptance actions and private
-evidence remain in local workspace records.
+The owner lifted the feature freeze on 13 December 2026 for scoped autonomy work,
+and delegated reviewed release merges and closure of superseded/deferred drafts.
+This does not accept the [stabilization milestone](STABILIZATION.md), authorize
+host experiments or ticket stacking, or delegate Gmail approvals and final product
+acceptance. Track merged, installed, verified and accepted status separately.
+The bounded autonomy direction and current capability gap are in
+[AUTONOMY.md](AUTONOMY.md). Private project evidence stays in local records.
+
+Dispatch contention is an automatic wait, not a failed ticket. Reserve one launch
+slot through authentication, working-copy preparation and evidence checks, before
+an active run exists. Queue and decision/recovery pumps defer a typed busy result
+without losing their plan, scope, budget or pause state, then wake automatically
+when the slot becomes available. Real launch failures retain their failure gates.
+The workspace is busy for backup, folder changes, deletion and shutdown while a
+launch is being prepared. Owner edits and provider revocation before launch remain
+possible and are rechecked after preparation, before a worker executes.
 
 Release source policy includes the reviewed root tooling files
 `.git-blame-ignore-revs`, `.prettierignore`, `.prettierrc.json`,

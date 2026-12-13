@@ -146,9 +146,10 @@ export function createApp(
     for (const controller of active.values()) controller.abort('Peyton is shutting down');
     await new Promise(resolve => server.close(resolve));
     const deadline = Date.now() + 5000;
-    while (active.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+    while ((active.size || app.startingRun) && Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 50));
     await app.cloud.close();
-    if (!active.size) store.close();
+    if (!active.size && !app.startingRun) store.close();
     backups.close();
     diagnostics.log('service.stopped', { build: buildInfo.build });
     await diagnostics.close();
