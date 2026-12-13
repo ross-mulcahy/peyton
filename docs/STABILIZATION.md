@@ -31,34 +31,52 @@ retains the original operation counter across an explicitly approved target
 update. The native Mail 0.8.1 Build 112 fixture passes the linked action, 76
 backend/OAuth tests and signing checks. These are isolated results, not a live
 Gmail attachment pass.
-The existing owner grant remains unchanged and still pins an older build; a
-corrected-target decision is required before executing newer app code. The
-owner’s message rule and destination selections have been collected privately.
-Do not treat those selections as approval to change the build target.
+The owner's later instruction to install the connector and finish the real
+attachment check authorizes the corrected validated build for that same bounded
+operation. That instruction is recorded privately. The original build-specific
+grant remains in history; its replacement retains the selected message rule,
+destination, read/save actions, 25 MB limit and shared operation counter. No
+additional build approval was requested.
 
 - [x] Finish full release gates and publish/merge the correction: 429 tests, 29
       offline evaluations with zero model calls, native package/signature/smoke,
       source/staged secret scans, configured-credential gate and macOS CI passed.
-- [ ] Install the validated Peyton runtime with a stopped recovery backup and
+- [x] Install the validated Peyton runtime with a stopped recovery backup and
       preserved-history comparison.
-- [ ] Record the corrected Mail build through the installed native runner.
-- [ ] Obtain the explicit corrected-target decision, then execute the one live
-      attachment save through the actual app. Keep the stopped AI mission and
-      final acceptance unchanged.
+- [x] Record the corrected Mail build through the installed native runner.
+- [x] Execute the authorized live check through the actual signed app; record
+      its genuine failure instead of treating isolated fixtures as live proof.
+- [ ] Complete a real attachment save after an eligible test message is available.
+      The stopped AI mission and final acceptance remain unchanged.
 
-Installation is held because native control reports that the Mac is locked.
-The service remains idle on Build 157; the prior dispatch setting was restored
-after baseline capture. No app was stopped/replaced and no permission was
-changed. A recovery-backed transition and real UI inspection resume after the
-owner unlocks the Mac. The corrected-target decision is separately pending.
-Private source backups, selected-resource record, fixture evidence and the held
-installation baseline are under `.cache/attachment-saveas/`.
+The Mac was subsequently unlocked. Build 160 is installed in the original data
+directory and its real native UI displays the matching version/build. Before
+switching, dispatch was paused and the idle service identity checked; the old
+app and a complete stopped workspace clone were retained. SQLite integrity was
+`ok`. All 4 projects, 44 tickets, 307 existing runs, 4 captures and 4 Trash records
+compared identically across installation, along with private configuration
+hashes. The prior dispatch setting was restored before the explicit native check.
+
+The installed runner retained signed Mail 0.8.1 Build 112 after its checks passed.
+The real Gmail operation then returned `no-test-message`; no attachment file
+appeared. Its read-only lookup found no eligible already-read Inbox message with
+the required subject prefix. An independent connected-Gmail search also returned
+no Inbox test-message IDs, even without the read restriction; that search alone
+does not establish the native app's account identity. No mailbox change, repeated
+operation, AI mission restart or ticket acceptance was performed. The failed run
+and consumed operation remain recorded. Supplying test data is a separate issue
+from approving a build; the attachment grant does not authorize creating mail.
+
+Private source backups, owner instruction, installed-runner check, live result
+and recovery evidence are under `.cache/attachment-saveas/`, including
+`install-final/post-install-verification.json`, `installed-native-check.json`
+and `live-result.json`. No account records or message contents are published.
 
 | State | Evidence | Current result |
 | --- | --- | --- |
 | Merged | GitHub main `2b952d7`, [PR #76](https://github.com/ross-mulcahy/peyton/pull/76); Peyton 0.47.2, Build 160 | Confirmed after reviewed macOS Validate success |
-| Installed | Native Info.plist and live `/api/build`: Peyton 0.47.1, Build 157; original data directory | Build 160 transition held for Mac unlock; signed Peyton Mail Build 100 remains installed |
-| Verified | 429 tests, 29 offline evaluations, native package/signature/smoke and linked Mail Save As action fixture pass | Build 160 installed UI and real Gmail attachment operation remain unverified; historical real Send evidence is unchanged |
+| Installed | Native Info.plist, live `/api/build` and real native UI: Peyton 0.47.2, Build 160; original data directory | History/configuration preserved; signed Peyton Mail Build 100 remains installed separately |
+| Verified | 429 tests, 29 offline evaluations, native package/signature/smoke, installed health/history and linked Mail Save As action fixture pass | Real signed Mail Build 112 check failed with `no-test-message`; live attachment save remains unverified; historical real Send evidence is unchanged |
 | Accepted | No stabilization acceptance has been given | Final milestone and product acceptance remain owner actions |
 
 Build 157 runtime SHA-256:
