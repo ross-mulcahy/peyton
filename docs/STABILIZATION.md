@@ -10,10 +10,10 @@ installation and owner acceptance are separate events.
 
 | State | Evidence | Current result |
 | --- | --- | --- |
-| Merged | GitHub main `32623ee`, PR #71 merged; package version 0.46.5, Build 148 | Confirmed; scoped connector candidate awaits release gates |
-| Installed | Native Info.plist and live `/api/build`: 0.46.5, Build 148 | Confirmed; scoped connector candidate is not yet installed |
-| Verified | 408 tests, 29 offline evaluations, signature/native smoke and isolated dispatch/permission/status/evidence checks | Native installation and preserved history verified; owner acceptance is separate |
-| Accepted | No stabilization acceptance has been given | Owner action required |
+| Merged | GitHub main `ad463cd`, [PR #72](https://github.com/ross-mulcahy/peyton/pull/72); Peyton 0.47.0, Build 154 | Confirmed after reviewed macOS Validate success |
+| Installed | Native Info.plist and live `/api/build`: Peyton 0.47.0, Build 154; original data directory | Confirmed; signed Peyton Mail 0.7.1 Build 100 also installed at a stable Applications path after real send testing |
+| Verified | 421 tests, 29 offline evaluations, signature/native smoke, matching packaged source, preserved history/configuration; actual native Mail send/reply, recipient receipt and Gmail conversation/header checks | Core installed release verified; live attachment connector operation still needs its concrete owner-approved scope |
+| Accepted | No stabilization acceptance has been given | Final milestone and product acceptance remain owner actions |
 
 Baseline main runtime SHA-256:
 `2adfe9f32f278e8ef74acc850be4866227e94d3806ffbcba239caecc862de361`.
@@ -450,7 +450,7 @@ Direction and completion criteria: [AUTONOMY.md](AUTONOMY.md). Private evidence:
 `dispatch-recovery/autonomy-resume.json` (all under `.cache/stabilization/`).
 
 
-## Scoped connector candidate — 13 December
+## Scoped connector release — 13 December
 
 - [x] Preserve the existing attachment ticket copy and source hashes before
   integration; pause its blocked job only. No account grant or final acceptance
@@ -463,8 +463,8 @@ Direction and completion criteria: [AUTONOMY.md](AUTONOMY.md). Private evidence:
 - [x] Synthetic server recovery hands successful evidence back to the worker,
   preserves owner acceptance, rejects forged/stale approvals and does not replay
   a persisted consumed operation. These are fixture results, not live Gmail proof.
-- [ ] Finish full release gates, publish/review/merge and install the candidate.
-- [ ] Record an immutable validated app snapshot in the installed runner.
+- [x] Finish full release gates, publish/review/merge PR #72 and install Build 154.
+- [x] Record an immutable validated Mail 0.8.0 Build 107 snapshot through the installed runner; its native connector fixture passes.
 - [ ] Owner reviews the concrete new connector scope. Older build-specific,
   owner-selected-message/Save As grants are preserved and do not authorize the
   new prefix-based selection and shared-writer operation.
@@ -476,3 +476,39 @@ Private integration evidence and recoverable original project files live under
 published with Peyton. New capability release: 0.47.0; build metadata is generated
 by the release tooling after final source changes. The milestone remains
 unaccepted until the owner explicitly accepts it.
+
+
+## Installed delivery and real-app send check
+
+Peyton Build 154 runtime SHA-256:
+`897d984f4eb0a9fd8aa481c7b87394d0b417e5b0e6c0beeb6f50b78e3dd233e1`.
+The packaged source was independently fingerprinted and its deep strict signature
+verified. Before switching, dispatch was paused, the idle workspace identity was
+checked and a 99,092,870-byte portable backup validated. A stopped full workspace
+clone and the old app were retained. All 4 projects, 44 tickets, 303 existing
+runs, 4 captures and 4 Trash records compared exactly across installation;
+configuration/credential-file hashes were unchanged. Dispatch was restored to
+its previous setting after isolated connector preparation. Evidence:
+`.cache/app-connector/install-recovery/` and `installed-native-check.json`.
+
+A real GUI test then reproduced the reported delivery placeholder in the running
+Mail Build 98. The Send implementation was present in the separately checked
+Build 100; it had never reached that running copy. The exact current Build 100
+source/build fingerprints still matched its saved verification. An approved
+signed copy was prepared without rebuilding it, then exercised in the actual
+native app with explicit owner authorization for exactly one synthetic new
+message and one reply to the owner's chosen address. Both composers completed;
+both messages appeared in real Gmail Sent. Independent Gmail metadata confirmed
+one thread and correct In-Reply-To/References links. The receiving Inbox in Apple
+Mail showed the same two synthetic bodies as one conversation; the owner also
+confirmed receipt. Actual app and recipient screenshots were captured in chat.
+
+The identical signed Build 100 is now installed at `/Applications/Peyton Mail.app`;
+its About window showed 0.7.1 (100), and reopening loaded the real Inbox without
+a repeated Keychain prompt. The original Build 98 and its open draft were
+preserved. These observations establish this live send/reply path; they do not
+waive independent review findings, establish every failure path or accept the
+ticket. Private receipts, identities and recovery records are under
+`.cache/real-mail-send/`, excluded from Git. No private message/account records
+are published. The manual send check does not establish that the separate live
+attachment connector operation has run.
