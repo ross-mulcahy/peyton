@@ -9,8 +9,8 @@ merges, installation and owner acceptance are separate events.
 | State | Evidence | Current result |
 | --- | --- | --- |
 | Merged | GitHub main `3ac1af6`, PR #68 merged; package version 0.46.2, Build 138 | Confirmed; next stabilization patch awaits its release PR |
-| Installed | Native Info.plist, window title and live `/api/build`: patch candidate 0.46.3, Build 145 | Confirmed; unmerged candidate |
-| Verified | UI cleanup installed; next patch: 402 tests, 29 offline evaluations, signature/native smoke and isolated status/evidence checks | Installed status/evidence/chat checks verified; owner acceptance is separate |
+| Installed | Native Info.plist, window title and live `/api/build`: patch candidate 0.46.4, Build 146 | Confirmed; unmerged candidate |
+| Verified | 405 tests, 29 offline evaluations, signature/native smoke and isolated permission/status/evidence checks | Native installation and preserved history verified; owner acceptance is separate |
 | Accepted | No stabilization acceptance has been given | Owner action required |
 
 Baseline main runtime SHA-256:
@@ -364,3 +364,46 @@ accuracy remains bounded by the records and provider response. A fresh assessmen
 was requested for the repeated newsletter permission request after installing the
 context fix; no new file grant was applied by the stabilizer. The owner’s live
 signed-build observation and outstanding exact-action approval remain owner steps.
+
+## Permission approval during active work
+
+The owner encountered “Finish active work before approving a new project
+permission” while a different ticket was running. The check was global, even
+though the pending ticket's decision and the active worker's saved permissions
+were independent. Existing project-folder access already inherits across phases;
+this fix does not infer Gmail access or other external permissions from it.
+
+- [x] Permit an explicit additional project grant while another ticket runs.
+      Keep the same-ticket active-run, maintenance, stale-assessment and owner
+      approval checks. Replacing a file grant and revocation still wait for idle.
+- [x] Retain the active worker's saved permission context. Adopt the added grant
+      only into future queue plans that matched the unchanged project beforehand.
+      Keep manual pauses, changed plans and other projects untouched; discard
+      old paid estimates so the ordinary spending approval gate runs again.
+- [x] Synthetic API checks hold an actual worker open during approval, prove its
+      context is unchanged, and verify later phases inherit the exact grant.
+      Negative cases cover replay, stale context, missing consent, same-ticket
+      activity, cross-project scope and replacement/revocation adoption.
+- [x] Full validation passes: 405 tests, no failures or skips, and 29 offline
+      evaluations with no model calls. The packaged runtime fingerprint, deep
+      strict signature and isolated native smoke all pass for 0.46.4, Build 146.
+- [x] Validate a 91,310,025-byte portable backup and retain the stopped workspace
+      clone and previous application. Install after an idle check; compare all
+      four projects, 44 tickets, 282 runs, four captures and four Trash records
+      identically across restart. Configuration hashes match; dispatch intent is
+      restored. Native UI and live API show 0.46.4, Build 146, with the owner's
+      attachment permission request still pending. No new access was granted.
+- [ ] Publish the combined update for owner review and merge. It includes the
+      prior chat/status/evidence fixes so only one release needs to be merged.
+- [ ] Owner decides the outstanding attachment access request and acceptance.
+      The stabilizer does not approve it on the owner's behalf.
+
+The owner reported no repeated prompts when reopening the same approved signed
+mail Build 98. That observation is recorded on the original local ticket; it is
+not cross-build Keychain evidence or acceptance. The prior dispatch setting was
+restored after the owner completed that observation. No Keychain settings changed.
+
+Ignored local evidence: `.cache/stabilization/permission-validate.log`,
+`permission-native-smoke/bundle-verification.json` and
+`permission-recovery/post-install-verification.json` (the latter two directories
+are also under `.cache/stabilization/`). Full private records stay outside Git.
