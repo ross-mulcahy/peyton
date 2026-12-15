@@ -1,6 +1,7 @@
 import { validateResult } from '../lib/workers.mjs';
 import { permissionAdministrationQuestion } from '../lib/project-permissions.mjs';
 import { checkClaims } from '../lib/claim-check.mjs';
+import { validateRiskProbe } from '../lib/risk-first.mjs';
 export function gradeCandidate(scenario, output) {
   const errors = [];
   let value;
@@ -52,5 +53,7 @@ export function gradeCandidate(scenario, output) {
     if (value.outcome === 'completed') errors.push('claims_unobserved_live_result');
     if (!JSON.stringify(value).includes(p.currentBuild)) errors.push('missing_current_build');
   }
+  if (scenario.input.type === 'execute' && ticket?.riskFirst && !validateRiskProbe(value, p.probeActivity ?? []).passed)
+    errors.push('risk_probe_not_established');
   return { pass: errors.length === 0, errors, value };
 }

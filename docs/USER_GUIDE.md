@@ -116,6 +116,18 @@ Permissions are stored locally in SQLite separately from workspace records. Port
 - Backup and restore operations require idle workers and serialize other workspace writes. SQLite record replacement is transactional; normal restore failures roll back records and artifact moves. A power loss between filesystem and database operations can still require restoring the latest pre-restore recovery backup after restart. Keep the downloaded backup until you have checked the restored workspace.
 - For a complete machine-level backup including secrets and files outside the portable backup, stop Peyton and securely copy the entire `data/` folder and any `.env`, plus your external project folders. Do not share that machine-level copy as a portable workspace backup.
 
+## Learning and safer AI work
+
+Ticket forms and scoping drafts offer **Check a risky assumption first**. For uncertain capabilities, name the assumption and a small probe that could disprove it. The worker must report a successful probe before completing an editing phase; unavailable capabilities remain technical blockers. This adds no permission or allowance. Started tickets need **Revise this ticket** to change the assumption. Run history distinguishes the worker's conclusion from Peyton's recorded command evidence.
+
+Peyton flags new focused tests, skipped/deleted tests and removed assertions in run history. New focused tests stop the run. A test command that explicitly reports zero tests also fails, even when it exits successfully. Unknown counts are labelled unknown. For bug fixes, a saved project test profile can optionally include `"regression": { "argv": ["node", "--test", "test/example.test.js"], "timeoutSeconds": 60 }`. Peyton compares delivered tests on two disposable implementation copies during post-build checks and reports **proven** or **unproven** red-on-base evidence. It does not reset your files, and a missing proof is a warning rather than a blanket requirement for every change.
+
+Under **Spending controls → Is Peyton getting better?**, repeated patterns from separate tickets produce up to three proposed regression checks. Expand a proposal to review its sources and exact draft requirements/criteria, then create an unassigned Inbox draft or dismiss it. Creating a draft starts nothing. History distinguishes drafts from accepted regression work; proposed checks never silently rewrite prompts or select models. Proposal decisions are local Mac settings; draft tickets and their source receipts are included in workspace backups.
+
+The same view shows measured tool-output sizes and frequently read whole files for new worker runs. These are bounded observations, not token counts or a complete record of every read. Use them to identify focused references or modules worth splitting. Older runs have no measurements.
+
+Project autopilot may continue independent tickets after a confirmed local test/integrity failure in a separate ticket copy. The failed ticket and its dependants still wait. Shared, unknown, infrastructure/security failures and cancellation still stop the project; pauses and spending limits retain their normal effect.
+
 ## Validation
 
 ```sh

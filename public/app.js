@@ -1,4 +1,6 @@
 import { createWorkspaceViews, pageHeading } from './workspace-views.js';
+import { createLearningUI } from './learning.js';
+import { mountRiskFirst } from './risk-first.js';
 import { createScreenshotUI } from './screenshots.js';
 import { checkScreenshotsMarkup } from './check-screenshots.js';
 import { createBenchmarkUI } from './benchmarks.js';
@@ -121,6 +123,7 @@ const planningUI = createPlanningUI({
 const signingUI = createSigningUI({ state, api, refresh, notify, projectDialog });
 const workCopyUI = createWorkCopyUI({ state, api, refresh, notify, ticketDialog });
 const ticketRevise = createTicketRevise({ state, api, refresh, notify, openDialog, ticketDialog });
+const learningUI = createLearningUI({ state, api, refresh, notify });
 const automationUI = createAutomationUI({
   state,
   $,
@@ -424,6 +427,7 @@ function ticketDialog(ticketId = '') {
         : ''),
     ticket ? `${code(ticket)} · ${project.name}` : `${fixedProject?.name || state.workspace.toUpperCase()} / NEW TICKET`
   );
+  mountRiskFirst($('#ticket-form'), ticket);
   if (ticket) {
     state.dialog.expectedUpdatedAt = ticket.updatedAt;
     if (next && $('#run-model')) {
@@ -723,6 +727,7 @@ document.addEventListener('click', async event => {
     if (await signingUI.handleAction(action, key)) return;
     if (await workCopyUI.handleAction(action, key)) return;
     if (await ticketRevise.handleAction(action, key)) return;
+    if (await learningUI.handleAction(action, key)) return;
     if (await screenshotUI.handleAction(action, key, button)) return;
     if (await ticketControls.handleAction(action, key)) return;
     if (await benchmarkUI.handleAction(action, key)) return;
@@ -874,6 +879,7 @@ document.addEventListener('submit', async event => {
         ticket &&
         (body.requirements.trim() !== ticket.requirements ||
           body.acceptance.trim() !== ticket.acceptance ||
+          (body.riskFirst ?? '').trim() !== (ticket.riskFirst ?? '') ||
           body.phases)
       )
         delete body.status;

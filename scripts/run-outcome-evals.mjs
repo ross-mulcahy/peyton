@@ -32,11 +32,18 @@ const { values } = parseArgs({
     effort: { type: 'string', default: 'medium' },
     compare: { type: 'string', default: '' },
     keep: { type: 'boolean', default: false },
+    'max-minutes': { type: 'string', default: '' },
     'max-trials': { type: 'string', default: '60' }
   }
 });
 const repeats = Number(values.repeats || (values.live ? 3 : 1)),
   maxTrials = Number(values['max-trials']);
+if (!Number.isInteger(maxTrials) || maxTrials < 1 || maxTrials > 100)
+  throw Error('Use --max-trials between 1 and 100.');
+const maxMinutes = values['max-minutes'] ? Number(values['max-minutes']) : null;
+if (maxMinutes !== null && (!Number.isFinite(maxMinutes) || maxMinutes <= 0 || maxMinutes > 180))
+  throw Error('Use --max-minutes greater than zero and at most 180.');
+const deadline = maxMinutes === null ? Infinity : Date.now() + maxMinutes * 60000;
 if (!Number.isInteger(repeats) || repeats < 1 || repeats > 5) throw Error('Use --repeats between 1 and 5.');
 for (const key of Object.keys(process.env))
   if (/(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|SECRET_KEY)$/.test(key)) delete process.env[key];
@@ -63,8 +70,13 @@ const verificationOptions = process.platform === 'darwin' && values.live ? {} : 
 if (values.live && process.platform !== 'darwin')
   throw Error('Live outcome runs need macOS, where Peyton sandboxes project checks.');
 const trials = [];
-for (let round = 1; round <= repeats; round++)
+let budgetExceeded = false;
+trialsLoop: for (let round = 1; round <= repeats; round++)
   for (const task of tasks) {
+    if (Date.now() >= deadline) {
+      budgetExceeded = true;
+      break trialsLoop;
+    }
     const trial = await runTrial({
       task,
       createApp,
@@ -72,6 +84,7 @@ for (let round = 1; round <= repeats; round++)
       model: values.model,
       effort: values.effort,
       keep: values.keep,
+      timeoutMs: Math.min(25 * 60000, Math.max(1, deadline - Date.now())),
       ...(values.live
         ? {}
         : { workers: { codex: referenceWorker(task) }, checkCodex: async () => ({ available: true }) })
@@ -91,6 +104,13 @@ const report = {
   model: values.model || 'account default',
   effort: values.effort,
   repeats,
+  budget: {
+    maxTrials,
+    maxMinutes,
+    plannedTrials: tasks.length * repeats,
+    completedTrials: trials.length,
+    exhausted: budgetExceeded || Date.now() >= deadline || trials.length < tasks.length * repeats
+  },
   platform: process.platform,
   startedAt: new Date(Date.now() - trials.reduce((n, t) => n + t.durationMs, 0)).toISOString(),
   summary: summarize(trials, repeats),
@@ -115,3 +135,7 @@ if (values.compare) {
   }
 }
 if (!values.live && s.passAt1 < 1) process.exitCode = 1;
+if (report.budget.exhausted) {
+  console.error('Evaluation time budget exhausted; the planned comparison is incomplete.');
+  process.exitCode = 1;
+}

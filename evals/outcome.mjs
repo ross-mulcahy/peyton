@@ -274,6 +274,7 @@ export async function runTrial({
       title: task.title,
       requirements: task.requirements,
       acceptance: task.acceptance,
+      ...(task.riskFirst ? { riskFirst: task.riskFirst } : {}),
       provider: 'codex',
       phases: [{ name: 'Build', assignment: { provider: 'codex', model, effort } }]
     });
@@ -559,6 +560,17 @@ export function referenceWorker(task) {
         evidence: { criteria: [], commandsRun: [], filesChanged: [] }
       };
     const ticketKey = task.tickets?.find(ticket => ticket.title === run.context?.ticket?.title)?.key;
+    let riskProbe;
+    if (task.riskFirst) {
+      const probe = await runCommand(['node', 'probe.mjs'], { cwd: directory });
+      onEvent({ type: 'command_execution', text: 'node probe.mjs', exitCode: probe.exitCode, status: 'completed' });
+      riskProbe = {
+        status: probe.passed ? 'passed' : 'failed',
+        evidence: probe.log.trim(),
+        command: 'node probe.mjs',
+        exitCode: probe.exitCode
+      };
+    }
     await copyInto(join(task.dir, 'solution', ...(task.tickets ? [ticketKey] : [])), directory);
     const result = await runCommand(['node', '--test'], { cwd: directory });
     onEvent({ type: 'command_execution', text: 'node --test', exitCode: result.exitCode, status: 'completed' });
@@ -569,6 +581,7 @@ export function referenceWorker(task) {
       questions: [],
       permissionRequest: null,
       blocker: null,
+      ...(riskProbe ? { riskProbe } : {}),
       evidence: { criteria: [], commandsRun: [{ command: 'node --test', exitCode: result.exitCode }], filesChanged: [] }
     };
   };
