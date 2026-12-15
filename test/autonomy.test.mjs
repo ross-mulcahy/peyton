@@ -119,7 +119,7 @@ test('only low-risk decision reviews are applied by Peyton', () => {
     autoApplicable(
       assessment({ action: 'resume', questionAnswers: [{ questionId: 'q', answer: 'a', sourceIds: [] }] })
     ),
-    false
+    true
   );
   for (const action of ['reopen', 'revise', 'follow_up', 'clarify', 'authorize'])
     assert.equal(autoApplicable(assessment({ action })), false, action);
@@ -163,8 +163,8 @@ test('a ticket is verified only when checks and an approving review follow its l
   );
 });
 
-test('at L2 Peyton applies its own Resume assessment after the owner answers, and at L1 it waits', async t => {
-  for (const autonomy of ['L1', 'L2']) {
+test('AU-10: L1 and L2 continue automatically after an answer; L0 still waits', async t => {
+  for (const autonomy of ['L0', 'L1', 'L2']) {
     let asked = false;
     const { app, request, until } = await fixture(t, args => {
       if (args.run.type === 'decision') return assessment({ action: 'resume' });
@@ -183,7 +183,7 @@ test('at L2 Peyton applies its own Resume assessment after the owner answers, an
       answers: [{ questionId: question.id, expectedAnswer: '', answer: 'Beginners' }]
     });
     assert.equal(saved.status, 200);
-    if (autonomy === 'L1') {
+    if (autonomy === 'L0') {
       s = await until(s => s.tickets[0].decisionReviews?.at(-1)?.status === 'ready');
       await new Promise(resolve => setTimeout(resolve, 100));
       assert.equal(app.store.get('tickets', ticket.id).decisionReviews.at(-1).status, 'ready');

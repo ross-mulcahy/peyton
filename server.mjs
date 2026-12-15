@@ -109,6 +109,7 @@ export function createApp(
   // second for reviews that become due with time.
   app.changes = createChangeFeed(store, {
     onChange: () => {
+      if (!app.maintenance && !app.closing) app.outcomeTracking.sync();
       kickDecisionReviews();
       app.autopilot?.kick();
     }

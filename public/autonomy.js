@@ -7,7 +7,7 @@ export const autonomyLevels = [
     id: 'L1',
     label: 'L1 · Continue',
     summary:
-      'Run a started ticket through its assigned phases, Peyton’s checks, fix attempts and independent review, pausing at every gate.',
+      'Run a started ticket through its phases, checks, repairs and review. Apply routine continuation decisions and reuse exact saved permissions automatically; ask you for genuine choices or additional authority.',
     available: true
   },
   {
