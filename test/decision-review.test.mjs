@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { createApp } from '../server.mjs';
 import { createStore } from '../lib/store.mjs';
 import { assessment } from './decision-helpers.mjs';
+import { decisionSignature } from '../lib/decision-review.mjs';
 const done = {
   outcome: 'completed',
   summary: 'Produced a reviewed document.',
@@ -238,7 +239,7 @@ test('approving a revision re-queues the paused queue entry and wakes an autopil
   assert.notEqual(job().status, 'paused');
   assert.equal(job().reason, '');
   assert.equal(job().waitingOn, null);
-  assert.notEqual(f.app.store.get('local_settings', `autopilot:${f.project.id}`).runId, 'earlier');
+  assert.equal(f.app.store.get('local_settings', `autopilot:${f.project.id}`).runId, 'earlier');
   const finished = await f.until(t => t.status === 'review');
   assert.equal(finished.revision, 2);
   assert.equal(finished.title, 'Revised guide');
@@ -664,7 +665,7 @@ test('general recommendation feedback is visible ticket context and gates automa
     ).status,
     200
   );
-  await f.ready();
+  await f.until(ticket => ticket.decisionReviews.at(-1)?.status === 'applied' && calls === 2);
   assert.equal(executions, 0);
   assert.equal(f.get().notes.at(-1).text, 'Wait, I need simpler instructions before proceeding.');
   assert.match(nextPrompt, /simpler instructions/);
@@ -770,6 +771,50 @@ const mailPermission = {
   actions: ['mark an unread message as read when opened'],
   limits: 'Only opened messages. No sending, deletion or other mailbox changes.'
 };
+test('AU-10, VF-02: automatic permission reuse rechecks Stop atomically and never rewrites the owner grant', async t => {
+  const f = await fixture(t, async () => done);
+  const grant = {
+    id: 'existing',
+    ...mailPermission,
+    projectId: f.project.id,
+    projectPath: f.project.path || '',
+    status: 'approved',
+    approvedBy: 'owner',
+    approvedAt: new Date().toISOString(),
+    sourceReviewId: 'original-owner-decision'
+  };
+  const project = f.app.store.put('projects', { ...f.app.store.get('projects', f.project.id), permissions: [grant] });
+  const ticket = f.get();
+  ticket.changeVersion = 1;
+  ticket.changeLog = [];
+  const review = {
+    id: 'reuse',
+    version: 1,
+    status: 'ready',
+    localAssessment: true,
+    runId: null,
+    proposal: assessment({ action: 'authorize', permissionRequest: mailPermission })
+  };
+  ticket.decisionReviews = [review];
+  review.signature = decisionSignature(ticket, project);
+  f.app.store.put('tickets', ticket);
+  f.app.store.put('local_settings', { id: 'queue', paused: true });
+  const job = (await f.request('/api/queue', { ticketId: ticket.id, mode: 'continue' })).data;
+  f.app.store.put('queue', { ...job, status: 'paused', waitingOn: 'owner', pauseRequested: true });
+  f.app.store.put('local_settings', { id: 'queue', paused: false });
+  const stopped = await f.request(`/api/tickets/${ticket.id}/decision-reviews/${review.id}/resolve`, {
+    resolution: 'approve',
+    automatic: true
+  });
+  assert.equal(stopped.status, 409);
+  assert.deepEqual(f.app.store.get('projects', project.id), project);
+  f.app.store.put('queue', { ...f.app.store.get('queue', job.id), pauseRequested: false });
+  const reused = await f.until(ticket => ticket.decisionReviews[0].status === 'applied');
+  assert.equal(reused.decisionReviews[0].appliedBy, 'peyton');
+  assert.equal(reused.decisionReviews[0].reusedPermissionId, 'existing');
+  assert.deepEqual(f.app.store.get('projects', project.id), project);
+  await f.until(ticket => ticket.status === 'review');
+});
 test('one approval saves exact project permission and queues Build and Verify; replay cannot grant twice', async t => {
   const prompts = [];
   const f = await fixture(t, async ({ run, prompt }) => {
@@ -1045,8 +1090,8 @@ test('repeated answered blocker pauses work before a third attempt; a new owner 
   assert.match(blocked.data.error, /repeated the same question/);
   assert.equal(executions, 2);
   await f.note('Use the isolated fixture instead; real-app confirmation can wait until the owner returns.');
-  await f.resolve((await f.ready()).decisionReviews.at(-1));
   await f.until(t => t.status === 'review');
+  assert.equal(f.get().decisionReviews.at(-1).appliedBy, 'peyton');
   assert.equal(executions, 4);
 });
 test('usage module is served and the usage endpoint enforces Space/project boundaries', async t => {

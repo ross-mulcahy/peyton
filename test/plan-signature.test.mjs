@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../server.mjs';
-import { planSignature, planUnchanged, planChangedReason } from '../lib/queue.mjs';
+import { planSignature, planUnchanged, planChangedReason, continuationSignature } from '../lib/queue.mjs';
 
 const project = { id: 'p', name: 'P' };
 const ticket = {
@@ -19,6 +19,22 @@ const ticket = {
   screenshots: [],
   phases: [{ id: 'b', name: 'Build', assignment: null }]
 };
+
+test('AU-10: reviewed notes retain the continuation scope signature; requirements, access and assignments cannot', () => {
+  const signature = continuationSignature(ticket, project);
+  assert.equal(continuationSignature({ ...ticket, notes: [{ text: 'Clarified observation' }] }, project), signature);
+  for (const change of [
+    { revision: 2 },
+    { requirements: 'Different scope' },
+    { acceptance: 'Different criteria' },
+    { dependencies: ['new'] },
+    { riskFirst: 'New assumption' },
+    { phases: [{ ...ticket.phases[0], assignment: { provider: 'different' } }] }
+  ])
+    assert.notEqual(continuationSignature({ ...ticket, ...change }, project), signature);
+  assert.notEqual(continuationSignature(ticket, { ...project, path: '/different' }), signature);
+  assert.notEqual(continuationSignature(ticket, { ...project, permissions: [{ id: 'new' }] }), signature);
+});
 
 test('screenshots are not a plan change, and entries signed before the change still match', () => {
   const job = { signature: planSignature(ticket, project) };

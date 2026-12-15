@@ -1,4 +1,4 @@
-import { assessment, resolveAssessment } from './decision-helpers.mjs';
+import { assessment } from './decision-helpers.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -175,7 +175,7 @@ test('normal paid ticket Start enters queue approval without bypassing spending 
   assert.equal(calls, 0);
 });
 
-test('questions and manual phases pause continuation until an explicit resume', async t => {
+test('AU-10: answering a question resumes automatically while a manual phase still waits', async t => {
   let calls = 0;
   const f = await fixture(t, async () =>
     ++calls === 1
@@ -192,10 +192,8 @@ test('questions and manual phases pause continuation until an explicit resume', 
   let s = await f.until(s => s.queue[0]?.status === 'paused');
   const question = s.tickets[0].questions[0];
   await f.request(`/api/tickets/${ticket.id}/questions/${question.id}`, { answer: 'Markdown' });
-  await resolveAssessment(f, ticket.id);
-  assert.equal((await f.state()).queue[0].status, 'paused');
-  await f.request(`/api/queue/${job.id}/resume`, {});
   s = await f.until(s => s.queue[0]?.status === 'paused' && s.runs.filter(run => run.type === 'execute').length === 2);
+  assert.equal(s.tickets[0].decisionReviews.at(-1).appliedBy, 'peyton');
   assert.match(s.queue[0].reason, /manual/);
   await f.request(`/api/tickets/${ticket.id}/phases/${ticket.phases[1].id}/complete`, {
     evidence: 'Inspected the text.'

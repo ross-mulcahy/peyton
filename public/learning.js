@@ -1,4 +1,5 @@
 import { html } from './html.js';
+import { outcomeComparisonMarkup } from './outcome-comparison.js';
 
 const pct = value => (value === null || value === undefined ? '–' : `${Math.round(value * 100)}%`);
 const num = value => (value === null || value === undefined ? '–' : Number(value).toLocaleString());
@@ -16,6 +17,7 @@ export function learningMarkup(ledger) {
   const t = ledger.totals;
   return html`<section aria-labelledby="learning-heading">
     <h2 id="learning-heading">Is Peyton getting better?</h2>
+    ${outcomeComparisonMarkup(ledger.releaseComparison)}
     ${
       (ledger.proposals ?? []).length > 0 &&
       html`<details>

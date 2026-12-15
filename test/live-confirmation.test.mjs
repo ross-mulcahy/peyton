@@ -123,16 +123,13 @@ test('queue stops after one automated check and waits for exact-build owner resu
   assert.equal((await f.req(f.endpoint, { ...input, observedBuild: '0.3.0 · Build 23' })).status, 409);
   assert.equal((await f.req(f.endpoint, { ...input, refresh: undefined })).status, 400);
   assert.equal((await f.req(f.endpoint, input)).status, 200);
-  await f.until(() => f.get().decisionReviews.at(-1)?.status === 'ready');
+  await f.until(() => f.get().decisionReviews.at(-1)?.status === 'applied');
   assert.equal(f.get().liveConfirmation.status, 'confirmed');
   assert.equal(f.get().liveConfirmation.history.length, 1);
   assert.deepEqual(f.counts(), { calls: 2, checks: 1 });
   assert.equal((await f.req(f.endpoint, input)).status, 409);
   const review = f.get().decisionReviews.at(-1);
-  assert.equal(
-    (await f.req(`/api/tickets/${current.id}/decision-reviews/${review.id}/resolve`, { resolution: 'approve' })).status,
-    200
-  );
+  assert.equal(review.appliedBy, 'peyton');
   assert.equal(f.get().status, 'review');
 });
 test('changed bundle rejects old confirmation and failure preserves evidence without an automatic retry', async t => {
