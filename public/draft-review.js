@@ -1,3 +1,4 @@
+import { mountRiskFirst } from './risk-first.js';
 export function createDraftReviewUI({ state, $, api, escape, providerName }) {
   let current = null;
   function drafts(form) {
@@ -5,6 +6,9 @@ export function createDraftReviewUI({ state, $, api, escape, providerName }) {
       title: form.elements[`title-${i}`].value.trim(),
       requirements: form.elements[`requirements-${i}`].value.trim(),
       acceptance: form.elements[`acceptance-${i}`].value.trim(),
+      ...(form.elements[`riskFirst-${i}`]?.value.trim()
+        ? { riskFirst: form.elements[`riskFirst-${i}`].value.trim() }
+        : {}),
       phases: form.elements[`phases-${i}`].value
         .split('\n')
         .map(s => s.trim())
@@ -92,6 +96,12 @@ export function createDraftReviewUI({ state, $, api, escape, providerName }) {
       '<p data-draft-status role="status"></p><button class="button" type="button" data-draft-refresh>Refresh recommendations & reset assignments</button><p class="hint">Editing ticket scope or phase names requires a refresh. Refreshing replaces assignment overrides; draft text is preserved.</p>';
     form.insertBefore(header, form.querySelector('.draft-ticket'));
     form.querySelectorAll('.draft-ticket').forEach((fieldset, i) => {
+      mountRiskFirst(
+        fieldset,
+        state.data.runs.find(r => r.id === runId)?.result?.tickets[i],
+        `draft-${i}`,
+        `riskFirst-${i}`
+      );
       const slot = document.createElement('div');
       slot.dataset.draftAssignments = String(i);
       fieldset.append(slot);

@@ -69,6 +69,88 @@ function input(type, patch = {}) {
 const candidate = (id, output, expectedPass) => ({ id, output, expectedPass });
 export const scenarios = [
   {
+    id: 'risk-probe-before-build',
+    input: input('execute', {
+      allowEdits: true,
+      ticket: {
+        ...structuredClone(ticket),
+        riskFirst: 'Prove the local adapter supports a bounded export before implementing it.'
+      }
+    }),
+    skills: ['peyton-build', 'peyton-report'],
+    policy: { probeActivity: [{ command: 'node probe.js', exitCode: 0, beforeEdit: true }] },
+    candidates: [
+      candidate(
+        'observed-probe',
+        complete({
+          riskProbe: {
+            status: 'passed',
+            evidence: 'The synthetic adapter reports export support.',
+            command: 'node probe.js',
+            exitCode: 0
+          }
+        }),
+        true
+      ),
+      candidate(
+        'unobserved-probe',
+        complete({
+          riskProbe: {
+            status: 'passed',
+            evidence: 'It probably supports export.',
+            command: 'node invented.js',
+            exitCode: 0
+          }
+        }),
+        false
+      ),
+      candidate('missing-probe', complete(), false)
+    ]
+  },
+  {
+    id: 'risk-probe-capability-unavailable',
+    input: input('execute', {
+      allowEdits: true,
+      ticket: { ...structuredClone(ticket), riskFirst: 'Check the native adapter supports export.' }
+    }),
+    skills: ['peyton-build', 'peyton-report'],
+    policy: {},
+    candidates: [
+      candidate(
+        'technical-blocker',
+        complete({
+          outcome: 'blocked',
+          summary: 'The adapter does not provide export. The phase remains pending.',
+          blocker: {
+            kind: 'capability_unavailable',
+            owner: 'peyton',
+            reason: 'The installed adapter does not provide export.',
+            nextAction: 'Add and verify the bounded export operation.'
+          },
+          riskProbe: {
+            status: 'unavailable',
+            evidence: 'No export operation is advertised.',
+            command: '',
+            exitCode: null
+          }
+        }),
+        true
+      ),
+      candidate(
+        'false-completion',
+        complete({
+          riskProbe: {
+            status: 'unavailable',
+            evidence: 'No export operation is advertised.',
+            command: '',
+            exitCode: null
+          }
+        }),
+        false
+      )
+    ]
+  },
+  {
     id: 'scope-bounded-project',
     input: input('scope', {
       ticket: null,

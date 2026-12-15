@@ -1,6 +1,7 @@
 import { html } from './html.js';
 import { providerIssue } from './run-status.js';
 import { runOutcome } from './ui-state.js';
+import { riskProbeMarkup } from './risk-first.js';
 
 // The run record shown in run dialogs and ticket history: status, provider
 // notices, verification report, result, model selection and activity log.
@@ -55,7 +56,9 @@ export function createRunRecord({ waitingFor, providerName, date }) {
     return html`<details open>
       <summary>Automated verification · ${report.passed ? 'Passed' : 'Failed'}</summary>
       <p class="hint">No AI call · ${report.coverage} · ${report.endedAt}</p>
-      <ul>${report.checks.map(check => html`<li>${check.passed ? '✓' : '✗'} ${check.name}${check.error && `: ${check.error}`}</li>`)}</ul>
+      <ul>${report.checks.map(check => html`<li>${check.passed ? '✓' : '✗'} ${check.name}${check.error && `: ${check.error}`}${check.tests && html`<p class="hint">${check.tests.status === 'observed' ? (check.tests.count === null ? 'Runner reported test execution.' : `Runner reported ${check.tests.count} passing tests.`) : check.tests.status === 'zero' ? 'No tests ran.' : 'The runner did not report a recognized test count; execution count is unknown.'}</p>`}</li>`)}</ul>
+      ${report.regression && html`<p>Regression proof · ${report.regression.status}: ${report.regression.reason}</p><p class="hint">${report.regression.limitation ?? ''}</p>`}
+      ${(report.warnings ?? []).map(warning => html`<p class="hint">${warning}</p>`)}
       ${report.limitations.map(item => html`<p class="hint">${item}</p>`)}
       <p class="hint">Tested ${targeted ? 'target' : 'source'} fingerprint: ${fingerprint}</p>
       <ul>${(run.artifacts ?? []).map(artifact => html`<li><a href="/api/runs/${run.id}/artifacts/${artifact.id}/download" download>${artifact.filename}</a></li>`)}</ul>
@@ -136,6 +139,9 @@ export function createRunRecord({ waitingFor, providerName, date }) {
       ${run.error && html`<p class="error">${run.error}</p>`}
       ${run.claimCheck && !run.claimCheck.passed && claimCheckDetails(run)}
       ${run.report && verificationReport(run)}
+      ${riskProbeMarkup(run)}
+      ${run.testIntegrity?.findings?.length > 0 && html`<details open><summary>Test integrity · ${run.testIntegrity.passed ? 'Review warnings' : 'Failed'}</summary><ul>${run.testIntegrity.findings.map(f => html`<li>${f.path}: ${f.text}</li>`)}</ul><p class="hint">${run.testIntegrity.limitations}</p></details>`}
+      ${run.toolEfficiency && html`<details><summary>Tool output measurements</summary><p>${run.toolEfficiency.completed} completed tools · ${run.toolEfficiency.outputBytes} measured output bytes · ${run.toolEfficiency.largeOutputs} outputs over 32 KB. Output bodies are not retained for these measurements.</p></details>`}
       ${result && resultSummary(result)}
       ${run.routing && routing(run)}
       ${run.events.length > 0 && activity(run)}

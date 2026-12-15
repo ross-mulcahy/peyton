@@ -17,6 +17,16 @@ export function learningMarkup(ledger) {
   return html`<section aria-labelledby="learning-heading">
     <h2 id="learning-heading">Is Peyton getting better?</h2>
     ${
+      (ledger.proposals ?? []).length > 0 &&
+      html`<details>
+      <summary>Proposed regression checks (${ledger.proposals.length})</summary>
+      <p>These patterns occurred on separate tickets. Review the evidence and proposed criteria. Creating a draft starts no work and changes no prompt, model or permission.</p>
+      ${ledger.proposals.map(p => html`<article class="panel"><h3>${p.title}</h3><p>${p.incidentCount ?? p.sources.length} recorded incidents · ${p.kind === 'evaluation' ? 'Synthetic model evaluation' : 'Application regression test'}</p><ul>${p.sources.map(s => html`<li><button type="button" class="text-button" data-action="ticket" data-id="${s.ticketId}"> ${s.title || 'Source ticket'}</button> · revision ${s.revision}${s.runId && html` · <button type="button" class="text-button" data-action="run" data-id="${s.runId}">Run evidence</button>`}${s.path ? ` · ${s.path}` : ''}${s.detail && html`<p>${s.detail}</p>`}</li>`)}</ul><details><summary>Review the proposed draft</summary><p class="prewrap">${p.requirements}</p><p class="prewrap">${p.acceptance}</p></details><div class="actions"><button type="button" class="button" data-action="learning-draft" data-id="${p.id}">Create draft for review</button><button type="button" class="text-button" data-action="learning-dismiss" data-id="${p.id}">Dismiss</button></div></article>`)}
+    </details>`
+    }
+    ${(ledger.guards ?? []).length > 0 && html`<details><summary>Regression proposal history (${ledger.guards.length})</summary><ul>${ledger.guards.map(p => html`<li>${p.message} · ${p.status === 'built' ? 'Accepted regression work; coverage is defined by its evidence' : p.status}${p.ticketId && html` · <button type="button" class="text-button" data-action="ticket" data-id="${p.ticketId}">Open regression ticket</button>`}</li>`)}</ul></details>`}
+    ${ledger.toolEfficiency?.runs > 0 && html`<details><summary>Tool and context efficiency</summary><p>${num(ledger.toolEfficiency.completed)} completed tools across ${num(ledger.toolEfficiency.runs)} measured runs. ${num(ledger.toolEfficiency.outputBytes)} output bytes across ${num(ledger.toolEfficiency.measuredOutputs)} measured outputs; ${num(ledger.toolEfficiency.largeOutputs)} exceeded 32 KB.</p><p>Frequently read files may benefit from a focused reference or smaller modules. These observations do not change worker behaviour automatically.</p><ul>${ledger.toolEfficiency.reads.map(r => html`<li>${r.path}: ${num(r.whole)} whole reads, ${num(r.excerpt)} excerpts across ${num(r.runs)} runs</li>`)}</ul><p class="hint">${ledger.toolEfficiency.limitations}</p></details>`}
+    ${
       t.acceptedTickets
         ? html`<p>${num(t.acceptedTickets)} accepted tickets · ${pct(t.firstTimeRate)} accepted first time · ${pct(t.fixLoopRate)} needed the fix loop · ${num(t.verifiedRejections)} verified tickets you sent back</p>
             <p>${num(t.tokensPerAccepted)} tokens per accepted ticket, ${pct(t.reworkShare)} of them rework${t.apiUsdPerAccepted ? ` · $${t.apiUsdPerAccepted.toFixed(4)} API per accepted ticket` : ''}. Builds passing Peyton’s gates first time: ${pct(t.buildFirstPassRate)}. Cache hit rate: workers ${pct(t.workerCacheRate)}, reviewer ${pct(t.reviewerCacheRate)}.</p>`
@@ -67,4 +77,24 @@ export function learningMarkup(ledger) {
       <ul>${ledger.limitations.map(item => html`<li>${item}</li>`)}</ul>
     </details>
   </section>`;
+}
+
+export function createLearningUI({ state, api, refresh, notify }) {
+  async function handleAction(action, key) {
+    if (!['learning-draft', 'learning-dismiss'].includes(action)) return false;
+    const proposal = state.data.learning?.[state.workspace]?.proposals.find(p => p.id === key);
+    if (!proposal) throw new Error('Refresh to review the current learning evidence.');
+    await api(`/api/projects/${proposal.projectId}/learning/${key}`, {
+      action: action === 'learning-draft' ? 'draft' : 'dismiss',
+      fingerprint: proposal.fingerprint
+    });
+    await refresh();
+    notify(
+      action === 'learning-draft'
+        ? 'Regression draft created in Inbox. Review its scope before starting it.'
+        : 'Proposal dismissed.'
+    );
+    return true;
+  }
+  return { handleAction };
 }
