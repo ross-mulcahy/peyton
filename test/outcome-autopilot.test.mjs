@@ -347,3 +347,82 @@ test('AU-23: one checked native assertion may return to its editable worker, nev
     assert.equal(repair(patch), null);
   assert.equal(repair({}, [{ kind: 'setup', passed: false }]), null);
 });
+
+test('AU-28 scoped L4 tests only the two selected completed copies together and holds the failed combination', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-ci-'))),
+    path = join(dir, 'project'),
+    dataDir = join(dir, 'workspace');
+  await mkdir(path);
+  const names = ['a', 'b', 'c'];
+  for (const file of names) await writeFile(join(path, file), '0');
+  const calls = [];
+  const app = createApp({
+    dataDir,
+    checkCodex: async () => ({ available: false }),
+    connectionOptions: { env: {} },
+    getModels: async () => [],
+    verificationOptions: {
+      commandImpl: async (_, { root }) => {
+        const pair = (await Promise.all(names.map(n => readFile(join(root, n), 'utf8')))).join('');
+        calls.push(pair);
+        return pair === '110'
+          ? { passed: false, exitCode: 1, log: 'AssertionError: 1 failed', error: 'AssertionError' }
+          : { passed: true, exitCode: 0, log: '1 test' };
+      }
+    }
+  });
+  t.after(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + app.server.address().port + '/api/';
+  const { csrf } = await (await fetch(base + 'state')).json();
+  const post = async (route, body) => {
+    const res = await fetch(base + route, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Peyton-Token': csrf },
+      body: JSON.stringify(body)
+    });
+    const value = await res.json();
+    assert.equal(res.status, 200, value.error);
+    return value;
+  };
+  const p = await post('projects', {
+    name: 'Combined',
+    workspace: 'work',
+    path,
+    isolation: 'ticket',
+    integration: true,
+    autonomy: 'L4',
+    folderAccess: 'read-write',
+    testProfile: { version: 1, sources: names, commands: [{ name: 'Combine', kind: 'test', argv: ['test'] }] }
+  });
+  for (const name of names) {
+    const item = app.store.newTicket(p, { title: name });
+    const copy = await createWorkspace({ folder: path, dataDir, projectId: p.id, ticketId: item.id });
+    await writeFile(join(copy.path, name), '1');
+    app.store.put('tickets', {
+      ...item,
+      status: 'review',
+      phases: item.phases.map(p => ({ ...p, status: 'completed' })),
+      workCopy: { ...copy, status: 'active', folder: path }
+    });
+  }
+  const route = 'projects/' + p.id + '/autopilot';
+  const { rows, plan } = await (await fetch(base + route)).json();
+  const selection = rows
+    .filter(r => r.title !== 'c')
+    .map(r => ({ ticketId: r.ticketId, queueVersion: r.queueVersion }));
+  assert.equal(selection.length, 2);
+  await post(route, { action: 'start', plan, selection });
+  const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
+  for (let i = 0; i < 500 && mission().status === 'running'; i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal(mission().stopKind, 'waiting', JSON.stringify(mission().checks));
+  assert.equal(mission().checks.filter(c => c.ticketIds?.length === 2 && c.status === 'failed').length, 1);
+  assert.ok(mission().waiting.some(w => w.title === 'Combined build'));
+  assert.equal(calls.filter(s => s === '110').length, 1);
+  assert.ok(calls.every(s => ['100', '010', '110'].includes(s)));
+  assert.equal(app.store.all('tickets').filter(t => t.status === 'review').length, 3);
+  assert.equal(await readFile(join(path, 'a'), 'utf8'), '0');
+});

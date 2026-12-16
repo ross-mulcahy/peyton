@@ -1,0 +1,49 @@
+import { html } from './html.js';
+
+export function evidencePanel(data, project, date) {
+  const tickets = data.tickets.filter(t => t.projectId === project.id),
+    title = id => tickets.find(t => t.id === id)?.title || 'Ticket';
+  const overlap = data.autopilot?.find(m => m.projectId === project.id)?.overlap;
+  const group = data.groups?.find(s => s.projectId === project.id);
+  const clips = data.recordings?.filter(c => c.projectId === project.id) ?? [];
+  const executable = project.testProfile?.native?.executable;
+  const choices =
+    executable && project.isolation === 'ticket'
+      ? tickets.filter(
+          t =>
+            t.workCopy?.status === 'active' &&
+            t.status !== 'done' &&
+            !t.appConnector &&
+            !t.liveConfirmation &&
+            data.queue?.some(j => j.ticketId === t.id && j.status === 'paused')
+        )
+      : [];
+  return html`${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : overlap?.count > 0 && html`<details><summary>Integration risk · ${overlap.count} shared files</summary><p class="hint">At mission start, these copies changed the same files. Review overlapping edits before combining.</p><ul>${overlap.files.map(f => html`<li><strong>${f.path}</strong> · ${f.ticketIds.map(title).join(' · ')}</li>`)}</ul></details>`}${
+    group &&
+    html`<details><summary>${group.message}</summary><p class="hint">Last checked ${date(group.at)} · ${group.ticketIds.map(title).join(' · ')}</p>
+ <ul>${group.checks.map(c => html`<li>${c.name} · ${c.passed ? 'Passed' : 'Failed'}</li>`)}${group.probes.map(probe => html`<li>${probe.ticketIds.map(title).join(' + ')} · ${probe.passed ? 'Passed separately' : 'Failed separately'}</li>`)}</ul>
+ ${group.preview && group.passed && html`<a href="/api/combined/${project.id}/${group.fingerprint}" target="_blank" rel="noopener">View combined preview</a>`}
+ <p class="hint">These results cover the checked snapshot. Acceptance rechecks the individual copy.</p></details>`
+  }
+ ${
+   (choices.length > 0 || clips.length > 0) &&
+   html`<details><summary>Desktop recordings · ${clips.length}</summary>
+ <p class="hint">Use a paused ticket with an offline test app. Peyton records only this app’s windows on its initial display. No sound. You control the app during capture. The temporary app closes when time expires.</p>
+ ${
+   choices.length > 0 &&
+   html`<form data-home="record-window"><label>Ticket<select name="ticketId">${choices.map(t => html`<option value="${t.id}">${t.title}</option>`)}</select></label>
+ <label>App path in ticket copy<input required name="bundle" value="${executable.split('/Contents/MacOS/')[0]}"></label>
+ <label>Build number<input required name="build" inputmode="numeric" pattern="[0-9]+"></label><label>Seconds<input type="number" name="seconds" value="30" min="5" max="120" required></label>
+ ${project.testProfile.native.desktop?.length > 0 && html`<label><input type="checkbox" name="automated"> Run the configured offline desktop steps automatically</label>`}
+ <label><input type="checkbox" name="offline"  required> This app can run offline with test data.</label>
+ <button class="button" type="submit">Launch &amp; record</button></form>`
+ }
+ ${clips.map(
+   c => html`<details><summary>${title(c.ticketId)} · Build ${c.build} · ${Math.round(c.seconds)} s</summary>
+ <p class="hint">${date(c.at)} · ${c.bundle} · Recorded for review</p>
+ ${c.steps?.length > 0 && html`<ol>${c.steps.map(s => html`<li>${s.action} · ${s.target} · ${s.expect}</li>`)}</ol>`}
+ <video controls preload="none" class="desktop-recording" src="/api/tickets/${c.ticketId}/recordings/${c.id}"></video>
+ <button class="text-button" type="button" data-action="ticket" data-id="${c.ticketId}">Open ticket</button></details>`
+ )}</details>`
+ }`;
+}

@@ -2656,3 +2656,10 @@ label.checkbox input[type='checkbox'] {
     display: none;
   }
 }
+
+.desktop-recording {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  background: #171b20;
+}
