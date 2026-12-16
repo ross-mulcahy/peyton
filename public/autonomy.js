@@ -90,6 +90,9 @@ export function missionForm(project, data, readiness) {
   };
   const count = status => rows.filter(row => row.status === status).length;
   const trials = rows.filter(row => row.evidenceOnly);
+  const choices = rows.filter(
+    row => row.preflightOnly || row.resumeEligible || ['ready', 'recovery'].includes(row.status)
+  );
   const plan = JSON.stringify(readiness.plan);
   const outcome = project.autonomy === 'L4';
   return html`<form data-home="mission">
@@ -97,9 +100,20 @@ export function missionForm(project, data, readiness) {
     <h2>${project.context?.goals || project.brief || project.name}</h2>
     ${project.context?.constraints && html`<p>${project.context.constraints}</p>`}
     <h3>Mission readiness</h3>
+    ${
+      previous?.history?.length > 0 &&
+      html`<details><summary>Earlier missions</summary><ol>${previous.history
+        .slice()
+        .reverse()
+        .map(
+          m =>
+            html`<li>${new Date(m.startedAt).toLocaleString()} · ${m.level} · ${m.status} · ${m.ticketIds.length} tickets · ${m.runs} runs · ${m.tokens.toLocaleString()} tokens<br>${m.reason}</li>`
+        )}</ol></details>`
+    }
     <p>${count('ready')} ready · ${count('recovery')} local checks · ${count('owner')} need you · ${count('waiting') + count('held')} waiting · ${count('review')} for review</p>
     ${(paused || busy) && html`<p role="status">${paused ? 'Dispatch is paused.' : 'A run is active.'} ${outcome ? 'Reopen this plan when dispatch is idle and unpaused.' : ''}</p>`}
     <details><summary>Review ${rows.length} open tickets and checks</summary><ul>${rows.map(row => html`<li><strong>${row.title}</strong> · ${labels[row.status]}<br>${row.reason} <span class="hint">${row.verification}</span></li>`)}</ul></details>
+    ${outcome && choices.length > 0 && html`<details><summary>Run selected tickets only</summary><p class="hint">Checking any ticket limits this mission to your selection. Leave all unchecked for the usual scope. A selected hold resumes its local checks and can continue into worker phases.</p>${choices.map(row => html`<label><input type="checkbox" name="selected" value="${JSON.stringify({ ticketId: row.ticketId, queueVersion: row.queueVersion, resumeHeld: Boolean(row.resumeEligible) })}">${row.preflightOnly ? 'Check eligibility only · ' : row.resumeEligible ? 'Resume hold · ' : ''}${row.title}</label>`)}</details>`}
     ${trials.length > 0 && html`<label>Mission scope<select name="trial"><option value="">All open tickets</option>${trials.map(row => html`<option value="${JSON.stringify({ evidenceTicketId: row.ticketId, queueVersion: row.queueVersion })}">Local check only · ${row.title}</option>`)}</select></label><p class="hint">A local check runs the approved verification profile once in the ticket copy. It leaves the queue paused and starts no AI workers.</p>`}
     <p>${outcome ? 'Peyton runs the agreed phases, checks and review, with one extra repair per eligible ticket in a separate copy.' : 'Peyton runs open phases in dependency order.'}</p>
     <p class="hint">${project.isolation === 'ticket' ? 'Separate copies' : 'Shared folder'} · ${project.folderAccess?.mode === 'read-write' ? 'Read and write' : 'Read only'}${outcome && project.integration ? ' · Automatic checks for eligible copies and the project build when configured.' : ''}</p>

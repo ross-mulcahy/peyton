@@ -178,8 +178,11 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
   }
   async function submit(form, values, dialog) {
     if (form.dataset.home === 'mission') {
+      const selection = new FormData(form).getAll('selected').map(value => JSON.parse(String(value)));
+      if (selection.length && values.trial) throw Error('Choose selected tickets or one local check.');
       await api('/api/projects/' + dialog.key + '/autopilot', {
         action: 'start',
+        ...(selection.length ? { selection } : {}),
         ...(values.trial ? JSON.parse(values.trial) : {}),
         maxMinutes: Number(values.maxMinutes),
         maxTokens: Number(values.maxTokens),

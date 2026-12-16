@@ -19,6 +19,10 @@ export function checkScreenshotLabel(artifact, report) {
   const name = String(artifact.path).replace(/^verification\//, '');
   const native = report?.checks?.find(c => c.kind === 'native-smoke'),
     browser = report?.checks?.find(c => c.kind === 'browser-ui');
+  const trace = report?.checks?.find(c => c.kind === 'desktop-interactions');
+  const step = trace?.steps?.find(s => s.file === name);
+  if (step)
+    return { label: 'Desktop · ' + step.action + ' ' + step.target + ' → ' + step.expect, passed: trace.passed };
   if (name === 'native.png') return { label: 'App smoke test · final screen', passed: native?.passed };
   const extra = name.match(/^native-(.+)\.[a-z]+$/i);
   if (extra) return { label: `App smoke test · ${extra[1].replaceAll(/[-_]/g, ' ')}`, passed: native?.passed };
