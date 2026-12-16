@@ -1210,5 +1210,29 @@
     "build": 202,
     "builtAt": "2026-12-16T15:01:31.167Z",
     "sourceSha256": "5304c6520c28fa791ce1bb21e8acb8ff2ac1bff07aefc65e16eeba23a4532241"
+  },
+  {
+    "version": "0.55.0",
+    "build": 203,
+    "builtAt": "2026-12-16T16:26:05.331Z",
+    "sourceSha256": "3de16ce2e25e80a0d4072dfc67e2f0bfd3703b654be9c305c1810c61e4376412"
+  },
+  {
+    "version": "0.55.0",
+    "build": 204,
+    "builtAt": "2026-12-16T16:29:15.209Z",
+    "sourceSha256": "e974d54ca06773c877e9f2c422da9825128ee1ed0fcbd507f3c51404912ab58e"
+  },
+  {
+    "version": "0.55.0",
+    "build": 205,
+    "builtAt": "2026-12-16T16:31:11.412Z",
+    "sourceSha256": "f195438a5ee7878af97637c72950f778926711ad93845ba7a71a841dc347dcee"
+  },
+  {
+    "version": "0.55.0",
+    "build": 206,
+    "builtAt": "2026-12-16T16:44:09.171Z",
+    "sourceSha256": "750329e3f591f666df5641c897d6c161f426fd23ba1e234872e7d86fb67da68c"
   }
 ]

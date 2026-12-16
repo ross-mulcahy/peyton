@@ -122,6 +122,17 @@ test('AU-21/22 new candidate uses unchanged worker targets once, with bounded ve
   assert.equal(calls, 2);
   await writeFile(join(path, 'demo'), 'build');
   await writeFile(join(path, 'source'), 'updated');
+  blocker.reason = 'The saved native report covers build 57.';
+  blocker.nextAction = 'Run the native smoke on the updated source.';
+  assert.equal(nativeRequest(blocker).referenceBuild, '57');
+  blocker.fingerprint = workflowState(ticket, project, await evidenceFingerprint(project));
+  assert.equal((await verify('another', null, '58')).report.passed, false);
+  assert.equal((await verify('job', null, '57')).report.passed, false);
+  assert.equal((await verify('job', null, '58')).report.passed, true);
+  for (const suffix of [' Verify build 57.', ' Preserve the exact build.', ' Use 57.']) {
+    assert.deepEqual(nativeRequest({ ...blocker, nextAction: blocker.nextAction + suffix }).builds, ['57']);
+  }
+  assert.deepEqual(nativeRequest({ ...blocker, reason: 'Verify build 57.' }).builds, ['57']);
   blocker.reason = 'The previous verification covers build 57, which predates the source changes.';
   blocker.nextAction = 'Build and test the updated source.';
   assert.equal(nativeRequest(blocker).historical, '57');
