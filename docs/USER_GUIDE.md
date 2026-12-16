@@ -509,3 +509,15 @@ images are deleted or reclassified by guessing from filenames or ticket wording.
 ## Ask Peyton and saved answers
 
 Use **Ask about this ticket** for a ticket question or **Ask Peyton** for the selected project. The chat window fits inside the app window; close it or press Escape to return to the ticket. An unsent question stays available when you reopen the same context. Reply times identify saved answers. If the records changed since a reply, ask again for current status. Chat explains records; permission approvals and acceptance remain in their normal controls.
+
+## Home and project delivery
+
+Home opens in your current Space. **Mark caught up** moves the briefing checkpoint in this browser. Questions and deliveries stay visible until resolved. The first visit includes the previous day. Open **Board** to return to the ticket lanes. Progress counts accepted tickets, with pending reviews and verified work shown separately.
+
+Use **Knowledge** on a project card to review the brief, find the source of a ticket answer or replace a project decision. Decisions over 90 days old remain in force until replaced. Recording a new decision can pause queued plans. **Routines** schedules local updates daily or each Monday at the chosen hour. Leave Peyton running for on-time reports. It catches up once on reopening. Save each schedule separately. Disable it by clearing Enable and saving.
+
+For a project with Separate working copies, select **Require integration checks** in Project context if its post-build profile works from a clean tracked-file copy. The Home card's **Integration queue** checks up to 20 ready copies in order. Each uses the latest accepted project base. It excludes generated directories, node_modules, links, sensitive inputs and signing. A running web URL is unsupported. Checks must build what they need within five minutes. Acceptance repeats the check and applies only that ticket after success. Use Request changes for an incompatibility or review any conflicting files before rebuilding.
+
+In **Review deliverables**, compare matching ticket-specific screenshots and select a point to insert a location in review feedback. Add the requested change before submitting. For a static website include index.html and its assets under the profile's webRoot in sources or targets, run browser verification, then use **Open static preview**. Use synthetic input. The fresh Chrome window has no live services or mock responses and closes after ten minutes. Native app checks provide saved screens and reports.
+
+An L3 project stopped solely while waiting can resume when your acceptance unblocks a dependent ticket. This uses the original time and token limits. Project stops, manual pauses and spending gates remain in force.

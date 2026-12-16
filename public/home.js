@@ -1,0 +1,152 @@
+import { html } from './html.js';
+import { delivery, consequence } from './delivery.js';
+import { pageHeading } from './workspace-views.js';
+import { checkScreenshotGroups } from './check-screenshots.js';
+import { knowledge, routines } from './project-library.js';
+
+const action = (key, id, label) =>
+  html`<button class="button" type="button" data-action="${key}" data-id="${id}">${label}</button>`;
+const date = at =>
+  new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+export function createHome({ state, api, refresh, notify, openDialog, modal, renderApp }) {
+  const marker = () => 'peyton-briefing-' + state.workspace;
+  const first = new Date(Date.now() - 86400000).toISOString();
+  let renderedAt;
+  function view() {
+    renderedAt = new Date().toISOString();
+    const since = localStorage.getItem(marker()) || first;
+    if (!localStorage.getItem(marker())) localStorage.setItem(marker(), since);
+    const { data, workspace } = state;
+    const { progress, decisions, reviews, events, runs, byId } = delivery(data, workspace, since);
+    const projectName = id => progress.find(p => p.project.id === id)?.project.name;
+    const activity = event =>
+      html`<article class="home-row"><div><p class="hint">${date(event.at)} · ${event.label}</p><strong>${event.ticket?.title ?? projectName(event.run.projectId)}</strong><p>${event.detail}</p></div>${event.run ? action('run', event.run.id, 'View run') : action('review', event.ticket.id, 'Review history')}</article>`;
+    const card = ({
+      project,
+      total,
+      accepted,
+      reviews,
+      verified,
+      mission,
+      held,
+      resumed,
+      active,
+      waiting,
+      blocked,
+      queued,
+      needs
+    }) => html`<article class="panel home-card">
+      <div class="toolbar"><h3>${project.name}</h3><span class="badge neutral">${project.autonomy ?? 'L1'}</span></div>
+      ${
+        total
+          ? html`<label>${accepted} of ${total} tickets accepted<progress max="${total}" value="${accepted}"></progress></label>
+        <p>${reviews} in review · ${verified} verified · ${needs} ${needs === 1 ? 'decision' : 'decisions'} · ${waiting} waiting on tickets</p>`
+          : html`<p>No tickets scoped yet.</p>`
+      }
+      <p>${active ? html`<strong>Running</strong> · ${active.phaseName} · ${byId.get(active.ticketId)?.title || active.type}` : data.queueSettings?.paused ? 'Dispatch paused' : queued.length ? html`Queued · ${queued[0].ticket.title}` : total && accepted === total ? 'All current tickets accepted' : 'No worker running'}</p>
+      ${blocked.map(({ ticket, step }) => html`<p><button class="text-button" data-action="ticket" data-id="${ticket.id}">Blocked on Peyton · ${ticket.title}</button> ${step.next}</p>`)}
+      ${project.autonomy === 'L3' && mission && html`<p class="hint">Autopilot ${mission.status} · ${mission.stopReason || 'Limits of ' + mission.limits.maxMinutes + ' min and ' + mission.limits.maxTokens.toLocaleString() + ' tokens'}</p>`}
+      ${held > 0 && html`<p>${held} ${held === 1 ? 'entry is' : 'entries are'} held by the same autopilot stop. Review the project before restarting.</p>`}
+      ${resumed > 0 && html`<p class="hint">Routine decisions handled automatically · ${resumed} all time</p>`}
+      ${project.context?.goals && html`<details><summary>Agreed goals</summary><p class="prewrap">${project.context.goals}</p></details>`}
+      ${
+        project.integration === true &&
+        html`<details><summary>Integration queue</summary><p class="hint">Check up to 20 separate copies against accepted work in sequence. Acceptance checks again before applying each change.</p>
+      ${[...byId.values()]
+        .filter(t => t.projectId === project.id && t.status === 'review' && t.workCopy?.status === 'active')
+        .map(t => {
+          const receipt = data.integrations?.find(i => i.ticketId === t.id);
+          return html`<p>${t.title} · ${receipt ? date(receipt.at) + ' · ' + receipt.message : 'Unchecked'}</p>`;
+        })}${action('integrate', project.id, 'Check ready copies')}</details>`
+      }
+      <div class="actions">${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
+    return html`<div class="delivery-home">${pageHeading('Home', 'Since ' + date(since) + ' · ' + workspace, action('caught-up', workspace, 'Mark caught up'))}
+      <section class="briefing"><h2>While you were away</h2>
+      <div class="home-metrics">${[
+        [events.length, events.length === 1 ? 'Milestone' : 'Milestones'],
+        [decisions.length, decisions.length === 1 ? 'Decision' : 'Decisions'],
+        [reviews.length, 'In review'],
+        [runs.filter(r => r.status === 'running').length, 'Running']
+      ].map(([n, label]) => html`<div><strong>${n}</strong> ${label}</div>`)}</div>
+      ${events.slice(0, 3).map(activity)}${events.length > 3 && html`<details><summary>${events.length - 3} more milestones</summary>${events.slice(3).map(activity)}</details>`}
+      ${!events.length && html`<p>No new completed work or checks recorded.</p>`}</section>
+      <div class="home-columns">
+      <section class="panel"><h2>Decisions for you</h2>${!decisions.length && html`<p>No decisions pending.</p>`}
+      ${decisions.map(({ ticket, step }) => html`<article class="home-item"><p class="hint">${projectName(ticket.projectId)} · ${step.unblocks.length} ${step.unblocks.length === 1 ? 'downstream ticket' : 'downstream tickets'}</p><h3>${ticket.title}</h3><p>${ticket.questions.find(q => !q.answer)?.question || step.next}</p><p class="hint">${consequence(ticket, step, data)}</p>${action('ticket', ticket.id, step.action.label)}</article>`)}</section>
+      <section class="panel"><h2>Ready to inspect</h2>${!reviews.length && html`<p>No tickets in Review.</p>`}
+      ${reviews.map(ticket => {
+        const latest = runs.findLast(
+          r => r.ticketId === ticket.id && r.revision === ticket.revision && r.type === 'execute' && r.result?.summary
+        );
+        const check = runs.findLast(
+          r => r.ticketId === ticket.id && r.revision === ticket.revision && r.type === 'verification'
+        );
+        const site =
+          check?.status === 'succeeded' &&
+          check.report?.passed &&
+          check.context?.project?.testProfile?.browser?.webRoot;
+        const shots = checkScreenshotGroups(ticket, runs).groups.some(g => g.scope === 'ticket');
+        const dependants = [...byId.values()].filter(t => t.status !== 'done' && t.dependencies?.includes(ticket.id));
+        return html`<article class="home-item"><p class="hint">${projectName(ticket.projectId)} · Revision ${ticket.revision}</p><h3>${ticket.title}</h3><p>${latest?.result.summary.slice(0, 180) || ticket.acceptance?.slice(0, 180)}</p>
+        <p class="hint">${site ? 'Static preview available if files still match.' : shots ? 'Ticket-specific check screens saved.' : check?.report?.passed && check.status === 'succeeded' ? 'Passing check saved. Review verifies freshness.' : 'Review evidence and deliverables.'}</p>
+        ${dependants.length > 0 && html`<p class="hint">After acceptance Peyton rechecks prerequisites for ${dependants.map(t => t.title).join(', ')}.</p>`}
+        ${action('review', ticket.id, site ? 'Preview & review' : shots ? 'Inspect screens & review' : 'Review deliverables')}</article>`;
+      })}</section></div>
+      <div class="toolbar"><h2>Project progress</h2>${action('new-project', '', 'New project')}</div>
+      <p class="hint">Counts reflect current tickets. Review the goals for work outside the ticket list.</p>
+      <div class="home-columns">${progress.map(card)}</div>
+      <p class="hint">Space API spend including estimates and reservations · $${(data.aiUsage?.[workspace]?.total?.apiUsd ?? 0).toFixed(2)} all time</p></div>`;
+  }
+  async function handle(action, key) {
+    if (action === 'integrate') {
+      const ticketIds = state.data.tickets
+        .filter(
+          t =>
+            t.projectId === key &&
+            t.status === 'review' &&
+            t.workCopy?.status === 'active' &&
+            (t.dependencies ?? []).every(id => state.data.tickets.some(d => d.id === id && d.status === 'done'))
+        )
+        .slice(0, 20)
+        .map(t => t.id);
+      if (!ticketIds.length) throw Error('No separate copies with accepted prerequisites are ready.');
+      notify('Checking combined sources in sequence…');
+      const results = await api('/api/projects/' + key + '/integration', { ticketIds });
+      await refresh();
+      notify(results.find(r => !r.passed)?.message ?? 'Integration checks passed. Acceptance is still yours.');
+      return true;
+    }
+    if (action === 'caught-up') {
+      localStorage.setItem(marker(), renderedAt);
+      renderApp();
+      notify('Briefing marked as read.');
+      return true;
+    }
+    if (!['knowledge', 'routines'].includes(action)) return false;
+    const project = state.data.projects.find(p => p.id === key && p.workspace === state.workspace);
+    const content = action === 'knowledge' ? knowledge(project, state.data, date) : routines(project, state.data, date);
+    openDialog(
+      action,
+      key,
+      action === 'knowledge' ? 'Project knowledge' : 'Scheduled routines',
+      String(content),
+      project.name
+    );
+    return true;
+  }
+  async function submit(form, values, dialog) {
+    if (!['routine', 'remember'].includes(form.dataset.home)) return false;
+    const remember = form.dataset.home === 'remember';
+    await api(
+      '/api/projects/' + dialog.key + (remember ? '/decisions' : '/routines'),
+      remember ? values : { ...values, hour: Number(values.hour), enabled: values.enabled === 'on' }
+    );
+    await refresh();
+    if (modal.open && state.dialog.key === dialog.key && state.dialog.kind === dialog.kind)
+      await handle(dialog.kind, dialog.key);
+    notify(remember ? 'Project decision recorded.' : 'Routine saved.');
+    return true;
+  }
+  return { view, handle, submit };
+}

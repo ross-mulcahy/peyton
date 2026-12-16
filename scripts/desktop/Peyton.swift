@@ -259,7 +259,7 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
         if smoke { checkSmoke(40) }
     }
     func checkSmoke(_ remaining: Int) {
-        webView.evaluateJavaScript("(document.querySelector('#page-title')?.textContent || '') + (document.body.innerText.includes('Preserved native smoke ticket') ? ' fixture-record-visible' : '')") { value, error in
+        webView.evaluateJavaScript("if(document.querySelector('#page-title')?.textContent === 'Home' && document.querySelector('.delivery-home progress')) document.querySelector('#views [data-id=board]')?.click(); (document.querySelector('#page-title')?.textContent || '') + (document.body.innerText.includes('Preserved native smoke ticket') ? ' fixture-record-visible' : '')") { value, error in
             if let title = value as? String, title.contains("board"), title.contains("fixture-record-visible") { self.finishSmoke(true, "Native WebKit loaded the bundled UI and rendered the isolated workspace.") }
             else if remaining > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.checkSmoke(remaining - 1) } }
             else { self.finishSmoke(false, "Native interface did not render: \(error?.localizedDescription ?? "missing board")") }

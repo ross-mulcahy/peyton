@@ -11,6 +11,8 @@ export function createWorkCopyUI({ state, api, refresh, notify, ticketDialog }) 
         <option value="shared" ${value === 'shared' ? 'selected' : ''}>Shared · every ticket edits the project folder</option>
         <option value="ticket" ${value === 'ticket' ? 'selected' : ''}>Separate · each ticket works in its own copy</option>
       </select>
+      <label><input type="checkbox" name="integration" ${project?.integration === true && 'checked'}> Require integration checks before applying separate copies</label>
+      <p class="hint">Checks rebuild from tracked files on the latest project in a temporary folder. Requires a matching enabled profile with post-build checks. Excludes signing, external URLs, dependencies in node_modules and generated folders.</p>
       <p class="hint" id="isolation-help">With separate copies, a ticket builds, is checked and reviewed in its own copy beside the project folder, so a failed or stopped run never affects other tickets. Accepting a ticket applies only the files it changed to the project folder, and stops if any of them changed there in the meantime. Tickets that already started keep working where they are.</p>
     </div>`;
   }

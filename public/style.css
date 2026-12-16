@@ -2275,3 +2275,118 @@
     align-items: start;
   }
 }
+.delivery-home {
+  max-width: 1280px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.briefing {
+  background: var(--sidebar);
+  color: white;
+  border-radius: 14px;
+  padding: 24px;
+  margin-block: 0 20px;
+}
+.briefing .hint,
+.briefing summary {
+  color: #b8d5c9;
+}
+.briefing .button {
+  background: transparent;
+  color: white;
+  border: 1px solid #69837b;
+}
+.briefing .button:hover {
+  background: #294b40;
+}
+.home-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 18px;
+  margin-block: 14px 24px;
+}
+.home-columns .panel {
+  min-width: 0;
+  margin: 0;
+}
+.home-card progress {
+  display: block;
+  width: 100%;
+  margin-block: 5px;
+  accent-color: var(--green);
+}
+.home-card label {
+  display: block;
+  margin-top: 1rem;
+}
+.home-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 40px;
+  margin-block: 14px;
+  color: #c5decf;
+}
+.home-metrics strong {
+  color: white;
+  font-size: 1.75rem;
+  margin-right: 4px;
+}
+.home-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-top: 1px solid #395249;
+  padding-block: 12px;
+}
+.home-row .button {
+  flex-shrink: 0;
+}
+.home-row p,
+.home-item p {
+  font-size: 0.9rem;
+}
+.home-item {
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+}
+.home-item > * + *,
+.home-card details,
+[data-home] label {
+  display: block;
+  margin-top: 8px;
+}
+[data-home] {
+  margin-block: 16px;
+}
+.compare-screens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.compare-screens figure {
+  margin: 0;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.compare-screens img,
+.compare-screens button {
+  display: block;
+  width: 100%;
+  padding: 0;
+}
+.compare-screens button {
+  position: relative;
+  cursor: crosshair;
+}
+.compare-screens svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #e43b19;
+  stroke-width: 1;
+  pointer-events: none;
+}

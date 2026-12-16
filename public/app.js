@@ -1,3 +1,5 @@
+import { previewAction } from './preview.js';
+import { createHome } from './home.js';
 import { createWorkspaceViews, pageHeading } from './workspace-views.js';
 import { createLearningUI } from './learning.js';
 import { mountRiskFirst } from './risk-first.js';
@@ -62,13 +64,14 @@ const code = ticket => `PT-${ticket.id.slice(0, 5).toUpperCase()}`;
 const state = {
   data: null,
   workspace: localStorage.getItem('peyton-space') || 'work',
-  view: 'board',
-  projectId: localStorage.getItem(`peyton-project-${localStorage.getItem('peyton-space') || 'work'}`) || '',
+  view: 'home',
+  projectId: '',
   search: '',
   dialog: null,
   lastRunSignature: ''
 };
 const modal = $('#modal');
+const homeUI = createHome({ state, api, refresh, notify, openDialog, modal, renderApp });
 const askUI = createAskPeyton({ state, api: (...args) => api(...args), modal });
 document.body.insertAdjacentHTML('beforeend', String(askUI.launcher()));
 let toastTimer;
@@ -250,6 +253,7 @@ function renderApp() {
     `<button class="nav-button" data-action="view" data-id="${value}" data-scope="${shared ? 'shared' : 'space'}" ${state.view === value && (shared || !state.projectId) ? 'aria-current="page"' : ''}><span class="nav-symbol" aria-hidden="true">${symbol}</span>${title}${value === 'updates' && data.notifications.some(u => u.workspace === state.workspace && !u.readAt) ? `<span class="nav-count">${data.notifications.filter(u => u.workspace === state.workspace && !u.readAt).length}</span>` : ''}${value === 'inbox' && inboxCount ? `<span class="nav-count">${inboxCount}</span>` : ''}${value === 'attention' && needs ? `<span class="nav-count">${needs}</span>` : ''}</button>`;
   $('#workspace-heading').textContent = `${state.workspace === 'work' ? 'Work' : 'Personal'} workspace`;
   $('#views').innerHTML = [
+    ['home', '⌂', 'Home'],
     ['inbox', '▱', 'Inbox'],
     ['board', '▦', 'Board'],
     ['attention', '◉', 'To do'],
@@ -292,30 +296,32 @@ function renderApp() {
     `Workspace / ${state.workspace === 'work' ? 'Work' : 'Personal'}${state.projectId ? ` / ${data.projects.find(p => p.id === state.projectId)?.name}` : ''}`;
   $('#connection-count').textContent = Object.values(data.connections).filter(c => c.available).length;
   $('#main').innerHTML =
-    state.view === 'projects'
-      ? projectsView()
-      : state.view === 'queue'
-        ? automationUI.queueView()
-        : state.view === 'updates'
-          ? automationUI.updatesView()
-          : state.view === 'spending'
-            ? automationUI.spendingView()
-            : state.view === 'trash'
-              ? trashUI.view()
-              : state.view === 'icloud'
-                ? icloudUI.view()
-                : state.view === 'inbox'
-                  ? workflowUI.inboxView()
-                  : state.view === 'board'
-                    ? boardView()
-                    : state.view === 'attention'
-                      ? attentionView()
-                      : state.view === 'runs'
-                        ? runsView()
-                        : state.view === 'backups'
-                          ? icloudUI.summary() + settingsUI.backupsView()
-                          : connectionsView();
-  document.title = `${state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'To do' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
+    state.view === 'home'
+      ? String(homeUI.view())
+      : state.view === 'projects'
+        ? projectsView()
+        : state.view === 'queue'
+          ? automationUI.queueView()
+          : state.view === 'updates'
+            ? automationUI.updatesView()
+            : state.view === 'spending'
+              ? automationUI.spendingView()
+              : state.view === 'trash'
+                ? trashUI.view()
+                : state.view === 'icloud'
+                  ? icloudUI.view()
+                  : state.view === 'inbox'
+                    ? workflowUI.inboxView()
+                    : state.view === 'board'
+                      ? boardView()
+                      : state.view === 'attention'
+                        ? attentionView()
+                        : state.view === 'runs'
+                          ? runsView()
+                          : state.view === 'backups'
+                            ? icloudUI.summary() + settingsUI.backupsView()
+                            : connectionsView();
+  document.title = `${state.view === 'home' ? 'Home' : state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'To do' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
   askUI.sync();
 }
 function heading(title, description, buttons = '') {
@@ -345,7 +351,7 @@ function changeSpace(workspace) {
   localStorage.setItem('peyton-space', workspace);
   state.projectId = '';
   state.search = '';
-  state.view = 'board';
+  state.view = 'home';
   renderApp();
 }
 const { boardView, attentionView } = createWorkspaceViews({
@@ -717,6 +723,8 @@ document.addEventListener('click', async event => {
   if (!button || button.disabled) return;
   const { action, id: key } = button.dataset;
   try {
+    if (await previewAction(button, event, api, notify)) return;
+    if (await homeUI.handle(action, key)) return;
     if (action === 'autopilot-start' || action === 'autopilot-stop') {
       await api(`/api/projects/${key}/autopilot`, { action: action === 'autopilot-start' ? 'start' : 'stop' });
       await refresh();
@@ -838,6 +846,7 @@ document.addEventListener('submit', async event => {
   if (button) button.disabled = true;
   if ($('#dialog-error')) $('#dialog-error').hidden = true;
   try {
+    if (await homeUI.submit(form, values, dialog)) return;
     if (await screenshotUI.handleSubmit(form, values)) return;
     if (await ticketControls.handleSubmit(form, values, dialog)) return;
     if (await benchmarkUI.handleSubmit(form, values)) return;
@@ -854,6 +863,7 @@ document.addEventListener('submit', async event => {
         dialog.key ? `/api/projects/${dialog.key}` : '/api/projects',
         {
           ...values,
+          integration: values.integration === 'on',
           documentation: planningUI.documentationValues(values),
           testProfile: values.testProfileJSON?.trim() ? JSON.parse(values.testProfileJSON) : null,
           context: planningUI.contextValues(values),
@@ -1016,6 +1026,9 @@ async function poll() {
     }
     workflowUI.onPoll();
     const signature = JSON.stringify([
+      state.data.routines,
+      state.data.autopilot,
+      state.data.integrations,
       state.data.benchmarks,
       state.data.queue,
       state.data.queueSettings,

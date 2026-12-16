@@ -247,7 +247,7 @@ export function createWorkflowUI({
       await refresh();
       if (decision === 'accept') {
         $('#modal').close();
-        state.view = 'board';
+        if (state.view !== 'home') state.view = 'board';
         await refresh();
         notify('Deliverables accepted. The ticket is Done.');
       } else {
