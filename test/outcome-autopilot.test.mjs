@@ -436,3 +436,100 @@ test('AU-28 scoped L4 tests only the two selected completed copies together and 
   assert.equal(app.store.all('tickets').filter(t => t.status === 'review').length, 3);
   assert.equal(await readFile(join(path, 'a'), 'utf8'), '0');
 });
+
+test('AU-31 scoped L4 compares, repairs once and tests exactly the selected draft via the API', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-repair-api-'))),
+    path = join(dir, 'project'),
+    dataDir = join(dir, 'data');
+  await mkdir(path);
+  const source = n => 'def total(value):\n    return ' + n + '\n';
+  await writeFile(join(path, 'total.py'), source('value'));
+  const calls = [],
+    checks = [];
+  const app = createApp({
+    dataDir,
+    checkCodex: async () => ({ available: true }),
+    connectionOptions: { env: {} },
+    getModels: async () => [],
+    workers: {
+      codex: async request => {
+        const data = JSON.parse(request.prompt.split('\n').at(-1));
+        calls.push(data);
+        request.onEvent({ type: 'usage', usage: { input_tokens: 70, output_tokens: 30 } });
+        return { status: 'proposed', edits: [{ id: data.files[0].slots[0].id, code: '    return value * 2 + 5\n' }] };
+      }
+    },
+    verificationOptions: {
+      commandImpl: async (_, { root }) => {
+        checks.push(await readFile(join(root, 'total.py'), 'utf8'));
+        return { passed: true, exitCode: 0, log: '2 passed' };
+      }
+    }
+  });
+  t.after(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const api = 'http://127.0.0.1:' + app.server.address().port + '/api/';
+  const { csrf } = await (await fetch(api + 'state')).json();
+  const post = async (path, body) => {
+    const response = await fetch(api + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Peyton-Token': csrf },
+      body: JSON.stringify(body)
+    });
+    const data = await response.json();
+    assert.equal(response.status, 200, data.error);
+    return data;
+  };
+  const p = await post('projects', {
+    name: 'Merge',
+    workspace: 'personal',
+    path,
+    isolation: 'ticket',
+    integration: true,
+    autonomy: 'L4',
+    folderAccess: 'read-write',
+    testProfile: { version: 1, sources: ['total.py'], commands: [{ name: 'Acceptance', kind: 'test', argv: ['test'] }] }
+  });
+  for (const expr of ['value * 2', 'value + 5', 'unselected']) {
+    const item = app.store.newTicket(p, { title: expr });
+    const copy = await createWorkspace({ folder: path, dataDir, projectId: p.id, ticketId: item.id });
+    await writeFile(join(copy.path, 'total.py'), source(expr));
+    app.store.put('tickets', {
+      ...item,
+      status: 'review',
+      phases: item.phases.map(ph => ({
+        ...ph,
+        status: 'completed',
+        assignment: { provider: 'codex', model: 'fixture', effort: 'medium' }
+      })),
+      workCopy: { ...copy, status: 'active', folder: path }
+    });
+  }
+  const route = 'projects/' + p.id + '/autopilot';
+  const { rows, plan } = await (await fetch(api + route)).json();
+  const selection = rows
+    .filter(r => r.title !== 'unselected')
+    .map(r => ({ ticketId: r.ticketId, queueVersion: r.queueVersion }));
+  await post(route, { action: 'start', plan, selection, modelRepair: true, maxMinutes: 2, maxTokens: 100000 });
+  const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
+  for (let i = 0; i < 500 && mission().status === 'running'; i++) await new Promise(r => setTimeout(r, 20));
+  const repair = mission().conflictRepair;
+  assert.equal(repair.status, 'draft', JSON.stringify(repair));
+  assert.equal(repair.tokens, 100);
+  assert.equal(calls.length, 1);
+  assert.ok(!JSON.stringify(calls).includes('unselected'));
+  const group = app.store.get('local_settings', 'combined:' + p.id);
+  assert.ok(group.passed, group.message);
+  assert.equal(group.draft, repair.draft);
+  assert.equal(checks.at(-1), source('value * 2 + 5'));
+  assert.equal(checks.length, 3);
+  assert.equal(await readFile(join(path, 'total.py'), 'utf8'), source('value'));
+  const url = api + 'projects/' + p.id + '/conflict-drafts/';
+  const draft = await (await fetch(url + repair.draft)).json();
+  assert.equal(draft.fingerprint, group.fingerprint);
+  assert.equal((await fetch(url + '0'.repeat(64))).status, 404);
+  assert.equal(app.store.all('tickets').filter(t => t.status === 'review').length, 3);
+});

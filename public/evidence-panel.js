@@ -3,7 +3,8 @@ import { html } from './html.js';
 export function evidencePanel(data, project, date) {
   const tickets = data.tickets.filter(t => t.projectId === project.id),
     title = id => tickets.find(t => t.id === id)?.title || 'Ticket';
-  const overlap = data.autopilot?.find(m => m.projectId === project.id)?.overlap;
+  const mission = data.autopilot?.find(m => m.projectId === project.id);
+  const overlap = mission?.overlap;
   const group = data.groups?.find(s => s.projectId === project.id);
   const clips = data.recordings?.filter(c => c.projectId === project.id) ?? [];
   const executable = project.testProfile?.native?.executable;
@@ -21,7 +22,7 @@ export function evidencePanel(data, project, date) {
   const resolution = report =>
     report?.files?.length > 0 &&
     html`<ul>${report.files.map(f => html`<li><strong>${f.path}</strong> · ${f.outcome === 'merged' ? 'Merged' : f.outcome === 'identical' ? 'Identical changes' : f.reason || 'Shared file'}${f.conflicts ? ' · ' + f.conflicts + ' conflicting ' + (f.conflicts === 1 ? 'section' : 'sections') : ''}${semanticEvidence(f.semantic)}<div class="hint">${(f.competing ?? f.ticketIds).map(title).join(' · ')}${f.drift ? ' · Current project changed' : ''}</div></li>`)}</ul>${report.resolved + report.blocked > report.files.length && html`<p>Additional files exceed the comparison limit.</p>`}`;
-  return html`${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${
+  return html`${conflictEvidence(project, mission?.conflictRepair, group)}${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${
     group &&
     html`<details><summary>${group.message}</summary><p class="hint">Last checked ${date(group.at)} · ${group.ticketIds.map(title).join(' · ')}</p>
  ${resolution(group.resolution)}
@@ -55,6 +56,7 @@ export function evidencePanel(data, project, date) {
 function semanticEvidence(result) {
   if (!result) return '';
   const labels = {
+    model: 'model repair',
     property: 'Swift properties',
     argument: 'initializer arguments',
     mapping: 'dictionary entries',
@@ -63,4 +65,24 @@ function semanticEvidence(result) {
   };
   const rules = result.rules.map(rule => labels[rule]).filter(Boolean);
   return html`<div>Matched ${result.resolved} of ${result.total} disputed sections${rules.length ? ' · ' + rules.join(', ') : ''}</div>${result.hazards.includes('key') && html`<div>Both edits assign different values to the same dictionary key. Check whether the entries need distinct identifiers.</div>`}${result.lines?.length > 0 && html`<div class="hint">Unresolved edits located at base lines ${result.lines.join(', ')}</div>`}${result.hazards.includes('function') && html`<div>Both edits redefine the same function.</div>`}`;
+}
+
+function conflictEvidence(project, receipt, group) {
+  if (!receipt) return '';
+  const result = receipt.draft && group?.draft === receipt.draft ? group : null;
+  const label = result
+    ? result.passed
+      ? 'Combined tests passed'
+      : 'Combined tests failed'
+    : {
+        requested: 'Requested',
+        pending: 'Comparing changes',
+        draft: 'Syntax checked · untested',
+        blocked: 'Needs review',
+        skipped: 'Skipped'
+      }[receipt.status] || 'Interrupted';
+  return html`<details><summary>Model repair · ${label}</summary><p>${receipt.message || 'One proposal for the selected copies.'}</p>
+ ${receipt.files?.length > 0 && html`<ul>${receipt.files.map(f => html`<li>${f.path} · ${f.sections} sections</li>`)}</ul>`}
+ ${receipt.draft && html`<a href="/api/projects/${project.id}/conflict-drafts/${receipt.draft}" target="_blank" rel="noopener">Review draft replacements</a>`}
+ <p class="hint">${receipt.calls ?? 0} model calls · ${receipt.tokens ?? 0} tokens · No files applied or tickets accepted.</p></details>`;
 }

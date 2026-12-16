@@ -228,3 +228,155 @@ unittest.main()
     assert.equal(result.checks[0].tests.count, 2);
   }
 );
+
+async function modelFixture(t, name = 'layout.py') {
+  const { createProviders } = await import('../lib/providers.mjs');
+  const { proposeRepair } = await import('../lib/model-repair.mjs');
+  const source = expr => 'def area(x):\n    return ' + expr + '\n\n# end\n';
+  const { app, project, tickets, seen } = await fixture(t, name, source('x'), [source('x * 2'), source('x + 3')]);
+  project.folderAccess = { path: project.path, mode: 'read-write' };
+  const requests = [];
+  for (const ticket of tickets) {
+    ticket.phases[0].assignment = { provider: 'codex', model: 'fixture', effort: 'medium' };
+    ticket.acceptance = 'Preserve both operations';
+  }
+  app.queue.current = () => null;
+  app.allowedProviders = () => ['codex'];
+  app.providers = createProviders({
+    codex: async input => {
+      requests.push(input);
+      input.onEvent({ type: 'usage', usage: { input_tokens: 43, output_tokens: 22 } });
+      const { files } = JSON.parse(input.prompt.split('\n').at(-1));
+      const slot = files[0].slots[0];
+      return { status: 'proposed', edits: [{ id: slot.id, code: '    return x * 2 + 3\n' }] };
+    }
+  });
+  const state = {
+    scoped: true,
+    level: 'L4',
+    runId: 'scoped',
+    ticketIds: tickets.map(t => t.id),
+    conflictRepair: { status: 'requested' }
+  };
+  return {
+    app,
+    project,
+    tickets,
+    seen,
+    requests,
+    state,
+    source,
+    propose: (budget = 100000) => proposeRepair(app, project, state, AbortSignal.timeout(20000), () => true, budget)
+  };
+}
+
+test('AU-31 a subscription proposal is confined to disputed lines and rechecked against real inputs', async t => {
+  const { app, project, tickets, seen, requests, source, propose } = await modelFixture(t);
+  const proposal = await propose();
+  assert.equal(proposal.status, 'draft', proposal.message);
+  assert.equal(proposal.tokens, 65);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].credentials, null);
+  assert.equal(requests[0].run.allowEdits, false);
+  assert.equal(requests[0].run.benchmarkTextOnly, true);
+  assert.ok(!JSON.stringify(proposal).includes('return x'));
+  assert.deepEqual(seen, []);
+  const result = await checkGroup(app, project, tickets, undefined, proposal);
+  assert.ok(result.passed, result.message);
+  assert.ok(result.resolution.files[0].semantic.rules.includes('model'));
+  assert.deepEqual(seen, [source('x * 2 + 3')]);
+  assert.equal(await readFile(join(project.path, 'layout.py'), 'utf8'), source('x'));
+  assert.equal(await readFile(join(tickets[0].workCopy.path, 'layout.py'), 'utf8'), source('x * 2'));
+  await writeFile(join(project.path, 'other.py'), 'new = 1');
+  assert.equal((await checkGroup(app, project, tickets, undefined, proposal)).passed, false);
+  assert.equal(seen.length, 1);
+  assert.equal(requests.length, 1);
+});
+
+test('AU-31 held L4 work can produce a draft but never tests, approval or an automatic retry', async t => {
+  const { app, project, state, tickets, requests, seen } = await modelFixture(t);
+  const { createOutcomeChecks } = await import('../lib/outcome-autopilot.mjs');
+  const { outcomeScope } = await import('../lib/mission-budget.mjs');
+  tickets[0].questions = [{ answer: '' }];
+  project.integration = false;
+  app.maintain = async fn => fn();
+  app.hasActive = () => false;
+  let current = {
+    ...state,
+    status: 'running',
+    scope: outcomeScope(project),
+    checks: [],
+    startedAt: new Date().toISOString(),
+    limits: { maxMinutes: 1, maxTokens: 100000 }
+  };
+  let finish;
+  const completed = new Promise(resolve => {
+    finish = resolve;
+  });
+  const checks = createOutcomeChecks(
+    app,
+    () => current,
+    (_, patch) => (current = { ...current, ...patch }),
+    finish,
+    Date.now
+  );
+  assert.equal(checks.advance(current, project, tickets, []), true);
+  assert.equal(current.conflictRepair.status, 'pending');
+  await completed;
+  assert.equal(current.conflictRepair.status, 'draft', current.conflictRepair.message);
+  assert.equal(checks.advance(current, project, tickets, []), false);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(seen, []);
+  assert.equal(tickets[0].questions[0].answer, '');
+  const html = String(evidencePanel({ tickets, autopilot: [{ projectId: 'p', ...current }] }, project, x => x));
+  assert.match(html, /Syntax checked · untested/);
+  await checks.close();
+});
+
+test('AU-31 refuses unselected, metered, manually paused, over-budget or test-file requests', async t => {
+  const f = await modelFixture(t);
+  f.state.scoped = false;
+  assert.equal((await f.propose()).calls, 0);
+  f.state.scoped = true;
+  assert.equal((await f.propose(1200)).calls, 0);
+  f.app.queue.current = () => ({ manualPause: true });
+  assert.equal((await f.propose()).calls, 0);
+  f.app.queue.current = () => null;
+  f.app.allowedProviders = () => ['openrouter'];
+  assert.equal((await f.propose()).calls, 0);
+  assert.deepEqual(f.requests, []);
+  const tests = await modelFixture(t, 'test_layout.py');
+  assert.equal((await tests.propose()).calls, 0);
+});
+
+test('AU-31 rejects tool activity, partial output, syntax errors, tampering and stale inputs', async t => {
+  const { app, tickets, propose, seen } = await modelFixture(t);
+  const provider = app.providers.get('codex');
+  for (const change of [
+    (input, raw) => {
+      input.onEvent({ type: 'command_execution' });
+      return raw;
+    },
+    () => ({ status: 'proposed', edits: [] }),
+    (input, raw) => ({
+      ...raw,
+      edits: [{ ...raw.edits[0], code: JSON.parse(input.prompt.split('\n').at(-1)).files[0].slots[0].left }]
+    }),
+    (_, raw) => ({ ...raw, edits: [{ ...raw.edits[0], code: '    return (\n' }] }),
+    async (_, raw) => {
+      tickets[0].revision++;
+      return raw;
+    }
+  ]) {
+    app.providers.get = () => ({ ...provider, run: async input => change(input, await provider.run(input)) });
+    const result = await propose();
+    assert.equal(result.status, 'blocked');
+    assert.equal(result.draft, undefined);
+  }
+  app.providers.get = () => provider;
+  const ok = await propose();
+  const { loadDraft } = await import('../lib/conflict-draft.mjs');
+  await writeFile(join(app.dataDir, 'conflict-drafts', ok.draft + '.json'), '{}');
+  await assert.rejects(loadDraft(app.dataDir, ok.draft), /changed/);
+  assert.deepEqual(seen, []);
+});
