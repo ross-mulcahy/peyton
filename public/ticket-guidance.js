@@ -1,3 +1,4 @@
+import { replanMarkup } from './mission-insights.js';
 import { html } from './html.js';
 import {
   indirectEvidence,
@@ -40,6 +41,14 @@ function actionBody(action) {
  * @param {{ runs?: any[], tickets?: any[] }} data
  */
 export function guidanceMarkup(ticket, data) {
+  const plan =
+    (ticket?.guidance?.status !== 'dismissed' &&
+      ticket?.guidance?.revision === ticket?.revision &&
+      ticket?.guidance?.replan) ||
+    ticket?.replans?.findLast(p => p.revision === ticket.revision);
+  return String(ticket?.status !== 'done' ? replanMarkup(plan) : '') + guidanceContent(ticket, data);
+}
+function guidanceContent(ticket, data) {
   const guidance = ticket?.guidance;
   if (!guidance || guidance.status === 'dismissed') {
     // No AI call: plain notices when an on-screen criterion could pass on configuration alone, or a criterion

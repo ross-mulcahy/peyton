@@ -442,3 +442,150 @@ test('AU-24 scoped L4 preflights unsupported requests, parks local mismatches, p
   );
   assert.equal(run.context.ticketScreenshots.at(-1).filename, 'native-proof.png');
 });
+
+test('AU-26 the group route rechecks every target before saving answers and one review per ticket', async t => {
+  const f = await fixture(t),
+    { store } = f.app;
+  const second = await f.post('/api/tickets', {
+    projectId: f.project.id,
+    title: 'Other',
+    requirements: 'r',
+    acceptance: 'a',
+    phases: ['Build'],
+    provider: 'codex'
+  });
+  for (const item of [f.ticket, second])
+    store.put('tickets', {
+      ...item,
+      status: 'ready',
+      condition: 'needs_input',
+      questions: [{ id: item.id, question: 'Which theme should we use?', answer: '' }]
+    });
+  const snapshot = async () => (await fetch(f.base + '/api/state')).json();
+  const route = '/api/projects/' + f.project.id + '/decision-groups';
+  const [g] = (await snapshot()).decisionGroups;
+  assert.equal(g.targets.length, 2);
+  const changed = store.get('tickets', second.id);
+  store.put('tickets', { ...changed, revision: changed.revision + 1 });
+  const save = version => f.post(route, { version, answer: 'Dark', remember: true });
+  await assert.rejects(save(g.version), /changed/);
+  assert.equal(store.get('tickets', f.ticket.id).questions[0].answer, '');
+  assert.equal((await save((await snapshot()).decisionGroups[0].version)).count, 2);
+  for (const item of [f.ticket, second]) {
+    const saved = store.get('tickets', item.id);
+    assert.equal(saved.questions[0].answer, 'Dark');
+    assert.equal(saved.decisionReviews.length, 1);
+  }
+  const [pref] = (await snapshot()).questionDefaults;
+  await f.post(route, { action: 'forget', key: pref.key, sourceId: pref.sourceId });
+  assert.equal((await snapshot()).questionDefaults.length, 0);
+});
+
+test('AU-25 explicitly selected repair requires current evidence and consumes the repair allowance once', async t => {
+  const { createHash, randomUUID } = await import('node:crypto');
+  const { ticketView } = await import('../lib/ticket-folder.mjs');
+  const f = await fixture(t, { isolation: 'ticket' }),
+    { store } = f.app;
+  await f.post('/api/queue/settings', { paused: true });
+  const project = store.put('projects', { ...f.project, autonomy: 'L4' });
+  const item = f.ticket,
+    phaseId = item.phases[0].id,
+    runId = randomUUID(),
+    failedId = randomUUID();
+  const copy = await createWorkspace({
+    folder: f.root,
+    dataDir: f.root + '-data',
+    projectId: project.id,
+    ticketId: item.id
+  });
+  const ticket = store.put('tickets', {
+    ...item,
+    status: 'ready',
+    condition: 'blocked',
+    workCopy: { ...copy, status: 'active', folder: f.root },
+    executionBlocker: { ...blocker, reason: 'Verify build 57', revision: item.revision, phaseId, runId }
+  });
+  const job = store.put('queue', {
+    ...(await f.post('/api/queue', { ticketId: item.id, mode: 'continue' })),
+    status: 'paused',
+    reason: 'Inspect previous failure',
+    waitingOn: 'failure',
+    activeRunId: failedId
+  });
+  const metadata = {
+    projectId: project.id,
+    ticketId: item.id,
+    phaseId,
+    queueId: job.id,
+    revision: item.revision,
+    context: { project: ticketView(project, ticket), ticket }
+  };
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  const content = '// synthetic production source',
+    fingerprint = { sha256: digest(JSON.stringify([['App.swift', digest(content)]])) };
+  store.put('runs', {
+    ...metadata,
+    id: runId,
+    type: 'execute',
+    status: 'succeeded',
+    allowEdits: true,
+    result: { outcome: 'blocked' },
+    claimCheck: { passed: true },
+    testIntegrity: { passed: true },
+    startedAt: '2026-01-01T10:00:00Z'
+  });
+  const name = 'title-in-frame';
+  store.put('runs', {
+    ...metadata,
+    id: failedId,
+    type: 'verification',
+    status: 'failed',
+    failureKind: 'native_assertion',
+    startedAt: '2026-01-01T10:02:00Z',
+    recoveryOf: runId,
+    report: {
+      passed: false,
+      source: fingerprint,
+      targets: fingerprint,
+      checks: [
+        { kind: 'worker-build', runId, passed: true },
+        {
+          kind: 'native-smoke',
+          passed: false,
+          error: 'Native smoke failed: the app reported: ' + name,
+          nativeBuild: '57',
+          assertionReport: true,
+          exitCode: 1,
+          details: [{ name, passed: false }]
+        }
+      ]
+    }
+  });
+  await f.post('/api/queue/settings', { paused: false });
+  const route = '/api/projects/' + project.id + '/autopilot';
+  const { rows, plan } = await (await fetch(f.base + route)).json();
+  const [row] = rows;
+  assert.ok(row.replan?.key, row.reason);
+  const start = replanKey =>
+    f.post(route, {
+      action: 'start',
+      plan,
+      maxMinutes: 2,
+      maxTokens: 100000,
+      selection: [{ ticketId: ticket.id, resumeHeld: true, queueVersion: row.queueVersion, replanKey }]
+    });
+  await assert.rejects(start('stale'), /changed/);
+  const file = join(copy.path, 'App.swift');
+  await writeFile(file, '// changed');
+  await assert.rejects(start(row.replan.key), /changed/);
+  assert.equal(store.get('tickets', ticket.id).executionBlocker.runId, runId);
+  await writeFile(file, content);
+  const mission = await start(row.replan.key);
+  assert.equal(mission.repairs.length, 1);
+  assert.equal(mission.replans[0].sourceRunId, failedId);
+  assert.equal(store.get('tickets', ticket.id).replans.length, 1);
+  await until(() => f.calls > 0);
+  assert.match(f.prompts[0], /title-in-frame/);
+  await until(() => store.get('local_settings', 'autopilot:' + project.id).status !== 'running');
+  assert.equal(store.get('local_settings', 'autopilot:' + project.id).repairs.length, 1);
+});
