@@ -1,5 +1,13 @@
 import { evidencePanel } from './evidence-panel.js';
-import { groupDialog, homeDecisions, decisionCard, preferenceList, replanMarkup } from './mission-insights.js';
+import {
+  resolutionSummary,
+  recordingsReady,
+  groupDialog,
+  homeDecisions,
+  decisionCard,
+  preferenceList,
+  replanMarkup
+} from './mission-insights.js';
 import { missionForm } from './autonomy.js';
 import { projectDelivery, dependencyActions } from './project-delivery.js';
 import { html } from './html.js';
@@ -45,6 +53,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       queued,
       needs
     }) => {
+      blocked = blocked.filter(({ ticket }) => !recordingsReady(data, ticket));
       const first = dependencyActions(
         [...byId.values()].filter(t => t.projectId === project.id),
         project
@@ -75,6 +84,8 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
           return html`<p>${t.title} · ${receipt ? date(receipt.at) + ' · ' + receipt.message : 'Unchecked'}</p>`;
         })}${action('integrate', project.id, 'Check ready copies')}</details>`
       }
+      ${mission?.resolvedDecisions?.length > 0 && html`<p>Applied saved preferences on ${mission.resolvedDecisions.length} tickets for decision review.</p>`}
+      ${resolutionSummary(data, project)}
       ${evidencePanel(data, project, date)}
       <div class="actions">${action('delivery', project.id, 'Delivery review')}${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
     };
@@ -228,6 +239,23 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     if (form.dataset.home === 'mission') {
       const selection = new FormData(form).getAll('selected').map(value => JSON.parse(String(value)));
       if (selection.length && values.trial) throw Error('Choose selected tickets or one local check.');
+      if (values.decisionsOnly === 'on') {
+        if (!selection.length || values.localRepair || values.modelRepair || values.heldMode || values.trial)
+          throw Error('Select only held decisions or recordings and turn off other checks.');
+        const result = await api('/api/projects/' + dialog.key + '/autopilot', {
+          action: 'resolve',
+          plan: JSON.parse(values.plan),
+          selection
+        });
+        if (state.dialog?.key === dialog.key && state.dialog.kind === 'mission') modal.close();
+        await refresh();
+        notify(
+          result.unchanged
+            ? 'No change since the last decision check.'
+            : result.resolved + ' answered automatically · ' + result.open + ' still open.'
+        );
+        return true;
+      }
       await api('/api/projects/' + dialog.key + '/autopilot', {
         action: 'start',
         ...(selection.length ? { selection } : {}),

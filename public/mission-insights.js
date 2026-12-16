@@ -60,3 +60,40 @@ export function decisionCard(g, projectName, consequence) {
  <p class="hint">${shared ? 'Peyton will review each ticket against your answer.' : consequence}</p>
  ${g.groupable && g.targets.length <= 100 ? html`<button class="button" type="button" data-action="group-answer" data-id="${g.version}">Review &amp; answer</button>` : g.targets.map(openTicket)}</article>`;
 }
+
+const passFor = (data, id) => data.decisionPasses?.find(p => p.projectId === id);
+const current = (ticket, outcome) =>
+  ticket && !ticket.deletedAt && ticket.revision === outcome.revision && ticket.updatedAt === outcome.updatedAt;
+export function recordingsReady(data, ticket) {
+  const row = passFor(data, ticket.projectId)?.outcomes.find(r => r.ticketId === ticket.id);
+  return (
+    row?.next === 'recordings' &&
+    current(ticket, row) &&
+    row.recordings.length > 0 &&
+    row.recordings.every(c =>
+      data.recordings?.some(r => r.id === c.id && r.ticketId === ticket.id && r.sha256 === c.sha256)
+    )
+  );
+}
+const reasons = {
+  owner: 'Owner approval required',
+  conflict: 'Conflicting answers',
+  preference: 'No reusable default',
+  choice: 'Project choice'
+};
+export function resolutionSummary(data, project) {
+  const pass = passFor(data, project.id);
+  if (!pass) return '';
+  return html`<details class="mission-replan"><summary>Last decision check · ${pass.resolved} of ${pass.before} answered automatically · ${pass.open} left open</summary>
+ ${!pass.resolved && html`<p>No automatic answers. Wait for a new decision or evidence before repeating this check.</p>`}
+ ${pass.outcomes.map(row => {
+   const ticket = data.tickets.find(t => t.id === row.ticketId && t.projectId === project.id);
+   if (!ticket || ticket.deletedAt) return '';
+   const link = openTicket({ ...row, title: ticket.title });
+   if (!current(ticket, row) || (row.next === 'recordings' && !recordingsReady(data, ticket)))
+     return html`<p>${link} · Changed since this check.</p>`;
+   return html`<p>${link} · ${row.next === 'recordings' ? 'Review recordings for builds ' + row.recordings.map(c => c.build).join(' and ') + '. File integrity verified. Behaviour still needs review.' : row.next === 'assessment' ? 'Choose a worker to assess the saved answers.' : 'Answer remaining questions before assessment.'}</p>
+  ${row.answered.map(a => html`<p>Applied saved ${a.key}.</p>`)}
+  ${row.remaining.map(q => html`<p>${reasons[q.reason]} · ${questionLabel(ticket.questions.find(x => x.id === q.questionId)?.question || '')}</p>`)}`;
+ })}</details>`;
+}
