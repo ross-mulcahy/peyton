@@ -260,3 +260,26 @@ test('documentation-only releases skip app checks but keep every other gate', as
   assert.equal(docsOnly, false);
   assert.equal(runtime.docsOnly, false);
 });
+
+test('local-tests marks just the release commit and keeps all local gates', async t => {
+  const f = await fixture(t),
+    order = [];
+  await writeFile(join(f.root, 'server.mjs'), '// runtime update');
+  const r = await publishRelease({
+    ...f.options,
+    localTests: true,
+    checks: async ({ docsOnly }) => {
+      assert.equal(docsOnly, false);
+      order.push('checks');
+    },
+    scan: async () => order.push('scan'),
+    push: async ({ commit }) => {
+      assert.match(await f.git('log', '-1', '--format=%s', commit), /\[skip ci\]/);
+      order.push('push');
+      return 'https://github.com/example/pull/2';
+    }
+  });
+  assert.equal(r.status, 'pull_request_opened');
+  assert.deepEqual(order, ['checks', 'scan', 'push']);
+  assert.doesNotMatch(await f.git('log', '-1', '--format=%s', 'main'), /\[skip ci\]/);
+});

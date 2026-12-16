@@ -7,7 +7,7 @@ import { createWorkspace } from '../lib/ticket-workspace.mjs';
 import { checkGroup, inspectOverlap } from '../lib/integration-group.mjs';
 import { evidencePanel } from '../public/evidence-panel.js';
 
-async function fixture(t, name, base, versions) {
+async function fixture(t, name, base, versions, extra = {}) {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'peyton-semantic-')));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const path = join(parent, 'project'),
@@ -29,12 +29,14 @@ async function fixture(t, name, base, versions) {
   };
   await mkdir(path);
   await writeFile(join(path, name), base);
+  for (const [file, values] of Object.entries(extra)) await writeFile(join(path, file), values[0]);
   const tickets = [],
     seen = [];
   for (const [i, source] of versions.entries()) {
     const id = 'ticket-' + i;
     const copy = await createWorkspace({ folder: path, dataDir, projectId: 'p', ticketId: id });
     await writeFile(join(copy.path, name), source);
+    for (const [file, values] of Object.entries(extra)) await writeFile(join(copy.path, file), values[i + 1]);
     tickets.push({
       id,
       title: 'Ticket ' + i,
@@ -379,4 +381,158 @@ test('AU-31 rejects tool activity, partial output, syntax errors, tampering and 
   await writeFile(join(app.dataDir, 'conflict-drafts', ok.draft + '.json'), '{}');
   await assert.rejects(loadDraft(app.dataDir, ok.draft), /changed/);
   assert.deepEqual(seen, []);
+});
+
+async function linkedFixture(t, { extra = '', swift = false, tests = false, table = 'SAMPLE_ROWS' } = {}) {
+  const { proposeRepair } = await import('../lib/model-repair.mjs');
+  const { createProviders } = await import('../lib/providers.mjs');
+  const source = (key = '', name = '') =>
+    (name === 'first' ? "SAMPLE_ROW_UID = '4'\n" : '') +
+    '# dataset\n# example\n' +
+    table +
+    " = {\n    '1': 'item',\n" +
+    (key ? '    ' + key + ": '" + name + "',\n" : '') +
+    '}\n# selection\n# choices\n' +
+    (name === 'second' ? "SAMPLE_LISTS = {'open': ('Open', ('1', '4'))}\n" + extra : '');
+  const view = (n, body) => 'let revision = ' + n + '\n// example\n// divider\nfunc smokeLookup() {\n' + body + '}\n';
+  const selector = '    guard let row = rows.first(where: { $0.uid == "4" }) else {\n        return\n    }\n';
+  const companions = {};
+  if (swift) companions['Rows.swift'] = [view(1, ''), view(2, ''), view(3, selector)];
+  if (tests) companions['test_rows.py'] = ['# test\n', '# test\n', "assert row.uid == '4'\n"];
+  const f = await fixture(
+    t,
+    'rows.py',
+    source(),
+    [source('SAMPLE_ROW_UID', 'first'), source("'4'", 'second')],
+    companions
+  );
+  const { app, project, tickets } = f;
+  project.folderAccess = { mode: 'read-write', path: project.path };
+  app.queue.current = () => null;
+  const state = {
+    scoped: true,
+    level: 'L4',
+    runId: 'shared',
+    ticketIds: tickets.map(t => t.id),
+    conflictRepair: { status: 'requested', localOnly: true }
+  };
+  const requests = [];
+  for (const ticket of tickets) ticket.phases[0].assignment = { provider: 'codex', model: 'fixture', effort: 'medium' };
+  app.allowedProviders = () => ['codex'];
+  app.providers = createProviders({
+    codex: async input => {
+      requests.push(input);
+      input.onEvent({ type: 'usage', usage: { input_tokens: 10, output_tokens: 5 } });
+      const { files } = JSON.parse(input.prompt.split('\n').at(-1));
+      return { status: 'proposed', edits: [{ id: files[0].slots[0].id, code: 'let revision = 2 + 3\n' }] };
+    }
+  });
+  return {
+    ...f,
+    requests,
+    state,
+    propose: () => proposeRepair(app, project, state, AbortSignal.timeout(20000), () => true, 100000)
+  };
+}
+
+test('AU-32 a local fixture repair replays on the exact group without model access', async t => {
+  const { app, project, tickets, propose, seen } = await linkedFixture(t);
+  delete app.providers;
+  const r = await propose();
+  assert.equal(r.status, 'draft', r.message);
+  assert.equal(r.calls, 0);
+  assert.equal(r.dependency.remaining, 0);
+  const result = await checkGroup(app, project, tickets, undefined, r);
+  assert.ok(result.passed, result.message);
+  assert.match(seen[0], /SAMPLE_ROW_UID: 'first'/);
+  assert.match(seen[0], /'5': 'second'/);
+  assert.match(seen[0], /\('1', '5'\)/);
+  const path = join(tickets[1].workCopy.path, 'rows.py');
+  const prior = await readFile(path, 'utf8');
+  assert.match(prior, /'4': 'second'/);
+  await writeFile(path, prior + '# changed\n');
+  assert.equal((await checkGroup(app, project, tickets, undefined, r)).passed, false);
+  assert.equal(seen.length, 1);
+});
+
+test('AU-32 ambiguous, test-owned and non-fixture references cannot trigger a rewrite', async t => {
+  for (const options of [{ extra: "OTHER = '4'\n" }, { tests: true }, { table: 'LIVE_ROWS' }]) {
+    const f = await linkedFixture(t, options);
+    f.state.conflictRepair.localOnly = false;
+    const r = await f.propose();
+    assert.equal(r.status, 'blocked', r.message);
+    assert.equal(r.dependency, undefined);
+    assert.equal(f.requests.length, 0);
+  }
+});
+
+test(
+  'AU-32 local and model stages share the same renumbered Python and Swift inputs',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const { app, project, tickets, requests, state, propose } = await linkedFixture(t, { swift: true });
+    const local = await propose();
+    assert.equal(local.status, 'blocked', local.message);
+    assert.equal(local.dependency?.remaining, 1, local.message);
+    assert.equal(local.calls, 0);
+    state.conflictRepair.localOnly = false;
+    const r = await propose();
+    assert.equal(r.status, 'draft', r.message);
+    assert.equal(requests.length, 1);
+    assert.equal(r.dependency.files.length, 2);
+    assert.match(JSON.parse(requests[0].prompt.split('\n').at(-1)).files[0].slots[0].after, /uid == "5"/);
+    let candidate;
+    app.verificationOptions.commandImpl = async (_, { root }) => {
+      candidate = await readFile(join(root, 'Rows.swift'), 'utf8');
+      return { passed: true, exitCode: 0, log: '2 passed' };
+    };
+    const result = await checkGroup(app, project, tickets, undefined, r);
+    assert.ok(result.passed, result.message);
+    assert.match(candidate, /uid == "5"/);
+    assert.match(await readFile(join(tickets[1].workCopy.path, 'Rows.swift'), 'utf8'), /uid == "4"/);
+  }
+);
+
+test(
+  'AU-32 a model cannot reintroduce the old identity or use the new one elsewhere',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await linkedFixture(t, { swift: true });
+    f.state.conflictRepair.localOnly = false;
+    const provider = f.app.providers.get('codex');
+    for (const id of ['4', '5']) {
+      f.app.providers = {
+        get: () => ({
+          ...provider,
+          run: async input => {
+            const raw = await provider.run(input);
+            raw.edits[0].code += 'let unmatched = "' + id + '"\n';
+            return raw;
+          }
+        })
+      };
+      const r = await f.propose();
+      assert.equal(r.calls, 1);
+      assert.equal(r.status, 'blocked');
+      assert.match(r.message, /composition checks/);
+      assert.equal(r.draft, undefined);
+      assert.deepEqual(f.seen, []);
+    }
+  }
+);
+
+test('AU-32 an occupied number or a different selection order cannot redirect a fixture', async t => {
+  const f = await linkedFixture(t, { extra: "SAMPLE_EXTRA = {'5': 'reserved'}\n" });
+  const one = await f.propose();
+  assert.equal(one.status, 'draft', one.message);
+  assert.equal(one.dependency.to, '6');
+  f.state.ticketIds.reverse();
+  const two = await f.propose();
+  assert.equal(two.status, 'draft', two.message);
+  assert.deepEqual(two.dependency, one.dependency);
+  const html = String(
+    evidencePanel({ tickets: f.tickets, autopilot: [{ projectId: 'p', conflictRepair: two }] }, f.project, x => x)
+  );
+  assert.match(html, /Fixture ID 4 → 6/);
+  assert.match(html, /0 model calls/);
 });

@@ -81,7 +81,13 @@ function conflictEvidence(project, receipt, group) {
         blocked: 'Needs review',
         skipped: 'Skipped'
       }[receipt.status] || 'Interrupted';
-  return html`<details><summary>Model repair · ${label}</summary><p>${receipt.message || 'One proposal for the selected copies.'}</p>
+  const dep = receipt.dependency;
+  return html`<details><summary>${receipt.localOnly ? 'Local repair' : 'Model repair'} · ${label}</summary>
+  ${
+    dep &&
+    html`<p>Fixture ID ${dep.from} → ${dep.to} on a disposable copy · ${dep.oldCount} → ${dep.remaining} disputed sections after local repair</p>
+  <ul>${dep.files.map(f => html`<li>${f.path} · original lines ${f.lines.join(', ')}</li>`)}</ul>`
+  }<p>${receipt.message || 'One proposal for the selected copies.'}</p>
  ${receipt.files?.length > 0 && html`<ul>${receipt.files.map(f => html`<li>${f.path} · ${f.sections} sections</li>`)}</ul>`}
  ${receipt.draft && html`<a href="/api/projects/${project.id}/conflict-drafts/${receipt.draft}" target="_blank" rel="noopener">Review draft replacements</a>`}
  <p class="hint">${receipt.calls ?? 0} model calls · ${receipt.tokens ?? 0} tokens · No files applied or tickets accepted.</p></details>`;

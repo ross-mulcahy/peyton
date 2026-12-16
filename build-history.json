@@ -1318,5 +1318,17 @@
     "build": 220,
     "builtAt": "2026-12-16T18:58:07.882Z",
     "sourceSha256": "0ed242f96019f59974a017c90ff06936faecd3e6313e4e50e5a23e0773cb4d9b"
+  },
+  {
+    "version": "0.60.0",
+    "build": 221,
+    "builtAt": "2026-12-16T20:24:18.052Z",
+    "sourceSha256": "c07b873d9646d3ae71b012208c53cdfa10edabf98fb6df4558fc0b45af2b3f1c"
+  },
+  {
+    "version": "0.60.0",
+    "build": 222,
+    "builtAt": "2026-12-16T20:26:32.630Z",
+    "sourceSha256": "001dc5b39faa3c81c5ff2c5867f7fa3031a6ec1b1c9990ad1c61d348059df9ac"
   }
 ]

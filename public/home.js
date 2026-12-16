@@ -226,6 +226,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         ...(values.trial ? JSON.parse(values.trial) : {}),
         maxMinutes: Number(values.maxMinutes),
         maxTokens: Number(values.maxTokens),
+        localRepair: values.localRepair === 'on',
         modelRepair: values.modelRepair === 'on',
         plan: JSON.parse(values.plan)
       });
