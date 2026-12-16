@@ -1,19 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, mkdir, readdir, stat, symlink, utimes } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile, mkdir, readdir, stat, symlink, utimes } from 'node:fs/promises';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createDiagnostics } from '../lib/diagnostics.mjs';
 import { createApp } from '../server.mjs';
-async function dir(t) {
-  const root = await mkdtemp(join(tmpdir(), 'peyton-log-test-'));
-  t.after(async () => {
-    const { rm } = await import('node:fs/promises');
-    await rm(root, { recursive: true, force: true });
-  });
-  return root;
-}
+const dir = async t => (await temporaryWorkspace(t, 'peyton-log-test-')).dir;
+
 test('diagnostic logs rotate, expire and exclude arbitrary text, paths, credentials and query strings', async t => {
   const root = await dir(t),
     logger = createDiagnostics(root, { maxBytes: 512, fileCount: 3 });
@@ -77,18 +71,14 @@ test('logging write failure is non-fatal and symlink log destinations are not fo
   await logger.close();
 });
 test('service exports committed workflow transitions and correlated request failures without request bodies', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'peyton-log-service-'));
+  const { dir: root, cleanup } = await temporaryWorkspace(t, 'peyton-log-service-');
   const app = createApp({
     dataDir: root,
     connectionOptions: { env: {} },
     checkCodex: async () => ({ available: false })
   });
+  cleanup.defer(() => app.close());
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
-  t.after(async () => {
-    await app.close();
-    const { rm } = await import('node:fs/promises');
-    await rm(root, { recursive: true, force: true });
-  });
   const base = `http://127.0.0.1:${app.server.address().port}`,
     { csrf } = await (await fetch(base + '/api/state')).json();
   const r = await fetch(base + '/api/projects', {
@@ -127,14 +117,11 @@ test('service exports committed workflow transitions and correlated request fail
 });
 
 test('the owner can turn diagnostic logging off and back on, and the choice survives a restart', async t => {
-  const { mkdtemp, rm } = await import('node:fs/promises');
-  const { join } = await import('node:path');
-  const { tmpdir } = await import('node:os');
-  const { createApp } = await import('../server.mjs');
-  const dir = await mkdtemp(join(tmpdir(), 'peyton-diag-toggle-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-diag-toggle-');
+  let app;
+  cleanup.defer(() => app?.close());
   const start = async () => {
-    const app = createApp({
+    app = createApp({
       dataDir: join(dir, 'data'),
       connectionOptions: { env: {} },
       checkCodex: async () => ({ available: false, message: 'offline' })
@@ -142,10 +129,9 @@ test('the owner can turn diagnostic logging off and back on, and the choice surv
     await new Promise(r => app.server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${app.server.address().port}`,
       { csrf } = await (await fetch(base + '/api/state')).json();
-    return { app, base, csrf };
+    return { base, csrf };
   };
-  let { app, base, csrf } = await start();
-  t.after(() => app.close().catch(() => {}));
+  let { base, csrf } = await start();
   const set = async enabled =>
     (
       await fetch(base + '/api/diagnostics/settings', {
@@ -161,8 +147,8 @@ test('the owner can turn diagnostic logging off and back on, and the choice surv
   await fetch(base + '/api/build');
   assert.equal((await (await fetch(base + '/api/diagnostics')).json()).written, before);
   await app.close();
-  ({ app, base, csrf } = await start());
-  t.after(() => app.close().catch(() => {}));
+  app = undefined;
+  ({ base, csrf } = await start());
   assert.equal((await (await fetch(base + '/api/diagnostics')).json()).enabled, false);
   assert.equal((await set(true)).enabled, true);
 });

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { createStore } from '../lib/store.mjs';
 import { createWorkspace } from '../lib/ticket-workspace.mjs';
 import { createRoutines, nextDue } from '../lib/routines.mjs';
@@ -27,11 +27,7 @@ const ticket = {
 };
 const at = '2026-03-01T10:00:00.000Z';
 const data = { projects: [project], tickets: [ticket], queue: [], runs: [] };
-async function folder(t) {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-delivery-')));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
+const folder = t => temporaryWorkspace(t, 'peyton-delivery-');
 
 test('DL-01: a briefing scopes events and decisions and never counts a blocked report as acceptance', () => {
   const question = {
@@ -84,13 +80,13 @@ test('DL-04: old and replaced knowledge stays separate from current decisions, a
 });
 
 test('DL-05: routines issue one report after downtime, keep history and respect disable', async t => {
-  const dir = await folder(t);
+  const { dir, cleanup } = await folder(t);
   const store = createStore(dir);
-  t.after(() => store.close());
+  cleanup.defer(() => store.close());
   store.put('projects', project);
   const updates = [];
   const routines = createRoutines({ store, snapshot: () => data, notifyUpdate: n => updates.push(n) });
-  t.after(routines.close);
+  cleanup.defer(routines.close);
   const fields = { kind: 'brief', enabled: true, cadence: 'weekly', hour: 8 };
   const r = routines.save('p', fields);
   const late = new Date(Date.parse(r.nextAt) + 22 * 86400000).toISOString();
@@ -107,7 +103,7 @@ test('DL-05: routines issue one report after downtime, keep history and respect 
 });
 
 test('DL-03: static previews freeze checked bytes only and refuse changed assets', async t => {
-  const path = await folder(t);
+  const { dir: path } = await folder(t);
   await writeFile(join(path, 'index.html'), 'hello');
   await writeFile(join(path, 'other.html'), 'private');
   const p = { path, testProfile: { sources: ['index.html'], targets: [], browser: { webRoot: '.' } } };
@@ -142,7 +138,7 @@ test('DL-03: only paired, explicitly scoped screens in this revision are compare
 });
 
 test('DL-02: different-file incompatibility fails on the latest combined copy without touching the project', async t => {
-  const dir = await folder(t),
+  const { dir } = await folder(t),
     path = join(dir, 'project'),
     dataDir = join(dir, 'data');
   await mkdir(path);
@@ -222,7 +218,7 @@ test('DL-01: an autopilot stop groups ordinary pauses without hiding a question'
 
 test('DL-02: acceptance reruns checks after a successful batch and refuses newly incompatible files', async t => {
   const { createApp } = await import('../server.mjs');
-  const dir = await folder(t),
+  const { dir, cleanup } = await folder(t),
     path = join(dir, 'project'),
     dataDir = join(dir, 'workspace');
   await mkdir(path);
@@ -243,7 +239,12 @@ test('DL-02: acceptance reruns checks after a successful batch and refuses newly
       }
     }
   });
-  t.after(() => app.close());
+  cleanup.defer(() => app.close());
+  t.after(async () => {
+    assert.equal(app.server.listening, false);
+    // Shutdown writes a final diagnostic. The workspace must stay gone after that write.
+    await assert.rejects(stat(dir), { code: 'ENOENT' });
+  });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + app.server.address().port;
   const { csrf } = await (await fetch(url + '/api/state')).json();

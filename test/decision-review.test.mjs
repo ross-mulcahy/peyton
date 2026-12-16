@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createApp } from '../server.mjs';
 import { createStore } from '../lib/store.mjs';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { assessment } from './decision-helpers.mjs';
 import { decisionSignature } from '../lib/decision-review.mjs';
 const done = {
@@ -15,7 +16,7 @@ const done = {
   questions: []
 };
 async function fixture(t, worker = async ({ run }) => (run.type === 'decision' ? assessment() : done), extra = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'peyton-decisions-'));
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-decisions-');
   const app = createApp({
     dataDir: dir,
     connectionOptions: { env: {} },
@@ -23,6 +24,7 @@ async function fixture(t, worker = async ({ run }) => (run.type === 'decision' ?
     workers: { codex: worker, deepseek: worker },
     ...extra
   });
+  cleanup.defer(() => app.close());
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${app.server.address().port}`,
     token = (await (await fetch(url + '/api/state')).json()).csrf;
@@ -66,10 +68,6 @@ async function fixture(t, worker = async ({ run }) => (run.type === 'decision' ?
     await until(() => app.store.get('runs', started.data.id).status !== 'running');
     return app.store.get('runs', started.data.id);
   };
-  t.after(async () => {
-    await app.close();
-    await rm(dir, { recursive: true, force: true });
-  });
   return { app, dir, request, project, ticket, get, until, ready, note, resolve, execute };
 }
 test('first attempted execution freezes all definition fields and planning, including failed attempts', async t => {
