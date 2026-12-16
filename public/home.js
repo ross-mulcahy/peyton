@@ -1,3 +1,4 @@
+import { groupDialog, homeDecisions, decisionCard, preferenceList, replanMarkup } from './mission-insights.js';
 import { missionForm } from './autonomy.js';
 import { projectDelivery, dependencyActions } from './project-delivery.js';
 import { html } from './html.js';
@@ -23,7 +24,8 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     const since = localStorage.getItem(marker()) || first;
     if (!localStorage.getItem(marker())) localStorage.setItem(marker(), since);
     const { data, workspace } = state;
-    const { progress, decisions, reviews, events, runs, byId } = delivery(data, workspace, since);
+    const { progress, decisions: rawDecisions, reviews, events, runs, byId } = delivery(data, workspace, since);
+    const decisions = homeDecisions(rawDecisions, data, workspace);
     const projectName = id => progress.find(p => p.project.id === id)?.project.name;
     const activity = event =>
       html`<article class="home-row"><div><p class="hint">${date(event.at)} · ${event.label}</p><strong>${event.ticket?.title ?? projectName(event.run.projectId)}</strong><p>${event.detail}</p></div>${event.run ? action('run', event.run.id, 'View run') : action('review', event.ticket.id, 'Review history')}</article>`;
@@ -58,6 +60,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       ${first && html`<p class="dependency-tip">Unblock first · <button class="text-button" data-action="delivery" data-id="${project.id}">${first.roots.map(t => t.title).join(' + ')}</button> · ${first.affected.length} downstream</p>`}
       ${blocked.length > 0 && html`<details><summary>${blocked.length} technical ${blocked.length === 1 ? 'blocker' : 'blockers'}</summary>${blocked.map(({ ticket, step }) => html`<p><button class="text-button" data-action="ticket" data-id="${ticket.id}">${ticket.title}</button> ${step.next}</p>`)}</details>`}
       ${['L3', 'L4'].includes(project.autonomy) && mission && html`<p class="hint">Autopilot ${mission.status} · ${(mission.stopKind === 'waiting' ? mission.waiting.length + ' waiting' : mission.stopReason?.slice(0, 160)) || 'Limits of ' + mission.limits.maxMinutes + ' min and ' + mission.limits.maxTokens.toLocaleString() + ' tokens'}</p>`}
+      ${mission?.replans?.length > 0 && html`<details><summary>Mission plans · ${mission.replans.length}</summary>${mission.replans.map(plan => html`<h4>${byId.get(plan.ticketId)?.title}</h4>${replanMarkup(plan)}`)}</details>`}
       ${held > 0 && html`<p>${held} ${held === 1 ? 'entry is' : 'entries are'} held by the same autopilot stop. Review the project before restarting.</p>`}
       ${resumed > 0 && html`<p class="hint">Routine decisions handled automatically · ${resumed} all time</p>`}
       ${project.context?.goals && html`<details><summary>Agreed goals</summary><p class="prewrap">${project.context.goals}</p></details>`}
@@ -85,7 +88,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       ${!events.length && html`<p>No new completed work or checks recorded.</p>`}</section>
       <div class="home-columns">
       <section class="panel"><h2>Decisions for you</h2>${!decisions.length && html`<p>No decisions pending.</p>`}
-      ${compact(decisions, ({ ticket, step }) => html`<article class="home-item"><p class="hint">${projectName(ticket.projectId)} · ${step.unblocks.length ? step.unblocks.length + ' downstream' : 'Decision'}</p><h3>${ticket.title}</h3><p>${ticket.questions.find(q => !q.answer)?.question || step.next}</p><p class="hint">${consequence(ticket, step, data)}</p>${action('ticket', ticket.id, step.action.label)}</article>`, 'decisions')}</section>
+      ${compact(decisions, ({ ticket, step, group }) => (group ? decisionCard(group, projectName(ticket.projectId), consequence(ticket, step, data)) : html`<article class="home-item"><p class="hint">${projectName(ticket.projectId)} · ${step.unblocks.length ? step.unblocks.length + ' downstream' : 'Decision'}</p><h3>${ticket.title}</h3><p>${ticket.questions.find(q => !q.answer)?.question || step.next}</p><p class="hint">${consequence(ticket, step, data)}</p>${action('ticket', ticket.id, step.action.label)}</article>`), 'decisions')}</section>
       <section class="panel"><h2>Try & review</h2>${!reviews.length && html`<p>No tickets in Review.</p>`}
       ${compact(
         reviews,
@@ -115,6 +118,13 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       <p class="hint">Space API spend including estimates and reservations · $${(data.aiUsage?.[workspace]?.total?.apiUsd ?? 0).toFixed(2)} all time</p></div>`;
   }
   async function handle(action, key) {
+    if (action === 'group-answer') {
+      const g = state.data.decisionGroups.find(g => g.version === key);
+      const project = state.data.projects.find(p => p.id === g?.projectId && p.workspace === state.workspace);
+      if (!project || !g?.groupable) throw Error('Refresh the current decision.');
+      openDialog(action, project.id, 'Review answer', String(groupDialog(g)), project.name);
+      return true;
+    }
     if (['delivery', 'check-delivery', 'mission'].includes(action)) {
       const project = state.data.projects.find(p => p.id === key && p.workspace === state.workspace);
       if (!project) throw Error('Project no longer available.');
@@ -166,7 +176,10 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     }
     if (!['knowledge', 'routines'].includes(action)) return false;
     const project = state.data.projects.find(p => p.id === key && p.workspace === state.workspace);
-    const content = action === 'knowledge' ? knowledge(project, state.data, date) : routines(project, state.data, date);
+    const content =
+      action === 'knowledge'
+        ? String(knowledge(project, state.data, date)) + String(preferenceList(state.data, project))
+        : routines(project, state.data, date);
     openDialog(
       action,
       key,
@@ -177,6 +190,17 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     return true;
   }
   async function submit(form, values, dialog) {
+    if (['group-answer', 'forget-answer'].includes(form.dataset.home)) {
+      const forget = form.dataset.home === 'forget-answer';
+      await api(
+        '/api/projects/' + dialog.key + '/decision-groups',
+        forget ? { action: 'forget', ...values } : { ...values, remember: values.remember === 'on' }
+      );
+      if (state.dialog?.key === dialog.key && state.dialog.kind === dialog.kind) modal.close();
+      await refresh();
+      notify(forget ? 'Preference removed.' : 'Answers saved for review.');
+      return true;
+    }
     if (form.dataset.home === 'mission') {
       const selection = new FormData(form).getAll('selected').map(value => JSON.parse(String(value)));
       if (selection.length && values.trial) throw Error('Choose selected tickets or one local check.');
