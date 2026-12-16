@@ -127,9 +127,10 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
           if (modal.open && state.dialog.kind === 'delivery' && state.dialog.key === key) await handle('delivery', key);
         }
         notify('Project checks passed.');
-      } else if (action === 'mission')
-        openDialog('mission', key, 'Review mission', String(missionForm(project, state.data)), project.name);
-      else
+      } else if (action === 'mission') {
+        const readiness = await api('/api/projects/' + key + '/autopilot', undefined, 'GET');
+        openDialog('mission', key, 'Review mission', String(missionForm(project, state.data, readiness)), project.name);
+      } else
         openDialog(
           'delivery',
           key,
@@ -179,6 +180,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     if (form.dataset.home === 'mission') {
       await api('/api/projects/' + dialog.key + '/autopilot', {
         action: 'start',
+        ...(values.trial ? JSON.parse(values.trial) : {}),
         maxMinutes: Number(values.maxMinutes),
         maxTokens: Number(values.maxTokens),
         plan: JSON.parse(values.plan)

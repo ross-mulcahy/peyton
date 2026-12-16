@@ -328,3 +328,57 @@ test('Apple Development identities macOS will not sign with are listed with the 
   assert.match(unusable[0].reason, /WWDR G3 intermediate/);
   assert.match(unusable[1].reason, /expired/);
 });
+
+test('AU-19: exact-build recovery signs the same inputs and refuses drift without a rebuild', async t => {
+  const root = await project(t),
+    data = root + '-data';
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const executable = 'build/Demo.app/Contents/MacOS/demo';
+  const view = {
+    path: root,
+    signing: signing(root),
+    testProfile: {
+      version: 1,
+      sources: ['source.txt'],
+      targets: [executable],
+      commands: [{ name: 'Build', kind: 'build', argv: ['build'] }],
+      native: { executable }
+    }
+  };
+  let builds = 0;
+  const verify = (id, previousCheck = null) =>
+    runVerification({
+      project: view,
+      outputDirectory: join(data, id),
+      signedDirectory: join(data, 'signed', id),
+      signal: new AbortController().signal,
+      onEvent: () => {},
+      signingExec: fakeTools(),
+      previousCheck,
+      requiredEvidence: previousCheck ? { reason: 'Signed build 44', nextAction: 'Save native report' } : null,
+      commandImpl: async (_argv, { output, native }) => {
+        if (!native) builds++;
+        else
+          await writeFile(
+            join(output, 'report.json'),
+            JSON.stringify({
+              format: 'peyton-native-smoke',
+              passed: true,
+              build: '44',
+              checks: [{ name: 'opens', passed: true }]
+            })
+          );
+        return { passed: true, exitCode: 0, log: 'ok', error: '' };
+      }
+    });
+  const first = await verify('first');
+  const previous = { id: 'first', status: 'succeeded', context: { project: view }, report: first.report };
+  const replay = await verify('second', previous);
+  assert.ok(replay.report.passed, JSON.stringify(replay.report.checks));
+  assert.equal(replay.report.checks[0].kind, 'retained-build');
+  await writeFile(join(root, 'build/Demo.app/Contents/Info.plist'), 'changed');
+  assert.equal((await verify('third', previous)).report.passed, false);
+  await writeFile(join(root, executable), 'changed');
+  assert.equal((await verify('fourth', previous)).report.passed, false);
+  assert.equal(builds, 1);
+});

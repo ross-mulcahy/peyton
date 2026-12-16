@@ -1,3 +1,6 @@
+import { createWorkspace } from '../lib/ticket-workspace.mjs';
+import { missionForm } from '../public/autonomy.js';
+import { nativeObstacle, evidenceGap } from '../lib/native-recovery.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
@@ -27,6 +30,7 @@ async function fixture(
     workerBlocker = blocker,
     isolation,
     folderAccess = 'read-write',
+    attachments = [],
     editCopy = false
   } = {}
 ) {
@@ -68,10 +72,12 @@ async function fixture(
     verificationOptions: {
       commandImpl: async (_argv, { output }) => {
         local++;
+        for (const file of attachments) await writeFile(join(output, file), 'fixture');
         await writeFile(
           join(output, 'report.json'),
           JSON.stringify({
             format: 'peyton-native-smoke',
+            attachments: attachments.map(file => ({ file })),
             passed: pass,
             build: '44',
             version: '0.7.0',
@@ -126,6 +132,7 @@ async function fixture(
   return {
     app,
     root,
+    base,
     project,
     ticket,
     post,
@@ -258,4 +265,80 @@ test('a recovery Peyton cannot start is explained on the queue entry and does no
   });
   await f.post(`/api/tickets/${other.id}/notes`, { text: 'Please reconsider the approach.' });
   await until(() => f.app.store.all('runs').some(run => run.type === 'decision' && run.ticketId === other.id));
+});
+
+test('AU-19: an isolated L4 evidence mission collects later attachments and leaves the worker paused', async t => {
+  const f = await fixture(t, {
+    isolation: 'ticket',
+    attachments: [...Array.from({ length: 9 }, (_, i) => i + '.json'), 'preview.png']
+  });
+  const { store } = f.app;
+  await f.post('/api/queue/settings', { paused: true });
+  const project = store.put('projects', { ...f.project, autonomy: 'L4' });
+  const copy = await createWorkspace({
+    folder: f.root,
+    dataDir: f.root + '-data',
+    projectId: project.id,
+    ticketId: f.ticket.id
+  });
+  const ticket = store.put('tickets', {
+    ...f.ticket,
+    status: 'ready',
+    workCopy: { ...copy, status: 'active', folder: f.root },
+    executionBlocker: {
+      ...blocker,
+      reason: 'Missing preview.png',
+      revision: f.ticket.revision,
+      phaseId: f.ticket.phases[0].id,
+      runId: 'synthetic'
+    }
+  });
+  const job = store.put('queue', {
+    ...(await f.post('/api/queue', { ticketId: ticket.id, mode: 'continue' })),
+    status: 'paused',
+    reason: 'Previous mission ended',
+    autopilotPaused: true
+  });
+  await f.post('/api/queue/settings', { paused: false });
+  const route = '/api/projects/' + project.id + '/autopilot';
+  const readiness = await (await fetch(f.base + route)).json();
+  assert.equal(readiness.rows[0].evidenceOnly, true);
+  assert.match(String(missionForm(project, { autopilot: [] }, readiness)), /Local check only/);
+  const scope = { plan: readiness.plan, evidenceTicketId: ticket.id, queueVersion: job.updatedAt };
+  await assert.rejects(f.post(route, { action: 'start', ...scope, queueVersion: 'old' }), /readiness/);
+  const mission = await f.post(route, { action: 'start', maxMinutes: 5, maxTokens: 1000, ...scope });
+  assert.deepEqual(mission.ticketIds, [ticket.id]);
+  await until(() => store.get('local_settings', 'autopilot:' + project.id).status !== 'running');
+  const end = store.get('local_settings', 'autopilot:' + project.id);
+  assert.equal(end.status, 'finished', end.stopReason);
+  const runs = store.all('runs');
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].type, 'verification');
+  assert.ok(runs[0].artifacts.some(a => a.filename === 'native-preview.png'));
+  assert.equal(f.calls, 0);
+  assert.equal(f.local, 1);
+  assert.deepEqual(store.get('queue', job.id), job);
+  const after = store.get('tickets', ticket.id);
+  assert.equal(after.status, 'ready');
+  assert.equal(after.executionBlocker, undefined);
+  assert.deepEqual(after.phases, ticket.phases);
+});
+
+test('AU-19: evidence is constrained to approved capabilities, requested files and build', () => {
+  const project = {
+    path: '/a',
+    folderAccess: { mode: 'read-write', path: '/a' },
+    testProfile: { enabled: true, native: {}, sources: ['a'] }
+  };
+  const request = { ...blocker, reason: 'Signed build 44 lacks preview.png' };
+  assert.match(nativeObstacle(project, { executionBlocker: request }), /signing/);
+  assert.match(
+    nativeObstacle(project, { executionBlocker: { ...request, nextAction: 'cross-build verification' } }),
+    /beyond/
+  );
+  const native = { kind: 'native-smoke', passed: true, nativeBuild: '45' };
+  const evidence = { report: { checks: [native, { kind: 'code-signing', passed: true }] }, artifacts: [] };
+  assert.match(evidenceGap(request, evidence), /Expected build/);
+  native.nativeBuild = '44';
+  assert.match(evidenceGap(request, evidence), /preview.png/);
 });

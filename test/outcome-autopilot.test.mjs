@@ -281,3 +281,20 @@ test('AU-15: background recovery honours the current scope, explicit stops, time
     false
   );
 });
+
+test('AU-18: command discrepancies permit a single isolated evidence repair, never acceptance', () => {
+  const mismatch = {
+    ...run,
+    failureKind: 'command_mismatch',
+    claimCheck: { passed: false, mismatches: [{}] },
+    rejectedResult: { outcome: 'completed' }
+  };
+  assert.equal(repairableTicket(state, project, ticket, job, [mismatch]).reason, 'command_mismatch');
+  for (const change of [
+    { allowEdits: false },
+    { claimCheck: { passed: false } },
+    { rejectedResult: { outcome: 'blocked' } },
+    { status: 'interrupted' }
+  ])
+    assert.equal(repairableTicket(state, project, ticket, job, [{ ...mismatch, ...change }]), null);
+});
