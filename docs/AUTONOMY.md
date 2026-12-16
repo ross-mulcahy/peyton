@@ -159,6 +159,8 @@ On Home, **Review & answer** lists matching questions and the next phase for eac
 
 Select **Remember** to reuse a short display value in future L4 work for the same project. Peyton checks the source, mission scope, holds and budget each time, records the source on the answer and schedules the usual decision review. Correcting or deleting the source prevents reuse. Choose **Stop reusing** in **Project knowledge** to remove a default. Approval, spending, access and visual sign-off stay separate.
 
+In an isolated L4 project, a normal selected mission also checks questions already on hold. To check only decisions, select up to 20 paused question or recording tickets and choose **Resolve selected decisions locally**. Peyton verifies recordings, records the source of each reused answer and lists remaining choices on Home. It preserves the previous preview and starts no workers. When the last question is answered locally, choose a worker for assessment. An unchanged selection with unchanged inputs reuses its last result. Repeat only when the evidence or available answers change.
+
 ### Recording a desktop comparison
 
 In Home, open **Desktop recordings** for a project with an enabled native test profile and an isolated, paused ticket. Choose the ticket, app bundle path relative to its working copy, expected build number and a duration from 5 to 120 seconds. Use a test app designed for offline demo data. The recorder needs macOS 15 or later, the Swift toolchain and macOS screen recording permission. It does not request Accessibility privileges.
