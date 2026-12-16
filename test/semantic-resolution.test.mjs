@@ -514,7 +514,7 @@ test(
       const r = await f.propose();
       assert.equal(r.calls, 1);
       assert.equal(r.status, 'blocked');
-      assert.match(r.message, /composition checks/);
+      assert.equal(r.message, 'A fixture reference changed during composition. No draft saved.');
       assert.equal(r.draft, undefined);
       assert.deepEqual(f.seen, []);
     }
@@ -536,3 +536,331 @@ test('AU-32 an occupied number or a different selection order cannot redirect a 
   assert.match(html, /Fixture ID 4 → 6/);
   assert.match(html, /0 model calls/);
 });
+
+async function functionFixture(t, name, base, versions, model = undefined) {
+  const { proposeRepair } = await import('../lib/model-repair.mjs');
+  const { createProviders } = await import('../lib/providers.mjs');
+  const f = await fixture(t, name, base, versions);
+  f.project.folderAccess = { mode: 'read-write', path: f.project.path };
+  f.app.queue.current = () => null;
+  for (const ticket of f.tickets)
+    ticket.phases[0].assignment = { provider: 'codex', model: 'fixture', effort: 'medium' };
+  f.app.allowedProviders = () => ['codex'];
+  const calls = [];
+  f.app.providers = createProviders({
+    codex: async input => {
+      const request = JSON.parse(input.prompt.split('\n').at(-1)).files[0];
+      calls.push(request);
+      input.onEvent({ type: 'usage', usage: { input_tokens: 10, output_tokens: 5 } });
+      return model(request);
+    }
+  });
+  const state = {
+    scoped: true,
+    level: 'L4',
+    runId: 'functions',
+    ticketIds: f.tickets.map(t => t.id),
+    conflictRepair: { status: 'requested', localOnly: !model }
+  };
+  return {
+    ...f,
+    calls,
+    propose: () => proposeRepair(f.app, f.project, state, AbortSignal.timeout(20000), () => true, 150000)
+  };
+}
+
+const pairedFunctionSource = (arg = '', a = '', b = '') => `def total(x${arg}):
+    value = x
+    # first operation
+${a}    value *= 2
+    # second operation
+${b}    return value
+
+def run(x, offset, bonus):
+    return total(x${arg})
+`;
+test('AU-33 paired additions to parameters and arguments preserve both behaviours', async t => {
+  const source = pairedFunctionSource;
+  const f = await functionFixture(t, 'cost.py', source(), [
+    source(', offset', '    value += offset\n'),
+    source(', bonus', '', '    value += bonus\n')
+  ]);
+  const r = await f.propose();
+  assert.equal(r.status, 'draft', r.message);
+  assert.equal(r.functions[0].resolved, 2);
+  assert.equal(r.calls, 0);
+  const checked = await checkGroup(f.app, f.project, f.tickets, undefined, r);
+  assert.ok(checked.passed, checked.message);
+  const signature = f.seen[0].match(/def total\(([^)]+)\)/)[1];
+  assert.deepEqual(signature.split(', ').sort(), ['bonus', 'offset', 'x']);
+  assert.ok(f.seen[0].includes('return total(' + signature + ')'));
+  assert.match(f.seen[0], /value \+= offset/);
+  assert.match(f.seen[0], /value \+= bonus/);
+});
+
+test(
+  'AU-33 the macOS sandbox exercises each contribution and the combined function',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const source = pairedFunctionSource;
+    const f = await functionFixture(t, 'cost.py', source(), [
+      source(', offset', '    value += offset\n'),
+      source(', bonus', '', '    value += bonus\n')
+    ]);
+    delete f.app.verificationOptions.commandImpl;
+    const suite = [
+      'import runpy,unittest',
+      "run = runpy.run_path('cost.py')['run']",
+      'class Combined(unittest.TestCase):',
+      '    def test_offset(self): self.assertEqual(run(2, 1, 0), 6)',
+      '    def test_bonus(self): self.assertEqual(run(2, 0, 3), 7)',
+      '    def test_both(self): self.assertEqual(run(2, 1, 3), 9)',
+      'unittest.main()',
+      ''
+    ].join('\n');
+    await writeFile(join(f.project.path, 'checks.py'), suite);
+    f.project.testProfile.commands[0].argv = ['/usr/bin/python3', '-I', '-B', 'checks.py'];
+    const r = await f.propose();
+    assert.equal(r.status, 'draft', r.message);
+    const result = await checkGroup(f.app, f.project, f.tickets, undefined, r);
+    assert.ok(result.passed, result.message);
+    assert.equal(result.checks[0].tests.count, 3);
+  }
+);
+
+function movedSource(side) {
+  const moved = side === 1,
+    added = side === 2;
+  return `def format_row(${moved ? 'data' : 'rows'}${added ? ', suffix' : ''}):
+${moved ? '' : '    data = list(rows)\n'}    result = str(data)
+    # output
+${added ? '    result += suffix\n' : ''}    return result
+
+def render(rows, suffix):
+${moved ? '    data = list(rows)\n    label = format_row(data)\n' : ''}    # fixed caller
+    marker = '>'
+    return marker + ${moved ? 'label' : added ? 'format_row(rows, suffix)' : 'format_row(rows)'}
+`;
+}
+test('AU-33 the exact conversion moved to a caller can share an added argument', async t => {
+  const f = await functionFixture(t, 'cost.py', movedSource(0), [movedSource(1), movedSource(2)]);
+  const r = await f.propose();
+  assert.equal(r.status, 'draft', r.message);
+  assert.equal(r.functions[0].caller, 'render');
+  assert.ok((await checkGroup(f.app, f.project, f.tickets, undefined, r)).passed);
+  assert.match(f.seen[0], /label = format_row\(data, suffix\)/);
+  assert.match(f.seen[0], /def format_row\(data, suffix\)/);
+  const html = String(
+    evidencePanel({ tickets: f.tickets, autopilot: [{ projectId: 'p', conflictRepair: r }] }, f.project, x => x)
+  );
+  assert.match(html, /render → format_row/);
+  await writeFile(join(f.tickets[1].workCopy.path, 'cost.py'), movedSource(2) + '# changed\n');
+  assert.equal((await checkGroup(f.app, f.project, f.tickets, undefined, r)).passed, false);
+});
+test('AU-33 refuses ambiguous call targets, changed conversions and shadowed names', async t => {
+  for (const change of [
+    s => s + 'alias = format_row\n',
+    s => s.replace('list(rows)', 'set(rows)'),
+    s => s + 'def other(format_row): return format_row\n'
+  ]) {
+    const f = await functionFixture(t, 'cost.py', movedSource(0), [change(movedSource(1)), movedSource(2)]);
+    const r = await f.propose();
+    assert.equal(r.draft, undefined);
+    assert.equal(r.functions, undefined);
+    assert.equal(r.calls, 0);
+  }
+});
+
+const swiftFunctions = side => `struct Export {
+    func render() {
+        let ready = true
+        guard ready else { return }
+        let title = "title"
+        let text = "${['plain', 'small', 'bold'][side]}"
+        let message = title + text
+        // save
+        self.save(message${side === 1 ? ', to: "small.png"' : ''})
+    }
+
+    private func save(_ value: String${side === 1 ? ', to file: String' : ''}) {
+        // content
+        let formatted = value
+        ${['print(formatted)', 'print(formatted, file)', 'print(formatted, "bold.png")'][side]}
+    }
+}
+`;
+test(
+  'AU-33 Swift keeps linked evidence paths and rejects wrong call labels',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    for (const label of ['to', 'from', 'comment']) {
+      const f = await functionFixture(
+        t,
+        'Export.swift',
+        swiftFunctions(0),
+        [swiftFunctions(1), swiftFunctions(2)],
+        file => ({
+          status: 'proposed',
+          edits: file.slots.map(slot => ({
+            id: slot.id,
+            code:
+              slot.linkedFunction?.sections[0] === slot.id
+                ? '        let text = "small bold"\n        let message = title + text\n        self.save(message, ' +
+                  (label === 'comment' ? 'to' : label) +
+                  ': "small.png")\n'
+                : label === 'comment'
+                  ? '        print(formatted, file) // "bold.png"\n'
+                  : '        print(formatted, file, "bold.png")\n'
+          }))
+        })
+      );
+      const r = await f.propose();
+      assert.equal(r.functions?.[0].name, 'save', r.message);
+      assert.equal(f.calls[0].slots.length, 2);
+      assert.equal(r.status, label === 'to' ? 'draft' : 'blocked', r.message);
+      if (r.draft) {
+        assert.ok((await checkGroup(f.app, f.project, f.tickets, undefined, r)).passed);
+        assert.equal(f.seen[0].split('self.save(').length, 2);
+      }
+    }
+  }
+);
+
+test('AU-33 splitting fixture lists preserves the owning dictionary and the ordered values', async t => {
+  const { loadDraft } = await import('../lib/conflict-draft.mjs');
+  const { verifyReferences } = await import('../lib/dependency-repair.mjs');
+  const extra = "def smoke():\n    expected = {\n        'A': ['2'], 'B': ['3', '4'],\n    }\n";
+  const f = await linkedFixture(t, { extra });
+  const result = await f.propose();
+  assert.equal(result.status, 'draft', result.message);
+  assert.ok((await checkGroup(f.app, f.project, f.tickets, undefined, result)).passed);
+  const { dependencies } = await loadDraft(f.app.dataDir, result.draft);
+  const inspect = source =>
+    verifyReferences(source, dependencies, dependencies.files[0], f.app.dataDir, AbortSignal.timeout(6000));
+  const split = f.seen[0].replace(", 'B':", ",\n        'B':");
+  assert.notEqual(split, f.seen[0]);
+  assert.ok(await inspect(split));
+  for (const edit of [
+    split.replace('expected =', 'other ='),
+    split.replace('smoke()', 'another()'),
+    split.replace("'B':", "'C':"),
+    split.replace("['3', '5']", "['5', '3']"),
+    split.replace("['3', '5']", "['3', '4']"),
+    split.replace("'B':", "# 'B':")
+  ])
+    assert.equal(await inspect(edit), false);
+});
+
+function stepFixture(side) {
+  const extra = side === 1,
+    added = side === 2;
+  const order = ['begin', ...(extra ? ['red', 'blue'] : []), 'open', 'close', ...(added ? ['amber', 'green'] : [])];
+  return `struct Steps {
+    func advance(_ step: Int, _ attempts: Int) {
+        let stage = ${added ? '[0, 4].contains(step)' : extra ? '[0, 2].contains(step)' : 'step == 0'} ? "preview" : "other"
+        print(stage)
+        switch step {
+${order.map((name, index) => '        case ' + index + ':\n            print("' + name + '")\n').join('')}        default:
+            return
+        }
+        self.advance(step+1, 0)
+    }
+
+    func finish() {
+        print("continue")
+${added ? '        advance(3, 0)\n' : ''}    }
+}
+`;
+}
+test(
+  'AU-33 Swift renumbers a duplicate case suffix with its sole continuation and stage label',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await functionFixture(t, 'Steps.swift', stepFixture(0), [stepFixture(1), stepFixture(2)]);
+    const result = await f.propose();
+    assert.equal(result.status, 'draft', result.message);
+    assert.equal(result.calls, 0);
+    assert.equal(result.functions[0].caller, 'finish');
+    assert.ok((await checkGroup(f.app, f.project, f.tickets, undefined, result)).passed);
+    assert.match(f.seen[0], /advance\(5, 0\)/);
+    assert.match(f.seen[0], /\[0, 2, 6\].contains/);
+    assert.deepEqual(
+      [...f.seen[0].matchAll(/case (\d+):/g)].map(m => Number(m[1])),
+      [0, 1, 2, 3, 4, 5, 6]
+    );
+    assert.match(f.seen[0], /case 5:\s+print\("amber"\)/);
+    assert.match(f.seen[0], /case 3:\s+print\("open"\)/);
+  }
+);
+test(
+  'AU-33 ambiguous Swift continuations stop before any provider call',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await functionFixture(
+      t,
+      'Steps.swift',
+      stepFixture(0),
+      [stepFixture(1), stepFixture(2).replace('advance(3, 0)', 'advance(3, 0)\n        advance(3, 0)')],
+      () => ({ status: 'blocked', edits: [] })
+    );
+    const result = await f.propose();
+    assert.equal(result.status, 'blocked', result.message);
+    assert.equal(result.calls, 0);
+    assert.equal(f.calls.length, 0);
+  }
+);
+
+test(
+  'AU-33 reconnects a unique stored property read and rejects shadowing',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    for (const shadow of [false, true]) {
+      function panel(side) {
+        const add = side === 1,
+          edit = side === 2;
+        return [
+          'func build(data: Value, expanded: Bool) -> Panel {',
+          '    Panel(' +
+            (edit ? 'data: data' : 'label: data.text') +
+            ', ' +
+            (add ? 'expanded: expanded, ' : '') +
+            'active: true)',
+          '}',
+          '',
+          'struct Panel {',
+          edit ? '    let data: Value' : '    let label: String',
+          ...(add ? ['    let expanded: Bool'] : []),
+          '    let active: Bool',
+          '    func show() -> Bool {',
+          ...(add
+            ? [
+                ...(shadow ? ['        let data = other'] : []),
+                '        let found = label.contains("hello")',
+                '        return found && active'
+              ]
+            : ['        return active']),
+          '    }',
+          '}',
+          '',
+          'let version = ' + side,
+          ''
+        ].join('\n');
+      }
+      const f = await functionFixture(t, 'Panel.swift', panel(0), [panel(1), panel(2)], file => ({
+        status: 'proposed',
+        edits: file.slots.map(slot => ({ id: slot.id, code: 'let version = 2 + 1\n' }))
+      }));
+      const r = await f.propose();
+      if (shadow) {
+        assert.equal(r.status, 'blocked', r.message);
+        assert.equal(f.calls.length, 0);
+        continue;
+      }
+      assert.equal(r.status, 'draft', r.message);
+      assert.equal(r.functions[0].receiver, 'data.text');
+      const result = await checkGroup(f.app, f.project, f.tickets, undefined, r);
+      assert.ok(result.passed, result.message);
+      assert.match(f.seen[0], /data\.text\.contains/);
+    }
+  }
+);
