@@ -21,7 +21,14 @@ export const autonomyLevels = [
     id: 'L3',
     label: 'L3 · Project autopilot',
     summary:
-      'L2, plus: once you import the scoped tickets (or press Start), Peyton runs every open ticket in dependency order within a time and token cap, skips tickets that need you or wait on something outside Peyton while independent tickets keep running, parks confirmed local test failures in separate ticket copies, stops for shared or unknown failures or when nothing else can run, and finishes with a report for your batch review.',
+      'Run the approved plan on import or Start, within time and token limits. Continue independent work while tickets wait for input.',
+    available: true
+  },
+  {
+    id: 'L4',
+    label: 'L4 · Outcome autopilot',
+    summary:
+      'Start an approved plan with limits. Peyton can retry a local failure once in a separate copy, check integration when enabled and prepare a delivery review. You retain permissions, spending approvals and acceptance.',
     available: true
   }
 ];
@@ -38,19 +45,22 @@ export function autonomyField(project) {
         level =>
           html`<option value="${level.id}" ${level.id === selected ? 'selected' : ''} ${level.available ? '' : 'disabled'}>${level.label}${level.available ? '' : ' · coming soon'}</option>`
       )}</select>
-      <ul class="hint">${autonomyLevels.map(level => html`<li><strong>${level.label}</strong>: ${level.summary}</li>`)}</ul>
+      <p class="hint" id="autonomy-summary" aria-live="polite">${autonomyLevels.find(l => l.id === selected).summary}</p>
     </div>`;
 }
 
 const waitingLabels = {
   owner: 'Needs you',
+  technical: 'Technical issue',
+  integration: 'Integration',
   external: 'Blocked outside Peyton',
   prerequisite: 'Waiting on a prerequisite'
 };
 
 /** Project autopilot status, controls and the last report, shown on an L3 project's board. */
 export function autopilotBanner(project, data) {
-  if (projectAutonomy(project) !== 'L3') return '';
+  if (!['L3', 'L4'].includes(projectAutonomy(project))) return '';
+  const outcome = projectAutonomy(project) === 'L4';
   const run = (data.autopilot ?? []).find(item => item.projectId === project.id);
   const running = run?.status === 'running';
   const report = run?.report;
@@ -62,5 +72,24 @@ export function autopilotBanner(project, data) {
       : run?.status === 'stopped'
         ? `Stopped · ${run.waiting?.length ?? 0} ${run.waiting?.length === 1 ? 'ticket' : 'tickets'} waiting`
         : 'Not started';
-  return html`<section class="autopilot-compact" aria-labelledby="autopilot-heading"><div class="toolbar"><div><h2 id="autopilot-heading">Project autopilot</h2><p class="hint">${status}</p></div>${running ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>` : html`<button class="button" type="button" data-action="autopilot-start" data-id="${project.id}">${run ? 'Start again' : 'Start autopilot'}</button>`}</div><details><summary>Autopilot details${run?.waiting?.length ? ` · ${run.waiting.length} waiting` : ''}</summary><p class="prewrap">${run?.stopReason || (running ? `Running since ${new Date(run.startedAt).toLocaleString()}. Caps: ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens.` : 'Start runs open tickets in dependency order within a time and token cap. New permissions, spending gates and final acceptance still wait for you.')}</p>${run?.waiting?.length > 0 && html`<ul>${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}</ul>`}${report && html`<p>${report.minutes} min · ${report.tokens.toLocaleString()} tokens</p><ul>${report.tickets.map(ticket => html`<li>${ticket.title} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}</li>`)}</ul>`}</details></section>`;
+  return html`<section class="autopilot-compact" aria-labelledby="autopilot-heading"><div class="toolbar"><div><h2 id="autopilot-heading">${outcome ? 'Outcome autopilot' : 'Project autopilot'}</h2><p class="hint">${status}${running ? ' · ' + run.limits.maxMinutes + ' min · ' + run.limits.maxTokens.toLocaleString() + ' tokens' : ''}</p></div><div class="actions">${!running && ['waiting', 'failed'].includes(run?.stopKind) && html`<button class="button" type="button" data-action="autopilot-disarm" data-id="${project.id}">Disable auto-resume</button>`}${running ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>` : html`<button class="button" type="button" data-action="mission" data-id="${project.id}">${run ? 'New mission' : 'Start autopilot'}</button>`}</div></div><details><summary>Autopilot details${run?.waiting?.length ? ` · ${run.waiting.length} waiting` : ''}</summary><p class="prewrap">${run?.stopReason || (running ? `Running since ${new Date(run.startedAt).toLocaleString()}. Caps: ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens.` : 'Start runs open tickets in dependency order within a time and token cap. New permissions, spending gates and final acceptance still wait for you.')}</p>${run?.waiting?.length > 0 && html`<ul>${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}</ul>`}${report && html`<p>${report.minutes} min · ${report.tokens.toLocaleString()} tokens</p><ul>${report.tickets.map(ticket => html`<li>${ticket.title} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}</li>`)}</ul>`}</details></section>`;
+}
+
+export function missionForm(project, data) {
+  const previous = data.autopilot.find(m => m.projectId === project.id);
+  const items = data.tickets.filter(t => t.projectId === project.id && t.status !== 'done');
+  const plan = JSON.stringify([project.updatedAt, ...items.map(t => [t.id, t.updatedAt])]);
+  const outcome = project.autonomy === 'L4';
+  return html`<form data-home="mission">
+    <input type="hidden" name="plan" value="${plan}">
+    <h2>${project.context?.goals || project.brief || project.name}</h2>
+    ${project.context?.constraints && html`<p>${project.context.constraints}</p>`}
+    <details><summary>${items.length} open tickets in this plan</summary><ul>${items.map(t => html`<li>${t.title} · ${t.status === 'review' ? 'Review' : t.phases.find(p => p.status !== 'completed')?.name}</li>`)}</ul></details>
+    <p>${outcome ? 'Peyton runs the agreed phases, checks and review, with one extra repair per eligible ticket in a separate copy.' : 'Peyton runs open phases in dependency order.'}</p>
+    <p class="hint">${project.isolation === 'ticket' ? 'Separate copies' : 'Shared folder'} · ${project.folderAccess?.mode === 'read-write' ? 'Read and write' : 'Read only'}${outcome && project.integration ? ' · Automatic checks for eligible copies and the project build when configured.' : ''}</p>
+    <div class="mission-limits"><label>Minutes<input required name="maxMinutes" type="number" min="1" max="1440" value="${previous?.limits.maxMinutes ?? 240}"></label>
+    <label>Tokens<input required name="maxTokens" type="number" min="1000" value="${previous?.limits.maxTokens ?? 30000000}"></label></div>
+    <p class="hint">Limits apply between runs. Waiting counts toward time. Paid phases still need approval under your spending controls. Only you accept work.</p>
+    <div class="form-footer"><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary">Start ${project.autonomy} mission</button></div>
+  </form>`;
 }

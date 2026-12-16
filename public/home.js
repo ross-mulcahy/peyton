@@ -1,3 +1,5 @@
+import { missionForm } from './autonomy.js';
+import { projectDelivery, dependencyActions } from './project-delivery.js';
 import { html } from './html.js';
 import { delivery, consequence } from './delivery.js';
 import { pageHeading } from './workspace-views.js';
@@ -13,6 +15,9 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
   const marker = () => 'peyton-briefing-' + state.workspace;
   const first = new Date(Date.now() - 86400000).toISOString();
   let renderedAt;
+  function compact(items, render, label) {
+    return html`${items.slice(0, 2).map(render)}${items.length > 2 && html`<details><summary>${items.length - 2} more ${items.length === 3 ? label.slice(0, -1) : label}</summary>${items.slice(2).map(render)}</details>`}`;
+  }
   function view() {
     renderedAt = new Date().toISOString();
     const since = localStorage.getItem(marker()) || first;
@@ -36,7 +41,12 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       blocked,
       queued,
       needs
-    }) => html`<article class="panel home-card">
+    }) => {
+      const first = dependencyActions(
+        [...byId.values()].filter(t => t.projectId === project.id),
+        project
+      )[0];
+      return html`<article class="panel home-card">
       <div class="toolbar"><h3>${project.name}</h3><span class="badge neutral">${project.autonomy ?? 'L1'}</span></div>
       ${
         total
@@ -45,8 +55,9 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
           : html`<p>No tickets scoped yet.</p>`
       }
       <p>${active ? html`<strong>Running</strong> · ${active.phaseName} · ${byId.get(active.ticketId)?.title || active.type}` : data.queueSettings?.paused ? 'Dispatch paused' : queued.length ? html`Queued · ${queued[0].ticket.title}` : total && accepted === total ? 'All current tickets accepted' : 'No worker running'}</p>
-      ${blocked.map(({ ticket, step }) => html`<p><button class="text-button" data-action="ticket" data-id="${ticket.id}">Blocked on Peyton · ${ticket.title}</button> ${step.next}</p>`)}
-      ${project.autonomy === 'L3' && mission && html`<p class="hint">Autopilot ${mission.status} · ${mission.stopReason || 'Limits of ' + mission.limits.maxMinutes + ' min and ' + mission.limits.maxTokens.toLocaleString() + ' tokens'}</p>`}
+      ${first && html`<p class="dependency-tip">Unblock first · <button class="text-button" data-action="delivery" data-id="${project.id}">${first.roots.map(t => t.title).join(' + ')}</button> · ${first.affected.length} downstream</p>`}
+      ${blocked.length > 0 && html`<details><summary>${blocked.length} technical ${blocked.length === 1 ? 'blocker' : 'blockers'}</summary>${blocked.map(({ ticket, step }) => html`<p><button class="text-button" data-action="ticket" data-id="${ticket.id}">${ticket.title}</button> ${step.next}</p>`)}</details>`}
+      ${['L3', 'L4'].includes(project.autonomy) && mission && html`<p class="hint">Autopilot ${mission.status} · ${(mission.stopKind === 'waiting' ? mission.waiting.length + ' waiting' : mission.stopReason?.slice(0, 160)) || 'Limits of ' + mission.limits.maxMinutes + ' min and ' + mission.limits.maxTokens.toLocaleString() + ' tokens'}</p>`}
       ${held > 0 && html`<p>${held} ${held === 1 ? 'entry is' : 'entries are'} held by the same autopilot stop. Review the project before restarting.</p>`}
       ${resumed > 0 && html`<p class="hint">Routine decisions handled automatically · ${resumed} all time</p>`}
       ${project.context?.goals && html`<details><summary>Agreed goals</summary><p class="prewrap">${project.context.goals}</p></details>`}
@@ -60,8 +71,9 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
           return html`<p>${t.title} · ${receipt ? date(receipt.at) + ' · ' + receipt.message : 'Unchecked'}</p>`;
         })}${action('integrate', project.id, 'Check ready copies')}</details>`
       }
-      <div class="actions">${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
-    return html`<div class="delivery-home">${pageHeading('Home', 'Since ' + date(since) + ' · ' + workspace, action('caught-up', workspace, 'Mark caught up'))}
+      <div class="actions">${action('delivery', project.id, 'Delivery review')}${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
+    };
+    return html`<div class="delivery-home">${pageHeading('Home', 'Since ' + date(since), action('caught-up', workspace, 'Mark caught up'))}
       <section class="briefing"><h2>While you were away</h2>
       <div class="home-metrics">${[
         [events.length, events.length === 1 ? 'Milestone' : 'Milestones'],
@@ -69,36 +81,64 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         [reviews.length, 'In review'],
         [runs.filter(r => r.status === 'running').length, 'Running']
       ].map(([n, label]) => html`<div><strong>${n}</strong> ${label}</div>`)}</div>
-      ${events.slice(0, 3).map(activity)}${events.length > 3 && html`<details><summary>${events.length - 3} more milestones</summary>${events.slice(3).map(activity)}</details>`}
+      ${events.slice(0, 1).map(activity)}${events.length > 1 && html`<details><summary>${events.length - 1} more ${events.length === 2 ? 'milestone' : 'milestones'}</summary>${events.slice(1).map(activity)}</details>`}
       ${!events.length && html`<p>No new completed work or checks recorded.</p>`}</section>
       <div class="home-columns">
       <section class="panel"><h2>Decisions for you</h2>${!decisions.length && html`<p>No decisions pending.</p>`}
-      ${decisions.map(({ ticket, step }) => html`<article class="home-item"><p class="hint">${projectName(ticket.projectId)} · ${step.unblocks.length} ${step.unblocks.length === 1 ? 'downstream ticket' : 'downstream tickets'}</p><h3>${ticket.title}</h3><p>${ticket.questions.find(q => !q.answer)?.question || step.next}</p><p class="hint">${consequence(ticket, step, data)}</p>${action('ticket', ticket.id, step.action.label)}</article>`)}</section>
-      <section class="panel"><h2>Ready to inspect</h2>${!reviews.length && html`<p>No tickets in Review.</p>`}
-      ${reviews.map(ticket => {
-        const latest = runs.findLast(
-          r => r.ticketId === ticket.id && r.revision === ticket.revision && r.type === 'execute' && r.result?.summary
-        );
-        const check = runs.findLast(
-          r => r.ticketId === ticket.id && r.revision === ticket.revision && r.type === 'verification'
-        );
-        const site =
-          check?.status === 'succeeded' &&
-          check.report?.passed &&
-          check.context?.project?.testProfile?.browser?.webRoot;
-        const shots = checkScreenshotGroups(ticket, runs).groups.some(g => g.scope === 'ticket');
-        const dependants = [...byId.values()].filter(t => t.status !== 'done' && t.dependencies?.includes(ticket.id));
-        return html`<article class="home-item"><p class="hint">${projectName(ticket.projectId)} · Revision ${ticket.revision}</p><h3>${ticket.title}</h3><p>${latest?.result.summary.slice(0, 180) || ticket.acceptance?.slice(0, 180)}</p>
+      ${compact(decisions, ({ ticket, step }) => html`<article class="home-item"><p class="hint">${projectName(ticket.projectId)} · ${step.unblocks.length ? step.unblocks.length + ' downstream' : 'Decision'}</p><h3>${ticket.title}</h3><p>${ticket.questions.find(q => !q.answer)?.question || step.next}</p><p class="hint">${consequence(ticket, step, data)}</p>${action('ticket', ticket.id, step.action.label)}</article>`, 'decisions')}</section>
+      <section class="panel"><h2>Try & review</h2>${!reviews.length && html`<p>No tickets in Review.</p>`}
+      ${compact(
+        reviews,
+        ticket => {
+          const latest = runs.findLast(
+            r => r.ticketId === ticket.id && r.revision === ticket.revision && r.type === 'execute' && r.result?.summary
+          );
+          const check = runs.findLast(
+            r => r.ticketId === ticket.id && r.revision === ticket.revision && r.type === 'verification'
+          );
+          const site =
+            check?.status === 'succeeded' &&
+            check.report?.passed &&
+            check.context?.project?.testProfile?.browser?.webRoot;
+          const shots = checkScreenshotGroups(ticket, runs).groups.some(g => g.scope === 'ticket');
+          const dependants = [...byId.values()].filter(t => t.status !== 'done' && t.dependencies?.includes(ticket.id));
+          return html`<article class="home-item"><p class="hint">${projectName(ticket.projectId)} · Revision ${ticket.revision}</p><h3>${ticket.title}</h3><p>${latest?.result.summary.slice(0, 180) || ticket.acceptance?.slice(0, 180)}</p>
         <p class="hint">${site ? 'Static preview available if files still match.' : shots ? 'Ticket-specific check screens saved.' : check?.report?.passed && check.status === 'succeeded' ? 'Passing check saved. Review verifies freshness.' : 'Review evidence and deliverables.'}</p>
         ${dependants.length > 0 && html`<p class="hint">After acceptance Peyton rechecks prerequisites for ${dependants.map(t => t.title).join(', ')}.</p>`}
         ${action('review', ticket.id, site ? 'Preview & review' : shots ? 'Inspect screens & review' : 'Review deliverables')}</article>`;
-      })}</section></div>
+        },
+        'reviews'
+      )}</section></div>
       <div class="toolbar"><h2>Project progress</h2>${action('new-project', '', 'New project')}</div>
-      <p class="hint">Counts reflect current tickets. Review the goals for work outside the ticket list.</p>
+
       <div class="home-columns">${progress.map(card)}</div>
       <p class="hint">Space API spend including estimates and reservations · $${(data.aiUsage?.[workspace]?.total?.apiUsd ?? 0).toFixed(2)} all time</p></div>`;
   }
   async function handle(action, key) {
+    if (['delivery', 'check-delivery', 'mission'].includes(action)) {
+      const project = state.data.projects.find(p => p.id === key && p.workspace === state.workspace);
+      if (!project) throw Error('Project no longer available.');
+      if (action === 'check-delivery') {
+        notify('Checking a clean snapshot of the project…');
+        try {
+          await api('/api/projects/' + key + '/delivery', {});
+        } finally {
+          await refresh();
+          if (modal.open && state.dialog.kind === 'delivery' && state.dialog.key === key) await handle('delivery', key);
+        }
+        notify('Project checks passed.');
+      } else if (action === 'mission')
+        openDialog('mission', key, 'Review mission', String(missionForm(project, state.data)), project.name);
+      else
+        openDialog(
+          'delivery',
+          key,
+          'Delivery review',
+          String(projectDelivery(project, state.data, date)),
+          project.name
+        );
+      return true;
+    }
     if (action === 'integrate') {
       const ticketIds = state.data.tickets
         .filter(
@@ -136,6 +176,18 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     return true;
   }
   async function submit(form, values, dialog) {
+    if (form.dataset.home === 'mission') {
+      await api('/api/projects/' + dialog.key + '/autopilot', {
+        action: 'start',
+        maxMinutes: Number(values.maxMinutes),
+        maxTokens: Number(values.maxTokens),
+        plan: JSON.parse(values.plan)
+      });
+      if (state.dialog?.key === dialog.key && state.dialog.kind === 'mission') modal.close();
+      await refresh();
+      notify('Mission started.');
+      return true;
+    }
     if (!['routine', 'remember'].includes(form.dataset.home)) return false;
     const remember = form.dataset.home === 'remember';
     await api(

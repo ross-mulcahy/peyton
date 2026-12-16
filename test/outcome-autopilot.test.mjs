@@ -1,0 +1,283 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../server.mjs';
+import { createWorkspace } from '../lib/ticket-workspace.mjs';
+import { planSignature } from '../lib/queue.mjs';
+import { recoveryAllowed, outcomeScope } from '../lib/mission-budget.mjs';
+import { repairableTicket } from '../lib/outcome-autopilot.mjs';
+import { suspendRestoredAuthority } from '../lib/backups.mjs';
+import { dependencyActions, autonomyMetrics, projectDelivery } from '../public/project-delivery.js';
+
+const project = {
+  id: 'p',
+  workspace: 'work',
+  autonomy: 'L4',
+  path: '/p',
+  isolation: 'ticket',
+  folderAccess: { mode: 'read-write', path: '/p' }
+};
+const ticket = {
+  id: 'a',
+  title: 'A',
+  projectId: 'p',
+  workspace: 'work',
+  status: 'ready',
+  revision: 1,
+  phases: [{ id: 'b', name: 'Build', status: 'pending' }],
+  questions: [],
+  workCopy: { status: 'active', folder: '/p', path: '/copy' }
+};
+const job = {
+  id: 'j',
+  ticketId: 'a',
+  projectId: 'p',
+  mode: 'continue',
+  status: 'paused',
+  activeRunId: 'r',
+  waitingOn: 'failure',
+  accessMode: 'inherit',
+  signature: planSignature(ticket, project)
+};
+const run = {
+  id: 'r',
+  ticketId: 'a',
+  projectId: 'p',
+  phaseId: 'b',
+  queueId: 'j',
+  revision: 1,
+  allowEdits: true,
+  type: 'execute',
+  status: 'failed',
+  failureKind: 'risk_probe',
+  startedAt: '2026-03-02',
+  endedAt: '2026-03-03',
+  context: { project: { path: '/copy', projectFolder: '/p' }, ticket }
+};
+const state = { level: 'L4', ticketIds: ['a'], startedAt: '2026-03-01', repairs: [] };
+test('AU-16: one repair requires current evidence, a matching isolated copy and inherited access', () => {
+  assert.equal(repairableTicket(state, project, ticket, job, [run]).index, 0);
+  for (const patch of [
+    { failureKind: 'unknown' },
+    { postBuild: {} },
+    { queueId: 'other' },
+    { startedAt: '2025' },
+    { allowEdits: false },
+    { status: 'cancelled' },
+    { revision: 2 },
+    { context: {} }
+  ])
+    assert.equal(repairableTicket(state, project, ticket, job, [{ ...run, ...patch }]), null);
+  for (const patch of [
+    { mode: 'one' },
+    { manualPause: true },
+    { pauseRequested: true },
+    { signature: 'stale' },
+    { accessMode: 'read-only' }
+  ])
+    assert.equal(repairableTicket(state, project, ticket, { ...job, ...patch }, [run]), null);
+  for (const patch of [
+    { questions: [{ question: 'Need input' }] },
+    { condition: 'workflow_loop' },
+    { liveConfirmation: {} },
+    { executionBlocker: {} },
+    { phases: [{ ...ticket.phases[0], checkFailures: 3 }] }
+  ])
+    assert.equal(repairableTicket(state, project, { ...ticket, ...patch }, job, [run]), null);
+  assert.equal(repairableTicket({ ...state, repairs: [{ ticketId: 'a' }] }, project, ticket, job, [run]), null);
+  assert.equal(repairableTicket({ ...state, level: 'L3' }, project, ticket, job, [run]), null);
+  const restored = { ...project, path: '', folderAccess: null };
+  suspendRestoredAuthority(restored, new Date().toISOString());
+  assert.equal(restored.autonomy, 'L1');
+});
+
+test('DL-06: dependency sets deduplicate diamonds, skip cycles and respect verification', () => {
+  const dep = (id, ...dependencies) => ({ ...ticket, id, dependencies });
+  const groups = dependencyActions(
+    [
+      ticket,
+      dep('b', 'a'),
+      dep('c', 'a'),
+      dep('d', 'b', 'c'),
+      dep('e'),
+      dep('f', 'a', 'e'),
+      dep('x', 'x'),
+      dep('y', 'missing')
+    ],
+    project
+  );
+  assert.deepEqual(
+    groups.map(g => [g.roots.map(t => t.id), g.affected.map(t => t.id)]),
+    [
+      [['a'], ['b', 'c', 'd']],
+      [['a', 'e'], ['f']]
+    ]
+  );
+  const verified = { ...ticket, verified: { revision: 1 }, status: 'review', phases: [{ status: 'completed' }] };
+  assert.equal(dependencyActions([verified, dep('b', 'a')], project).length, 0);
+  assert.equal(dependencyActions([verified, { ...dep('b', 'a'), status: 'review' }], project).length, 1);
+});
+
+test('DL-07: intervention measurement distinguishes missing data, rejected claims and phase recovery', () => {
+  const tickets = [
+    {
+      ...ticket,
+      title: '<unsafe>',
+      reviews: [
+        { at: '2026-01-03', decision: 'accept' },
+        { at: '2026-01-02', decision: 'request_changes' }
+      ],
+      questions: [{ question: 'How?' }, { question: ' how? ' }]
+    }
+  ];
+  const runs = [
+    { ...run, claimCheck: { passed: false }, rejectedResult: { outcome: 'completed' } },
+    { ...run, startedAt: '2026-03-04', status: 'succeeded', result: { outcome: 'completed' } }
+  ];
+  assert.deepEqual(autonomyMetrics(tickets, runs), {
+    first: 0,
+    reviewed: 1,
+    repeats: 1,
+    failures: 1,
+    recovered: 1,
+    rejected: 1,
+    readOnlyChanges: 0,
+    permissions: 0
+  });
+  const html = String(projectDelivery(project, { projects: [project], tickets, runs: [], queue: [] }, String));
+  assert.match(html, /No observations/);
+  assert.match(html, /&lt;unsafe&gt;/);
+  assert.doesNotMatch(html, /<unsafe>/);
+});
+
+test('DL-08: L4 checks candidate and project independently once, never applies or accepts files', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-l4-')));
+  const path = join(dir, 'project'),
+    dataDir = join(dir, 'workspace');
+  await mkdir(path);
+  await writeFile(join(path, 'a'), 'original');
+  const calls = [];
+  let reject = false;
+  const app = createApp({
+    dataDir,
+    workers: {
+      codex: async () => {
+        throw Error('Synthetic stop');
+      }
+    },
+    checkCodex: async () => ({ available: false }),
+    connectionOptions: { env: {} },
+    getModels: async () => [],
+    verificationOptions: {
+      commandImpl: async (_, { root }) => {
+        calls.push(await readFile(join(root, 'a'), 'utf8'));
+        if (reject && calls.at(-1) === 'candidate')
+          return { passed: false, log: 'AssertionError: expected a compatible value', exitCode: 1 };
+        return { passed: true, log: '1 test', exitCode: 0 };
+      }
+    }
+  });
+  t.after(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + app.server.address().port;
+  const { csrf } = await (await fetch(url + '/api/state')).json();
+  const post = async (route, body) => {
+    const res = await fetch(url + '/api/' + route, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Peyton-Token': csrf },
+      body: JSON.stringify(body)
+    });
+    const value = await res.json();
+    assert.equal(res.status, 200, value.error);
+    return value;
+  };
+  const p = await post('projects', {
+    name: 'Isolated',
+    workspace: 'work',
+    path,
+    isolation: 'ticket',
+    integration: true,
+    autonomy: 'L4',
+    folderAccess: 'read-write',
+    testProfile: { version: 1, sources: ['a'], commands: [{ name: 'Compatibility', kind: 'test', argv: ['test'] }] }
+  });
+  const item = app.store.newTicket(p, { title: 'First' });
+  const copy = await createWorkspace({ folder: path, dataDir, projectId: p.id, ticketId: item.id });
+  await writeFile(join(copy.path, 'a'), 'candidate');
+  app.store.put('tickets', {
+    ...item,
+    status: 'review',
+    phases: item.phases.map(p => ({ ...p, status: 'completed' })),
+    workCopy: { ...copy, status: 'active', folder: path }
+  });
+  await post('projects/' + p.id + '/autopilot', { action: 'start' });
+  const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
+  for (let i = 0; i < 300 && mission().status === 'running'; i++) await new Promise(r => setTimeout(r, 15));
+  assert.equal(mission().status, 'finished', JSON.stringify(mission().checks));
+  assert.deepEqual(calls, ['candidate', 'original']);
+  assert.equal(app.store.get('tickets', item.id).status, 'review');
+  assert.equal(await readFile(join(path, 'a'), 'utf8'), 'original');
+  assert.equal(app.store.get('local_settings', 'delivery:' + p.id).passed, true);
+  assert.equal((await post('projects/' + p.id + '/delivery', {})).passed, true);
+  assert.equal(calls.length, 3);
+  const review = app.store.get('tickets', item.id);
+  const completed = {
+    ...job,
+    id: 'old-job',
+    projectId: p.id,
+    ticketId: item.id,
+    status: 'completed',
+    signature: planSignature(review, p)
+  };
+  app.store.put('queue', completed);
+  app.store.put('runs', {
+    ...run,
+    id: 'previous',
+    ticketId: item.id,
+    projectId: p.id,
+    phaseId: review.phases[0].id,
+    queueId: completed.id,
+    status: 'succeeded',
+    context: { project: { ...p, path: copy.path, projectFolder: path }, ticket: review },
+    result: { outcome: 'completed' }
+  });
+  reject = true;
+  await post('projects/' + p.id + '/autopilot', { action: 'start' });
+  for (let i = 0; i < 300 && !mission().repairs.length && mission().status === 'running'; i++)
+    await new Promise(r => setTimeout(r, 15));
+  assert.equal(mission().repairs.length, 1, JSON.stringify(mission().checks));
+  const repaired = app.store.get('tickets', item.id);
+  assert.equal(repaired.phases[0].status, 'pending');
+  assert.match(repaired.notes.at(-1).text, /Compatibility/);
+  const repairJob = app.store.get('queue', mission().repairs[0].jobId);
+  assert.equal(repairJob.accessMode, 'inherit');
+  assert.equal(repairJob.approval, null);
+  assert.equal(await readFile(join(path, 'a'), 'utf8'), 'original');
+});
+
+test('AU-15: background recovery honours the current scope, explicit stops, time and spend limits', () => {
+  const mission = {
+    ...state,
+    startedAt: new Date().toISOString(),
+    scope: outcomeScope(project),
+    status: 'stopped',
+    stopKind: 'waiting',
+    waiting: [{ ticketId: ticket.id }],
+    limits: { maxMinutes: 1, maxTokens: 1000 }
+  };
+  const allowed = (patch = {}, p = project, runs = []) => recoveryAllowed({ ...mission, ...patch }, p, ticket.id, runs);
+  assert.equal(allowed(), true);
+  for (const patch of [{ stopKind: 'stopped' }, { waiting: [] }, { stopKind: 'failed' }, { startedAt: '2020-01-01' }])
+    assert.equal(allowed(patch), false);
+  assert.equal(allowed({}, { ...project, isolation: 'shared' }), false);
+  assert.equal(allowed({}, { ...project, autonomy: 'L3' }), false);
+  assert.equal(
+    allowed({}, project, [{ ticketId: ticket.id, startedAt: mission.startedAt, usage: { inputTokens: 1000 } }]),
+    false
+  );
+});

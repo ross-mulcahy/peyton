@@ -44,6 +44,14 @@ export function nextStep(ticket, data) {
     owner = ownerKind(summary.owner),
     action = primaryAction(ticket, data),
     unblocks = ticket.status === 'done' ? [] : unblockedBy(ticket, data.tickets ?? []);
+  const job = action.key === 'queue' && data.queue?.find(j => j.ticketId === ticket.id && j.status === 'paused');
+  const held = Boolean(
+    job?.autopilotPaused &&
+    !job.manualPause &&
+    !job.waitingOn &&
+    job.reason?.startsWith('Project autopilot stopped.') &&
+    data.autopilot?.some(m => m.projectId === ticket.projectId && m.status === 'stopped')
+  );
   const notStarted = owner === 'you' && /^Not started/.test(summary.headline);
   const peytonStatus = summary.running
     ? 'Peyton is working'
@@ -52,8 +60,9 @@ export function nextStep(ticket, data) {
       : summary.activity === 'queued'
         ? 'Queued for Peyton'
         : 'Waiting for Peyton';
-  const status =
-    ticket.status === 'done'
+  const status = held
+    ? 'Mission paused'
+    : ticket.status === 'done'
       ? 'Done'
       : owner === 'ticket'
         ? 'Waiting on another ticket'
@@ -75,7 +84,7 @@ export function nextStep(ticket, data) {
     unblocks,
     action: { key: action.key, label: action.label },
     ownerFile: pendingOwnerFile(ticket),
-    needsYou: owner === 'you' && !notStarted && ticketNeedsAttention(ticket, data)
+    needsYou: owner === 'you' && !held && !notStarted && ticketNeedsAttention(ticket, data)
   };
 }
 

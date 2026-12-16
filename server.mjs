@@ -126,7 +126,7 @@ export function createApp(
     notify: notifyUpdate
   });
   app.queue.reconcileCompleted();
-  app.autopilot = createAutopilot({ store, queue: app.queue, notify: notifyUpdate });
+  app.autopilot = createAutopilot({ app, store, queue: app.queue, notify: notifyUpdate });
   for (const run of store.all('runs').filter(run => run.status === 'interrupted')) {
     const project = store.get('projects', run.projectId);
     notifyUpdate({
@@ -144,6 +144,7 @@ export function createApp(
   app.routines = createRoutines(app);
   const server = (app.server = createHttpServer(app, createApi(app)));
   server.once('listening', () => {
+    app.autopilot.kick();
     app.routines.schedule();
     app.cloud.start();
     kickDecisionReviews();
@@ -155,7 +156,7 @@ export function createApp(
     app.appChecks.manager.close();
     app.changes.close();
     app.queue.close();
-    app.autopilot.close();
+    await app.autopilot.close();
     for (const controller of active.values()) controller.abort('Peyton is shutting down');
     await new Promise(resolve => server.close(resolve));
     const deadline = Date.now() + 5000;

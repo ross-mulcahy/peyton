@@ -151,7 +151,7 @@ export function primaryAction(ticket, data) {
       label: 'View verification blocker',
       message: 'Blocked on Peyton: ' + ticket.executionBlocker.reason
     };
-  const autopilot = ['L2', 'L3'].includes(data.projects?.find(p => p.id === ticket.projectId)?.autonomy);
+  const autopilot = ['L2', 'L3', 'L4'].includes(data.projects?.find(p => p.id === ticket.projectId)?.autonomy);
   if (
     ticket.dependencies?.some(id => {
       const other = data.tickets.find(t => t.id === id);

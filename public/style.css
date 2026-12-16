@@ -2390,3 +2390,126 @@
   stroke-width: 1;
   pointer-events: none;
 }
+
+.delivery-home {
+  padding-bottom: 3rem;
+}
+.delivery-home .page-heading {
+  margin-bottom: 14px;
+}
+.briefing {
+  padding: 16px 22px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 18px;
+  align-items: center;
+}
+.briefing .home-metrics {
+  margin: 0;
+  justify-content: flex-end;
+  gap: 6px 24px;
+}
+.briefing .home-metrics strong {
+  font-size: 1.18rem;
+}
+.briefing > :is(article, details, p) {
+  grid-column: 1/-1;
+}
+.briefing .home-row {
+  padding: 10px 0 0;
+}
+.briefing .home-row div {
+  min-width: 0;
+}
+.briefing .home-row div > p:last-child {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.delivery-home details > summary {
+  padding: 5px 0;
+  cursor: pointer;
+}
+.delivery-home .home-columns {
+  align-items: start;
+  gap: 14px;
+}
+.delivery-home .home-card .actions {
+  margin-top: 14px;
+}
+.home-item:last-child {
+  padding-bottom: 0;
+}
+.delivery-home .home-item .button,
+.delivery-home .home-card .actions .button:first-child {
+  color: var(--green);
+  background: var(--soft-green);
+  border-color: transparent;
+  font-weight: 600;
+}
+.delivery-home .home-item .button:hover,
+.delivery-home .home-card .actions .button:first-child:hover {
+  background: var(--green);
+  color: white;
+}
+.home-card .dependency-tip {
+  margin-top: 8px;
+}
+.delivery-report {
+  overflow-wrap: anywhere;
+}
+.delivery-report section + section {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.delivery-report p,
+.delivery-report details,
+.delivery-report section > button,
+[data-home='mission'] > * + * {
+  margin-top: 10px;
+}
+.delivery-report dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.delivery-report dd {
+  font-weight: 600;
+  white-space: nowrap;
+  margin: 0;
+}
+.mission-limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.mission-limits input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+@media (max-width: 1000px) {
+  .briefing {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .briefing .home-metrics {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 600px) {
+  .home-row,
+  .delivery-report dl > div {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .briefing .home-metrics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+}

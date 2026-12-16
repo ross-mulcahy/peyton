@@ -25,9 +25,10 @@ test('autonomy levels default to L1 and reject unknown levels', () => {
   assert.equal(autonomyLevel({ autonomy: 'L0' }), 'L0');
   assert.equal(validateAutonomy(undefined), 'L1');
   assert.equal(validateAutonomy('L0'), 'L0');
-  assert.throws(() => validateAutonomy('L9'), /L0 to L3/);
+  assert.throws(() => validateAutonomy('L9'), /L0 to L4/);
   assert.equal(validateAutonomy('L2'), 'L2');
   assert.equal(validateAutonomy('L3'), 'L3');
+  assert.equal(validateAutonomy('L4'), 'L4');
   assert.equal(queueMode({ autonomy: 'L0' }, 'continue'), 'one');
   assert.equal(queueMode({ autonomy: 'L1' }, 'one'), 'one');
   assert.equal(queueMode({}, undefined), 'continue');
@@ -260,4 +261,57 @@ test('AU-13: accepting a prerequisite preserves a manual pause on the waiting ti
     after.runs.some(r => r.ticketId === child.id),
     false
   );
+});
+
+test('AU-14: L4 waits for a successful replacement phase then releases the original mission, once', async t => {
+  let failed = false;
+  const { request, until } = await fixture(t, () => {
+    if (!failed) {
+      failed = true;
+      throw Error('Shared tool unavailable');
+    }
+    return result;
+  });
+  const project = (await request('/api/projects', { name: 'Repair', workspace: 'personal', autonomy: 'L4' })).data;
+  for (const title of ['First', 'Other']) await request('/api/tickets', { ...twoPhases(project.id), title });
+  const route = '/api/projects/' + project.id + '/autopilot';
+  assert.equal((await request(route, { action: 'start', plan: ['stale'] })).status, 409);
+  const started = await request(route, { action: 'start', maxMinutes: 20, maxTokens: 40000 });
+  assert.equal(started.status, 200);
+  const stopped = await until(s => s.autopilot[0]?.stopKind === 'failed');
+  assert.equal(stopped.runs.length, 1);
+  assert.equal(stopped.queue.filter(j => j.autopilotPaused).length, 1);
+  const job = stopped.queue.find(j => j.waitingOn === 'failure');
+  assert.equal((await request('/api/queue/' + job.id + '/resume', {})).status, 200);
+  const end = await until(s => s.autopilot[0]?.status === 'finished');
+  const mission = end.autopilot[0];
+  assert.equal(mission.runId, started.data.runId);
+  assert.deepEqual(mission.limits, { maxMinutes: 20, maxTokens: 40000 });
+  assert.equal(mission.recoveries.length, 1);
+  assert.equal(end.tickets.filter(t => t.status === 'review').length, 2);
+  assert.equal(end.controls[0].resume, 1);
+  assert.equal(end.controls[0].mission, 1);
+});
+
+test('AU-14: owner disarms recovery and a later successful phase cannot restart held work', async t => {
+  let failed = false;
+  const { request, until } = await fixture(t, () => {
+    if (!failed) {
+      failed = true;
+      throw Error('Shared tool unavailable');
+    }
+    return result;
+  });
+  const project = (await request('/api/projects', { name: 'Hold', workspace: 'personal', autonomy: 'L4' })).data;
+  for (const title of ['First', 'Other']) await request('/api/tickets', { ...twoPhases(project.id), title });
+  const route = '/api/projects/' + project.id + '/autopilot';
+  await request(route, { action: 'start' });
+  const stopped = await until(s => s.autopilot[0]?.stopKind === 'failed');
+  assert.equal((await request(route, { action: 'disarm' })).status, 200);
+  const job = stopped.queue.find(j => j.waitingOn === 'failure');
+  await request('/api/queue/' + job.id + '/resume', {});
+  const end = await until(s => s.queue.find(j => j.id === job.id).status === 'completed');
+  assert.equal(end.autopilot[0].stopKind, 'stopped');
+  assert.equal(end.queue.find(j => j.id !== job.id).status, 'paused');
+  assert.equal(end.autopilot[0].recoveries.length, 0);
 });

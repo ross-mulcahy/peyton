@@ -521,3 +521,12 @@ For a project with Separate working copies, select **Require integration checks*
 In **Review deliverables**, compare matching ticket-specific screenshots and select a point to insert a location in review feedback. Add the requested change before submitting. For a static website include index.html and its assets under the profile's webRoot in sources or targets, run browser verification, then use **Open static preview**. Use synthetic input. The fresh Chrome window has no live services or mock responses and closes after ten minutes. Native app checks provide saved screens and reports.
 
 An L3 project stopped solely while waiting can resume when your acceptance unblocks a dependent ticket. This uses the original time and token limits. Project stops, manual pauses and spending gates remain in force.
+
+### L4 · Outcome autopilot
+
+1. Set the project brief, goals, constraints and access in **Project context & plan**. Choose **L4 · Outcome autopilot**. Choose separate copies for isolated repairs. Enable integration only if your tests can run on a clean copy without installed dependencies or credentials.
+2. Use **Scope with Peyton** to prepare a plan, then review and import it, or use the existing tickets. L4 waits for **Start autopilot** on the project board. Check the ticket list and limits before starting. Time includes waiting and limits apply between runs. Paid approvals and spending controls still apply.
+3. On **Home**, open the highest-impact prerequisite set or answer a decision. Peyton can continue independent work and retry one eligible local problem per ticket. A shared failure stops the mission. After you resolve it and the same phase succeeds on the same plan, the original mission can continue within its remaining limits. Choose **Disable auto-resume** to keep it stopped. A new mission gives a fresh allowance.
+4. Open **Delivery review** from Home or the project board. Inspect remaining work, individual copies and the dated project build check. A passing copy is still separate until you accept it. After acceptance, use **Check project build** for an updated result. This requires an enabled project-wide integration profile. Review live behavior and sign off yourself.
+
+The autonomy section counts manual controls from this release and summarizes saved runs and ticket reviews. A later successful run can include your help. A file-change event in a read-only run is a reason to investigate. This report cannot establish that all actions were authorised.
