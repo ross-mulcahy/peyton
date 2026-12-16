@@ -705,7 +705,8 @@ test(
             id: slot.id,
             code:
               slot.linkedFunction?.sections[0] === slot.id
-                ? '        let text = "small bold"\n        let message = title + text\n        self.save(message, ' +
+                ? '        let ready = true\n        guard ready else { return }\n        let title = "title"\n' +
+                  '        let text = "small bold"\n        let message = title + text\n        self.save(message, ' +
                   (label === 'comment' ? 'to' : label) +
                   ': "small.png")\n'
                 : label === 'comment'
@@ -717,6 +718,8 @@ test(
       const r = await f.propose();
       assert.equal(r.functions?.[0].name, 'save', r.message);
       assert.equal(f.calls[0].slots.length, 2);
+      assert.equal(f.calls[0].slots[0].wholeFunction.name, 'render');
+      if (label !== 'to') assert.match(r.message, /Swift helper/);
       assert.equal(r.status, label === 'to' ? 'draft' : 'blocked', r.message);
       if (r.draft) {
         assert.ok((await checkGroup(f.app, f.project, f.tickets, undefined, r)).passed);
@@ -862,5 +865,150 @@ test(
       assert.ok(result.passed, result.message);
       assert.match(f.seen[0], /data\.text\.contains/);
     }
+  }
+);
+
+const wholeSource = (n, extra = '') => `def invoice(x):
+    before = x + ${n}
+    assert x >= 0
+    rounded = round(before)
+    after = rounded * ${n}
+    return after
+
+def other():
+    return 17
+${extra}`;
+const combined = '    subtotal = x + 2 + 3\n    assert x >= 0\n    after = round(subtotal) * 2 * 3\n    return after\n';
+
+test('AU-34 two disputes share one bounded Python body, including a refactor between them', async t => {
+  const f = await functionFixture(t, 'cost.py', wholeSource(1), [wholeSource(2), wholeSource(3)], file => {
+    const [slot] = file.slots;
+    return { status: 'proposed', edits: [{ id: slot.id, code: combined }] };
+  });
+  const result = await f.propose();
+  assert.equal(result.status, 'draft', result.message);
+  assert.deepEqual(result.bodies, [{ path: 'cost.py', name: 'invoice', sections: 2 }]);
+  assert.equal(result.replacements, 1);
+  assert.equal(result.calls, 1);
+  assert.equal(f.calls[0].slots.length, 1);
+  const slot = f.calls[0].slots[0];
+  assert.ok(slot.before.endsWith('def invoice(x):\n'));
+  assert.ok(slot.after.includes('def other'));
+  assert.equal(slot.left, wholeSource(2).split('\n\n')[0].slice('def invoice(x):\n'.length) + '\n');
+  assert.equal(slot.wholeFunction.name, 'invoice');
+  assert.equal(JSON.stringify(result).includes('subtotal'), false);
+  assert.ok((await checkGroup(f.app, f.project, f.tickets, undefined, result)).passed);
+  assert.equal(f.seen[0], 'def invoice(x):\n' + combined + '\ndef other():\n    return 17\n');
+  const html = String(
+    evidencePanel({ tickets: f.tickets, autopilot: [{ projectId: 'p', conflictRepair: result }] }, f.project, x => x)
+  );
+  assert.match(html, /Whole functions · invoice/);
+  await writeFile(join(f.tickets[1].workCopy.path, 'cost.py'), wholeSource(3).replace('round(before)', 'before'));
+  assert.equal((await checkGroup(f.app, f.project, f.tickets, undefined, result)).passed, false);
+  assert.equal(f.seen.length, 1);
+});
+test('AU-34 rejects Python dedents, new declarations, lost checks and unmodified sides', async t => {
+  for (const code of [
+    combined + 'side_effect = True\n',
+    combined + '    def injected(): pass\n',
+    combined.replace('    assert x >= 0\n', ''),
+    null
+  ]) {
+    const f = await functionFixture(t, 'cost.py', wholeSource(1), [wholeSource(2), wholeSource(3)], file => ({
+      status: 'proposed',
+      edits: file.slots.map(slot => ({ id: slot.id, code: code ?? slot.left }))
+    }));
+    const r = await f.propose();
+    assert.equal(r.status, 'blocked', r.message);
+    assert.equal(r.replacements, 1);
+    assert.equal(r.draft, undefined);
+    assert.deepEqual(f.seen, []);
+  }
+});
+
+test(
+  'AU-34 Swift keeps the parsed closing brace and neighbouring methods outside the proposal',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const swift = n => `struct Money {
+    func total(_ x: Int) -> Int {
+        let start = x + ${n}
+        guard x > 0 else { return 0 }
+        let base = start * 10
+        let result = base + ${n}
+        return result
+    }
+    func other() -> Int {
+        return 17
+    }
+}
+`;
+    const replacement =
+      '        let start = x + 5\n        guard x > 0 else { return 0 }\n        let result = start * 10 + 5\n        return result\n';
+    for (const inject of [false, true]) {
+      const f = await functionFixture(t, 'Money.swift', swift(1), [swift(2), swift(3)], file => ({
+        status: 'proposed',
+        edits: file.slots.map(slot => ({
+          id: slot.id,
+          code: replacement + (inject ? '    }\n    var unexpected: Int {\n        return 1\n' : '')
+        }))
+      }));
+      const r = await f.propose();
+      assert.equal(r.replacements, 1, r.message);
+      assert.equal(r.status, inject ? 'blocked' : 'draft', r.message);
+      if (inject) assert.match(r.message, /boundary/);
+      else {
+        assert.ok((await checkGroup(f.app, f.project, f.tickets, undefined, r)).passed);
+        assert.ok(f.seen[0].includes(replacement + '    }\n    func other'));
+      }
+    }
+  }
+);
+
+test('AU-34 oversized or decorated bodies keep the original narrow disputes', async t => {
+  for (const transform of [
+    source => '@logged\n' + source,
+    source => source.replace('    before =', '    # ' + 'a'.repeat(8300) + '\n    before =')
+  ]) {
+    const source = n => transform(wholeSource(n));
+    const f = await functionFixture(t, 'cost.py', source(1), [source(2), source(3)], () => ({
+      status: 'blocked',
+      edits: []
+    }));
+    const r = await f.propose();
+    assert.equal(r.bodies, undefined);
+    assert.equal(f.calls[0].slots.length, 2);
+    assert.ok(f.calls[0].slots.every(s => !s.wholeFunction && s.before.length <= 800));
+  }
+});
+test(
+  'AU-34 combined Python body passes the configured macOS sandbox tests on a disposable copy',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await functionFixture(t, 'cost.py', wholeSource(1), [wholeSource(2), wholeSource(3)], file => ({
+      status: 'proposed',
+      edits: [{ id: file.slots[0].id, code: combined }]
+    }));
+    delete f.app.verificationOptions.commandImpl;
+    await writeFile(
+      join(f.project.path, 'checks.py'),
+      [
+        'import runpy, unittest',
+        "cost = runpy.run_path('cost.py')",
+        'class Combined(unittest.TestCase):',
+        "    def test_both(self): self.assertEqual(cost['invoice'](2),42)",
+        "    def test_guard(self): self.assertRaises(AssertionError,cost['invoice'],-1)",
+        "    def test_other(self): self.assertEqual(cost['other'](),17)",
+        'unittest.main()',
+        ''
+      ].join('\n')
+    );
+    f.project.testProfile.commands[0].argv = ['/usr/bin/python3', '-I', '-B', 'checks.py'];
+    const r = await f.propose();
+    assert.equal(r.status, 'draft', r.message);
+    const result = await checkGroup(f.app, f.project, f.tickets, undefined, r);
+    assert.ok(result.passed, result.message);
+    assert.equal(result.checks[0].tests.count, 3);
+    assert.equal(await readFile(join(f.project.path, 'cost.py'), 'utf8'), wholeSource(1));
   }
 );
