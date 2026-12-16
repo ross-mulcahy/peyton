@@ -315,3 +315,122 @@ test('AU-14: owner disarms recovery and a later successful phase cannot restart 
   assert.equal(end.queue.find(j => j.id !== job.id).status, 'paused');
   assert.equal(end.autopilot[0].recoveries.length, 0);
 });
+
+test('AU-20: a prerequisite resolved during a dispatch pause wakes only the original L4 mission', async t => {
+  const { request, until, state } = await fixture(t, () => result);
+  const project = (await request('/api/projects', { name: 'Paused delivery', workspace: 'personal', autonomy: 'L4' }))
+    .data;
+  const parent = (await request('/api/tickets', twoPhases(project.id))).data;
+  const child = (
+    await request('/api/tickets', { ...twoPhases(project.id), title: 'Dependent', dependencies: [parent.id] })
+  ).data;
+  const route = '/api/projects/' + project.id + '/autopilot';
+  const preflight = await request(route, undefined, 'GET');
+  assert.equal(preflight.data.rows.find(row => row.ticketId === child.id).status, 'waiting');
+  const started = await request(route, {
+    action: 'start',
+    plan: preflight.data.plan,
+    maxMinutes: 12,
+    maxTokens: 40000
+  });
+  assert.equal(started.status, 200);
+  const waiting = await until(s => s.autopilot[0]?.stopKind === 'waiting');
+  const ready = waiting.tickets.find(t => t.id === parent.id);
+  await request('/api/queue/settings', { paused: true });
+  assert.equal(
+    (
+      await request('/api/tickets/' + parent.id + '/review', {
+        decision: 'accept',
+        revision: ready.revision,
+        expectedUpdatedAt: ready.updatedAt
+      })
+    ).status,
+    200
+  );
+  assert.equal((await state()).autopilot[0].status, 'stopped');
+  await request('/api/queue/settings', { paused: false });
+  const finished = await until(s => s.autopilot[0]?.status === 'finished');
+  assert.equal(finished.tickets.find(t => t.id === child.id).status, 'review');
+  for (const field of ['startedAt', 'runId', 'limits'])
+    assert.deepEqual(finished.autopilot[0][field], started.data[field]);
+});
+
+test('AU-20: startup dispatches a queued L4 continuation without an HTTP write and leaves interrupted work held', async t => {
+  const { createStore } = await import('../lib/store.mjs');
+  const { outcomeScope } = await import('../lib/mission-budget.mjs');
+  const { planSignature } = await import('../lib/queue.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'peyton-resume-'));
+  const disk = createStore(dir),
+    now = new Date().toISOString();
+  const project = disk.put('projects', {
+    id: 'fixture',
+    name: 'Restart',
+    workspace: 'personal',
+    autonomy: 'L4',
+    path: '',
+    createdAt: now,
+    updatedAt: now
+  });
+  const ticketIds = [];
+  for (const status of ['queued', 'running']) {
+    const item = disk.newTicket(project, { title: status });
+    const ticket = disk.put('tickets', {
+      ...item,
+      ...twoPhases(project.id),
+      title: status,
+      status: 'ready',
+      phases: [{ ...twoPhases(project.id).phases[0], id: 'build', status: 'pending' }]
+    });
+    ticketIds.push(ticket.id);
+    disk.put('queue', {
+      id: status,
+      projectId: project.id,
+      ticketId: ticket.id,
+      workspace: 'personal',
+      mode: 'continue',
+      status,
+      accessMode: 'inherit',
+      runIds: [],
+      signature: planSignature(ticket, project),
+      first: ticket.phases[0].assignment,
+      firstPhaseId: 'build',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+  const key = 'autopilot:' + project.id;
+  disk.put('local_settings', {
+    id: key,
+    projectId: project.id,
+    runId: 'original',
+    level: 'L4',
+    scope: outcomeScope(project),
+    ticketIds,
+    status: 'running',
+    startedAt: now,
+    limits: { maxMinutes: 10, maxTokens: 40000 },
+    checks: [],
+    repairs: []
+  });
+  disk.close();
+  const app = createApp({
+    dataDir: dir,
+    connectionOptions: { env: {} },
+    checkCodex: async () => ({ available: true }),
+    workers: { codex: async () => result }
+  });
+  t.after(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  for (let i = 0; i < 400 && app.store.get('local_settings', key).status === 'running'; i++)
+    await new Promise(r => setTimeout(r, 15));
+  assert.equal(app.store.get('queue', 'running').status, 'paused');
+  assert.equal(app.store.get('queue', 'queued').status, 'completed', app.store.get('queue', 'queued').reason);
+  assert.deepEqual(
+    app.store.all('runs').map(r => r.ticketId),
+    [ticketIds[0]]
+  );
+  assert.equal(app.store.get('local_settings', key).runId, 'original');
+});

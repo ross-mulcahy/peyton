@@ -68,28 +68,44 @@ export function autopilotBanner(project, data) {
   const status = running
     ? 'Running'
     : run?.status === 'finished'
-      ? `${verified} of ${report?.tickets.length ?? 0} verified · awaiting your acceptance`
+      ? run.trial
+        ? 'Local evidence saved · ticket still paused'
+        : `${verified} of ${report?.tickets.length ?? 0} verified · awaiting your acceptance`
       : run?.status === 'stopped'
         ? `Stopped · ${run.waiting?.length ?? 0} ${run.waiting?.length === 1 ? 'ticket' : 'tickets'} waiting`
         : 'Not started';
   return html`<section class="autopilot-compact" aria-labelledby="autopilot-heading"><div class="toolbar"><div><h2 id="autopilot-heading">${outcome ? 'Outcome autopilot' : 'Project autopilot'}</h2><p class="hint">${status}${running ? ' · ' + run.limits.maxMinutes + ' min · ' + run.limits.maxTokens.toLocaleString() + ' tokens' : ''}</p></div><div class="actions">${!running && ['waiting', 'failed'].includes(run?.stopKind) && html`<button class="button" type="button" data-action="autopilot-disarm" data-id="${project.id}">Disable auto-resume</button>`}${running ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>` : html`<button class="button" type="button" data-action="mission" data-id="${project.id}">${run ? 'New mission' : 'Start autopilot'}</button>`}</div></div>${run?.status === 'stopped' && html`<p>${run.stopReason?.slice(0, 160)} ${['waiting', 'failed'].includes(run.stopKind) ? 'Check the waiting tickets and auto-resume setting below.' : 'Start a new mission to continue.'}</p>`}<details><summary>Autopilot details${run?.waiting?.length ? ` · ${run.waiting.length} waiting` : ''}</summary><p class="prewrap">${run?.stopReason || (running ? `Running since ${new Date(run.startedAt).toLocaleString()}. Caps: ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens.` : 'Start runs open tickets in dependency order within a time and token cap. New permissions, spending gates and final acceptance still wait for you.')}</p>${run?.waiting?.length > 0 && html`<ul>${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}</ul>`}${report && html`<p>${report.minutes} min · ${report.tokens.toLocaleString()} tokens</p><ul>${report.tickets.map(ticket => html`<li>${ticket.title} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}</li>`)}</ul>`}</details></section>`;
 }
 
-export function missionForm(project, data) {
+export function missionForm(project, data, readiness) {
   const previous = data.autopilot.find(m => m.projectId === project.id);
-  const items = data.tickets.filter(t => t.projectId === project.id && t.status !== 'done');
-  const plan = JSON.stringify([project.updatedAt, ...items.map(t => [t.id, t.updatedAt])]);
+  const { rows, paused, busy } = readiness;
+  const labels = {
+    ready: 'Ready',
+    recovery: 'Local checks',
+    owner: 'Needs you',
+    waiting: 'Waiting',
+    held: 'Held',
+    review: 'For review'
+  };
+  const count = status => rows.filter(row => row.status === status).length;
+  const trials = rows.filter(row => row.evidenceOnly);
+  const plan = JSON.stringify(readiness.plan);
   const outcome = project.autonomy === 'L4';
   return html`<form data-home="mission">
     <input type="hidden" name="plan" value="${plan}">
     <h2>${project.context?.goals || project.brief || project.name}</h2>
     ${project.context?.constraints && html`<p>${project.context.constraints}</p>`}
-    <details><summary>${items.length} open tickets in this plan</summary><ul>${items.map(t => html`<li>${t.title} · ${t.status === 'review' ? 'Review' : t.phases.find(p => p.status !== 'completed')?.name}</li>`)}</ul></details>
+    <h3>Mission readiness</h3>
+    <p>${count('ready')} ready · ${count('recovery')} local checks · ${count('owner')} need you · ${count('waiting') + count('held')} waiting · ${count('review')} for review</p>
+    ${(paused || busy) && html`<p role="status">${paused ? 'Dispatch is paused.' : 'A run is active.'} ${outcome ? 'Reopen this plan when dispatch is idle and unpaused.' : ''}</p>`}
+    <details><summary>Review ${rows.length} open tickets and checks</summary><ul>${rows.map(row => html`<li><strong>${row.title}</strong> · ${labels[row.status]}<br>${row.reason} <span class="hint">${row.verification}</span></li>`)}</ul></details>
+    ${trials.length > 0 && html`<label>Mission scope<select name="trial"><option value="">All open tickets</option>${trials.map(row => html`<option value="${JSON.stringify({ evidenceTicketId: row.ticketId, queueVersion: row.queueVersion })}">Local check only · ${row.title}</option>`)}</select></label><p class="hint">A local check runs the approved verification profile once in the ticket copy. It leaves the queue paused and starts no AI workers.</p>`}
     <p>${outcome ? 'Peyton runs the agreed phases, checks and review, with one extra repair per eligible ticket in a separate copy.' : 'Peyton runs open phases in dependency order.'}</p>
     <p class="hint">${project.isolation === 'ticket' ? 'Separate copies' : 'Shared folder'} · ${project.folderAccess?.mode === 'read-write' ? 'Read and write' : 'Read only'}${outcome && project.integration ? ' · Automatic checks for eligible copies and the project build when configured.' : ''}</p>
     <div class="mission-limits"><label>Minutes<input required name="maxMinutes" type="number" min="1" max="1440" value="${previous?.limits.maxMinutes ?? 240}"></label>
     <label>Tokens<input required name="maxTokens" type="number" min="1000" value="${previous?.limits.maxTokens ?? 30000000}"></label></div>
     <p class="hint">Limits apply between runs. Waiting counts toward time. Paid phases still need approval under your spending controls. Only you accept work.</p>
-    <div class="form-footer"><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary">Start ${project.autonomy} mission</button></div>
+    <div class="form-footer"><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary" ${!rows.length || (outcome && (paused || busy)) ? 'disabled' : ''}>Start ${project.autonomy} mission</button></div>
   </form>`;
 }
