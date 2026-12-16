@@ -84,7 +84,7 @@ export function nextStep(ticket, data) {
     unblocks,
     action: { key: action.key, label: action.label },
     ownerFile: pendingOwnerFile(ticket),
-    needsYou: owner === 'you' && !held && !notStarted && ticketNeedsAttention(ticket, data)
+    needsYou: owner === 'you' && !held && !job?.manualPause && !notStarted && ticketNeedsAttention(ticket, data)
   };
 }
 
@@ -103,7 +103,10 @@ export function todoList(data, { workspace, projectId } = {}) {
         (!workspace || ticket.workspace === workspace) &&
         (!projectId || ticket.projectId === projectId)
     )
-    .map(ticket => ({ ticket, step: nextStep(ticket, data) }))
+    .map(ticket => {
+      const step = nextStep(ticket, data);
+      return { ticket, step, kind: attentionKind(ticket, step, data) };
+    })
     .filter(row => row.step.needsYou)
     .sort(
       (a, b) =>
@@ -113,3 +116,21 @@ export function todoList(data, { workspace, projectId } = {}) {
         String(a.ticket.createdAt ?? '').localeCompare(String(b.ticket.createdAt ?? ''))
     );
 }
+
+// Use the actionable step first. A question on a paused job still needs an answer.
+export function attentionKind(ticket, step, data) {
+  const job = data.queue?.find(j => j.ticketId === ticket.id && !['completed', 'cancelled'].includes(j.status));
+  if (step.action.key === 'review') return 'Deliverable reviews';
+  if (step.action.key === 'questions') {
+    if (ticket.questions.some(q => !q.answer)) return 'Questions';
+    if (ticket.decisionReviews?.at(-1)?.status === 'ready') return 'Approvals';
+    return 'Technical issues';
+  }
+  if (step.action.key === 'live' || step.action.key === 'app-connector') return 'Live checks';
+  if (job?.manualPause) return 'Paused by you';
+  if (job?.status === 'awaiting_approval' || (step.action.key === 'queue' && job?.waitingOn === 'owner'))
+    return 'Approvals';
+  return 'Technical issues';
+}
+
+export const isDecision = kind => ['Questions', 'Approvals', 'Live checks'].includes(kind);

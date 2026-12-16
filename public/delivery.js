@@ -1,4 +1,4 @@
-import { nextStep, todoList } from './next-step.js';
+import { nextStep, todoList, isDecision } from './next-step.js';
 import { verifiedByPeyton } from './ui-state.js';
 
 // Shared by Home and scheduled briefings. Keep execution history distinct from current acceptance.
@@ -13,12 +13,7 @@ export function delivery(data, workspace, since, projectId = '') {
   const scoped = { ...data, tickets, projects, runs };
   const todo = todoList(scoped, { workspace });
   const reviews = tickets.filter(t => t.status === 'review');
-  const decisions = todo.filter(({ ticket, step }) => {
-    if (step.action.key === 'review') return false;
-    const job = data.queue?.find(j => j.ticketId === ticket.id && !['completed', 'cancelled'].includes(j.status));
-    if (step.action.key === 'queue' && job?.waitingOn === 'failure' && !job.manualPause) return false;
-    return true;
-  });
+  const decisions = todo.filter(row => isDecision(row.kind));
   const events = [];
   for (const ticket of tickets)
     for (const review of ticket.reviews ?? []) {
@@ -105,7 +100,8 @@ export function consequence(ticket, step, data) {
     return 'Peyton assesses your answer. ' + checks;
   if (step.action.key === 'live') return 'Confirming this build clears the live check. Final acceptance is separate.';
   if (step.action.key === 'questions') return 'Review the proposed action before it changes the plan. ' + checks;
-  if (step.action.key === 'queue') return 'The queue rechecks dependencies, access and spending before work starts.';
+  if (step.action.key === 'queue')
+    return 'The queue rechecks dependencies, access and spending before work starts. ' + checks;
   return checks;
 }
 

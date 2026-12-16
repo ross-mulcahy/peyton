@@ -9,6 +9,7 @@ export function createWorkflowUI({
   refresh,
   notify,
   ticketDialog,
+  bindTicket,
   providerName,
   workerFields,
   syncRunOptions,
@@ -59,7 +60,7 @@ export function createWorkflowUI({
               : 'Turn into ticket';
       return `<article class="capture-card"><div><span class="hint">${escape(date(capture.createdAt))}${capture.source?.type === 'icloud' ? ' · From iCloud' : ''} · ${escape(projectIdea(capture) && !created ? 'New project idea' : state.data.projects.find(project => project.id === capture.projectId)?.name || 'Project to decide')}</span><p class="prewrap">${escape(capture.text)}</p>${projectIdea(capture) && capture.proposedProjectName ? `<p class="hint">Suggested new project name: ${escape(capture.proposedProjectName)}</p>` : ''}${capture.source?.warning ? `<p class="hint">${escape(capture.source.warning)}</p>` : ''}</div><div class="capture-actions"><button class="button ${linkedId ? '' : 'primary'}" data-action="${action}" data-id="${linkedId || capture.id}" ${missing ? 'disabled' : ''}>${title}</button><button class="text-button danger" type="button" data-action="delete-item" data-kind="captures" data-id="${capture.id}" ${state.data.active ? 'disabled' : ''}>Delete idea</button></div></article>`;
     };
-    return `<div class="page-heading"><div><p class="eyebrow">${escape(project?.name ?? state.workspace.toUpperCase())} INBOX</p><h1 id="page-title" tabindex="-1">${project ? 'Ideas for this project' : 'Catch the idea. Decide the details later.'}</h1><p>${project ? `New captures and tickets stay in ${escape(project.name)}. Project selection is fixed while you are here.` : 'iCloud ideas start new projects. Other captures can become tickets when you are ready.'}</p>${project ? '<button class="text-button" type="button" data-action="project" data-id="">All projects</button>' : '<button class="text-button" type="button" data-action="view" data-id="icloud">Capture a new project from your iPhone</button>'}</div><button class="button primary" data-action="capture">+ Capture idea</button></div><div class="toolbar"><strong>${pending.length} ${pending.length === 1 ? 'idea' : 'ideas'} to organise</strong><span class="hint">Creating a project drafts a plan for review. Tickets start only when you choose.</span></div>${pending.length ? `<div class="row-list">${pending.map(row).join('')}</div>` : `<div class="empty-state"><h2>A little room for your next idea.</h2><p>${project ? 'Capture a suggestion for this project, or add a new ticket from its board.' : 'Capture an idea here or send a new-project idea from your iPhone.'}</p><button class="button" data-action="capture">Capture an idea</button></div>`}${converted.length ? `<details><summary>Previously organised (${converted.length})</summary><div class="row-list">${converted.map(row).join('')}</div></details>` : ''}`;
+    return `<div class="page-heading"><div><p class="eyebrow">${escape(project?.name ?? state.workspace.toUpperCase())} INBOX</p><h1 id="page-title" tabindex="-1">Inbox</h1><p>${project ? `New captures and tickets stay in ${escape(project.name)}. Project selection is fixed while you are here.` : 'iCloud ideas start new projects. Other captures can become tickets when you are ready.'}</p>${project ? `<button class="text-button" data-action="project" data-id="${escape(project.id)}">Project board</button> <button class="text-button" data-action="view" data-id="inbox" data-scope="space">All projects in Inbox</button>` : '<button class="text-button" type="button" data-action="view" data-id="icloud">Capture a new project from your iPhone</button>'}</div></div><div class="toolbar"><strong>${pending.length} ${pending.length === 1 ? 'idea' : 'ideas'} to organise</strong><span class="hint">Creating a project drafts a plan for review. Tickets start only when you choose.</span></div>${pending.length ? `<div class="row-list">${pending.map(row).join('')}</div>` : `<div class="empty-state"><h2>A little room for your next idea.</h2><p>${project ? 'Capture a suggestion for this project, or add a new ticket from its board.' : 'Capture an idea here or send a new-project idea from your iPhone.'}</p><button class="button" data-action="capture">Capture an idea</button></div>`}${converted.length ? `<details><summary>Previously organised (${converted.length})</summary><div class="row-list">${converted.map(row).join('')}</div></details>` : ''}`;
   }
   function captureDialog() {
     const project = currentProject(state);
@@ -98,10 +99,6 @@ export function createWorkflowUI({
     syncRunOptions();
   }
   async function reviewDialog(ticketId) {
-    const feedback =
-      state.dialog?.kind === 'deliverable-review' && state.dialog.key === ticketId
-        ? $('#review-feedback')?.value || ''
-        : '';
     await refresh(false);
     const ticket = state.data.tickets.find(ticket => ticket.id === ticketId);
     const project = state.data.projects.find(project => project.id === ticket.projectId);
@@ -135,7 +132,7 @@ export function createWorkflowUI({
           project,
           runs,
           older,
-          feedback,
+          feedback: '',
           waitingReview,
           active,
           canAccept,
@@ -151,6 +148,7 @@ export function createWorkflowUI({
       ),
       'DELIVERABLE REVIEW'
     );
+    bindTicket(ticket);
     state.dialog.reviewRevision = ticket.revision;
     state.dialog.reviewUpdatedAt = ticket.updatedAt;
   }
@@ -244,6 +242,7 @@ export function createWorkflowUI({
         revision: dialog.reviewRevision,
         expectedUpdatedAt: dialog.reviewUpdatedAt
       });
+      form.dispatchEvent(new Event('saved'));
       await refresh();
       if (decision === 'accept') {
         $('#modal').close();
