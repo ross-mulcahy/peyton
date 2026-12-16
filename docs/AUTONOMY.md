@@ -183,6 +183,16 @@ Home lists the matching rules, the number of disputed sections matched and the r
 
 Home shows the last group result, members, checks and any smaller check results. If the combined run supplies a PNG, the successful result includes a preview. Peyton rechecks the candidate fingerprint and image checksum when opening it. Saved results describe the snapshot that ran. A later change calls for another check.
 
+### Model-assisted conflict repair
+
+To request a repair, select 2–20 isolated tickets in an L4 mission and enable **Try one model-assisted conflict repair**. The option starts off. All tickets must have the same first-phase subscription assignment allowed for this workspace. The project needs its current read/write grant. Manual pauses and live connector work stay outside this flow.
+
+If conflicts remain after local comparison, Peyton can send the selected titles and acceptance criteria, disputed Python or Swift source, and up to 800 characters of context on each side to that subscription provider. Test files and sensitive paths are excluded. Review the selection before enabling this option. Source excerpts can contain private project information. The worker runs without tools in an empty temporary directory. There is no metered fallback. A mission reserves at most one call, with at most four disputed files, 24 sections, 96,000 prompt bytes and five minutes within the mission deadline. Reported usage counts toward the mission token limit. As with other workers, the token cap applies between calls.
+
+The model can decline or return one replacement for each disputed section. Peyton reconstructs the candidate independently, preserving the deterministic edits and checking syntax, source identities and input hashes. Home links to a local JSON draft of the replacements. The draft stays outside project folders and is bound to the exact inputs. The source and response stay out of mission summaries.
+
+A held copy can participate in this comparison. Its code never runs. A complete, eligible group with integration enabled still needs the configured checks, observed test execution and a matching candidate fingerprint. A successful check only covers that snapshot. Peyton never applies a draft, accepts a ticket, resolves an owner decision or grants live access through this option. There is no automatic model retry on failure or interruption.
+
 ### Remaining proposals
 
 | Priority | Current support | Next increment | How to judge it |

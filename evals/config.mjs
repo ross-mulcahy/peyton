@@ -1,3 +1,4 @@
+import { repairScenario } from './repair-replay.mjs';
 import { scenarios } from './scenarios.mjs';
 import ReplayProvider from './replay-provider.mjs';
 
@@ -7,7 +8,7 @@ export function offlineConfig() {
     writeLatestResults: false,
     prompts: ['Synthetic scenario {{scenarioId}}: {{candidateId}}'],
     providers: [new ReplayProvider()],
-    tests: scenarios.flatMap(s =>
+    tests: [...scenarios, repairScenario].flatMap(s =>
       s.candidates.map(c => ({
         description: `${s.id}: ${c.id} (${c.expectedPass ? 'acceptable' : 'must be rejected'})`,
         vars: { scenarioId: s.id, candidateId: c.id },
