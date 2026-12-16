@@ -564,6 +564,7 @@ async function functionFixture(t, name, base, versions, model = undefined, extra
   };
   return {
     ...f,
+    state,
     calls,
     propose: () => proposeRepair(f.app, f.project, state, AbortSignal.timeout(20000), () => true, 150000)
   };
@@ -1187,3 +1188,147 @@ test(
     assert.equal(check.checks[0].tests.count, 1);
   }
 );
+
+test('AU-36 allow only configured offline tests and one unit suite', async () => {
+  const { heldTests } = await import('../lib/held-draft.mjs');
+  const { recoveryAllowed } = await import('../lib/mission-budget.mjs');
+  assert.equal(recoveryAllowed({ heldOnly: true, status: 'running', ticketIds: ['one'] }, {}, 'two', []), false);
+  const suite = ['/usr/bin/python3', '-B', '-m', 'unittest', '-v'];
+  const command = argv => ({ name: 'Unit', kind: 'test', argv });
+  const profile = { version: 1, enabled: true, commands: [command(suite), { ...command(['build']), kind: 'build' }] };
+  const checks = () => heldTests({ testProfile: profile }, ['t']);
+  assert.equal(checks().length, 1);
+  for (const args of [
+    suite,
+    ['sh', '-c', 'true'],
+    [...suite, 'other'],
+    ['/usr/bin/python3', '-B', '../outside.py', '--demo-smoke']
+  ]) {
+    profile.commands.push(command(args));
+    assert.equal(checks(), undefined);
+    profile.commands.pop();
+  }
+  profile.enabled = false;
+  assert.equal(checks(), undefined);
+});
+
+test(
+  'AU-36 a failed held draft gets one function correction and the same tests with no acceptance',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const suite = `import unittest
+from cost import invoice
+class TestInvoice(unittest.TestCase):
+    def test_rounding(self):
+        self.assertEqual(invoice(2), 43)
+`;
+    const f = await functionFixture(
+      t,
+      'cost.py',
+      wholeSource(1),
+      [wholeSource(2), wholeSource(3)],
+      file => {
+        const [slot] = file.slots;
+        return {
+          status: 'proposed',
+          edits: [{ id: slot.id, code: slot.failedCheck ? combined.replace('* 2 * 3', '* 2 * 3 + 1') : combined }]
+        };
+      },
+      { 'test_cost.py': [suite, suite, suite] }
+    );
+    f.project.testProfile.commands[0].argv = ['/usr/bin/python3', '-B', '-m', 'unittest', '-v'];
+    const first = await f.propose();
+    assert.equal(first.status, 'draft', first.message);
+    assert.equal(first.heldChecks, undefined);
+    const held = { draft: first.draft, runId: f.state.runId, fingerprint: first.fingerprint };
+    f.state.runId = 'check';
+    f.state.conflictRepair = { status: 'requested', localOnly: true, held };
+    const report = await f.propose();
+    assert.equal(report.heldChecks?.before.results[0].failed, 1, report.message);
+    assert.equal(report.calls, 0);
+    f.state.conflictRepair.localOnly = false;
+    const result = await f.propose();
+    assert.equal(result.heldChecks?.after?.passed, true, JSON.stringify(result));
+    assert.equal(result.calls, 1);
+    assert.equal(result.heldChecks.after.count, 1);
+    assert.notEqual(result.draft, first.draft);
+    assert.equal(f.calls[1].slots[0].previousCandidate, combined);
+    assert.doesNotMatch(JSON.stringify(f.calls[1]), /test_rounding|43\)/);
+    assert.equal(await readFile(join(f.project.path, 'cost.py'), 'utf8'), wholeSource(1));
+    assert.equal(f.seen.length, 0);
+    f.state.conflictRepair.held = { draft: result.draft, runId: 'check', fingerprint: result.fingerprint };
+    const again = await f.propose();
+    assert.equal(again.heldChecks?.before.passed, true, again.message);
+    assert.equal(again.calls, 0);
+    held.fingerprint = '0'.repeat(64);
+    f.state.conflictRepair.held = held;
+    const stale = await f.propose();
+    assert.equal(stale.status, 'blocked');
+    assert.equal(stale.calls, 0);
+  }
+);
+
+test(
+  'AU-36 held sandbox denies external reads, network and source writes',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const { heldCommand } = await import('../lib/verification.mjs');
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-held-test-')));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const root = join(dir, 'copy');
+    await mkdir(root);
+    await writeFile(join(dir, 'private'), 'sentinel');
+    const probe = `import os,socket
+assert not any(k.endswith('TOKEN') for k in os.environ)
+for check in (lambda:open('../private').read(),lambda:open('change','w'),lambda:socket.socket().bind(('127.0.0.1',0))):
+    try: check()
+    except PermissionError: pass
+    else: raise AssertionError('missing sandbox restriction')
+`;
+    const r = await heldCommand(['/usr/bin/python3', '-B', '-c', probe], {
+      root,
+      output: join(dir, 'out'),
+      signal: AbortSignal.timeout(10000)
+    });
+    assert.equal(r.passed, true, r.log);
+  }
+);
+
+test('AU-37 local rules keep disjoint edits and leave conflicting values unresolved', async t => {
+  const { planSections } = await import('../lib/section-repair.mjs');
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-sections-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const signal = AbortSignal.timeout(10000);
+  const check = async (base, left, right, prev, next, swift = false) => {
+    const path = swift ? 'Panel.swift' : 'items.py';
+    const slots = [{ index: 0, base, left, right }];
+    const parts = new Map([[path, { inputs: [base, left, right].map(v => prev + v + next), pieces: [prev, next] }]]);
+    const [plan] = await planSections([{ path, slots }], parts, dir, signal);
+    return plan?.fixed[0].code;
+  };
+  const prev = 'DATA = """\n',
+    next = '"""\n';
+  assert.equal(await check('<a>\n<b>\n', '<x>\n<b>\n', '<a>\n<y>\n', prev, next), '<x>\n<y>\n');
+  assert.equal(await check('<a>\n', '<x>\n', '<y>\n', prev, next), undefined);
+  assert.equal(await check('', 'FIRST = 1\n', 'SECOND = 2\n', '', ''), 'FIRST = 1\n\nSECOND = 2\n');
+  assert.equal(await check('', 'FIRST = 1\n', 'SECOND = FIRST\n', '', ''), undefined);
+  assert.equal(
+    await check("    'a', 'b'))\n", "    'x', 'b'))\n", "    'a', 'b', 'c'))\n", 'all(x for x in (\n', ''),
+    "    'x',\n    'b',\n    'c'))\n"
+  );
+  const css = '  h1 { color: red; }\n',
+    newCss = '  .head { color: blue; }\n',
+    binding = '  \\(rules)\n';
+  assert.equal(
+    await check(css, newCss, css + binding, 'let rules = value\nlet page = """\n', '  </style>\n', true),
+    newCss + binding
+  );
+  assert.equal(await check(css, newCss, css + binding, '', '  </style>\n', true), undefined);
+  const guard = '  guard check("one"),\n',
+    changed = '  guard check("new"),\n',
+    extra = '  check("other"),\n';
+  assert.equal(
+    await check(guard, changed, guard + extra, '', '  check("last") else { return }', true),
+    changed + extra
+  );
+});
