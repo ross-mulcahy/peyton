@@ -537,10 +537,10 @@ test('AU-32 an occupied number or a different selection order cannot redirect a 
   assert.match(html, /0 model calls/);
 });
 
-async function functionFixture(t, name, base, versions, model = undefined) {
+async function functionFixture(t, name, base, versions, model = undefined, extra = {}) {
   const { proposeRepair } = await import('../lib/model-repair.mjs');
   const { createProviders } = await import('../lib/providers.mjs');
-  const f = await fixture(t, name, base, versions);
+  const f = await fixture(t, name, base, versions, extra);
   f.project.folderAccess = { mode: 'read-write', path: f.project.path };
   f.app.queue.current = () => null;
   for (const ticket of f.tickets)
@@ -1010,5 +1010,180 @@ test(
     assert.ok(result.passed, result.message);
     assert.equal(result.checks[0].tests.count, 3);
     assert.equal(await readFile(join(f.project.path, 'cost.py'), 'utf8'), wholeSource(1));
+  }
+);
+
+const lookupSource = entries => `def price(key):
+    return {'base': 1${entries}}.get(key, 0)
+`;
+const priceTests = `from cost import price
+
+def test_prices():
+    assert price('base') == 1
+    assert price('small') == 2
+    assert price('large') == 3
+    assert price('unknown') == 0
+`;
+async function priceFixture(t, suites, model = undefined) {
+  return functionFixture(
+    t,
+    'cost.py',
+    lookupSource(''),
+    [lookupSource(", 'small': 2"), lookupSource(", 'large': 3")],
+    model,
+    { 'test_cost.py': suites }
+  );
+}
+test('AU-35 matching literal cases combine disjoint lookup additions locally and bind the test file', async t => {
+  const f = await priceFixture(t, Array(3).fill(priceTests));
+  const r = await f.propose();
+  assert.equal(r.status, 'draft', r.message);
+  assert.equal(r.calls, 0);
+  assert.equal(r.expectations[0].resolved, 1);
+  assert.equal(r.expectations[0].assertions, 4);
+  assert.ok((await checkGroup(f.app, f.project, f.tickets, undefined, r)).passed);
+  assert.match(f.seen[0], /'small': 2/);
+  assert.match(f.seen[0], /'large': 3/);
+  assert.equal(await readFile(join(f.project.path, 'test_cost.py'), 'utf8'), priceTests);
+  await writeFile(join(f.tickets[0].workCopy.path, 'test_cost.py'), priceTests + '# changed\n');
+  assert.equal((await checkGroup(f.app, f.project, f.tickets, undefined, r)).passed, false);
+  assert.equal(f.seen.length, 1);
+});
+
+test('AU-35 contradictory cases, skipped tests and lost negative controls stop before model access', async t => {
+  for (const [base, edit, reason] of [
+    [priceTests, priceTests + "    assert price('small') == 4\n", 'incompatible'],
+    [priceTests, priceTests.replace('def test', "@unittest.skip('later')\ndef test"), 'coverage'],
+    [
+      priceTests + "    self.assertNotIn('secret', value)\n",
+      priceTests + "    self.assertIn('secret', value)\n",
+      'coverage'
+    ]
+  ]) {
+    const f = await priceFixture(t, [base, edit, base], () => assert.fail());
+    const r = await f.propose();
+    assert.equal(r.status, 'blocked', r.message);
+    assert.equal(r.expectations[0].blocked, reason);
+    assert.equal(f.calls.length, 0);
+    assert.equal(r.draft, undefined);
+  }
+});
+test('AU-35 rejects a verified lookup regression without sending the expected values to the provider', async t => {
+  const suite = priceTests.replace("price('small') == 2", "price('small') == 923813");
+  const f = await priceFixture(t, [suite, suite, suite], file => ({
+    status: 'proposed',
+    edits: [{ id: file.slots[0].id, code: "    return {'base': 1, 'small': 2, 'large': 3}.get(key, 0)\n" }]
+  }));
+  const r = await f.propose();
+  assert.equal(r.status, 'blocked', r.message);
+  assert.equal(r.expectations[0].blocked, 'regression');
+  assert.equal(r.calls, 1);
+  assert.ok(!JSON.stringify(f.calls).includes('923813'));
+  assert.ok(!r.draft);
+});
+test('AU-35 changed tests cannot turn a combined run green by rewriting their own assertions', async t => {
+  const f = await priceFixture(t, Array(3).fill(priceTests));
+  const r = await f.propose();
+  f.app.verificationOptions.commandImpl = async (_, { root }) => {
+    await writeFile(join(root, 'test_cost.py'), 'assert True\n');
+    return { passed: true, exitCode: 0, log: '3 passed' };
+  };
+  const result = await checkGroup(f.app, f.project, f.tickets, undefined, r);
+  assert.equal(result.passed, false);
+  assert.match(result.message, /changed/i);
+});
+
+test('AU-35 review separates likely spacing drift from restricted styles and keeps test contents local', async t => {
+  const exact = `class Checks:
+    def test_spacing(self):
+        msg.set_content('<table cellpadding="8" border="0">private-fixture</table>', subtype='html')
+        self.assertEqual(value,'<table border="0">private-fixture</table>')
+    def test_policy(self):
+        msg.set_content('<th style="font-size:30px">Item</th>', subtype='html')
+        self.assertEqual(value,'<th>Item</th>')
+    def test_unsafe(self):
+        msg.set_content('<td style="font-size:calc(10px + 1vw); width:9999px">X</td>',subtype='html')
+        self.assertEqual(value,'<td>X</td>')
+        self.assertNotIn('secret-marker',value)
+`;
+  const positive = `class Checks:
+    def test_layout(self):
+        for expected in ('<table cellpadding="8">','<h1 style="font-size:22px">'):
+            self.assertIn(expected,value)
+`;
+  const source = n => 'def render(x):\n    return x + ' + n + '\n';
+  const f = await functionFixture(
+    t,
+    'render.py',
+    source(0),
+    [source(2), source(3)],
+    file => ({
+      status: 'proposed',
+      edits: [{ id: file.slots[0].id, code: '    return x + 5\n' }]
+    }),
+    {
+      'test_render.py': [
+        'class Checks:\n    pass\n',
+        exact + '    pass\n',
+        'class Checks:\n    pass\n' + positive.split('\n').slice(1).join('\n')
+      ]
+    }
+  );
+  f.tickets[0].acceptance = 'Only border declarations from style attributes may survive.';
+  const r = await f.propose();
+  assert.equal(r.status, 'draft', r.message);
+  const review = r.expectations[0];
+  assert.deepEqual(
+    review.findings.map(v => [v.fields, v.policy]),
+    [
+      [['cellpadding'], false],
+      [['style.font-size'], true]
+    ]
+  );
+  assert.ok(f.calls[0].slots[0].testConstraints.restrictedStyles);
+  assert.doesNotMatch(
+    JSON.stringify(f.calls),
+    /private-fixture|secret-marker|test_render|test_spacing|test_layout|30px/
+  );
+  const html = String(
+    evidencePanel({ tickets: f.tickets, autopilot: [{ projectId: 'p', conflictRepair: r }] }, f.project, x => x)
+  );
+  assert.match(html, /Review exact output/);
+  assert.match(html, /Check acceptance criteria/);
+  assert.doesNotMatch(html, /private-fixture|secret-marker/);
+  assert.equal(f.seen.length, 0);
+});
+test('AU-35 untested additions stay unresolved and an unverifiable replacement cannot bypass literal checks', async t => {
+  const missing = priceTests.replace("    assert price('large') == 3\n", '');
+  const first = await priceFixture(t, Array(3).fill(missing));
+  const pending = await first.propose();
+  assert.equal(pending.status, 'blocked');
+  assert.equal(pending.expectations[0].resolved, 0);
+  const second = await priceFixture(t, Array(3).fill(missing), file => ({
+    status: 'proposed',
+    edits: [{ id: file.slots[0].id, code: '    return 17\n' }]
+  }));
+  const r = await second.propose();
+  assert.equal(r.expectations[0].blocked, 'unverified');
+  assert.equal(r.draft, undefined);
+});
+test(
+  'AU-35 the macOS sandbox verifies both lookup contributions and the unchanged fallback',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const suite =
+      priceTests
+        .replace('from cost import price', 'import sys, unittest\nsys.path.insert(0, ".")\nfrom cost import price')
+        .replace('def test_prices():', 'class Checks(unittest.TestCase):\n def test_prices(self):') +
+      '\nunittest.main()\n';
+    const f = await priceFixture(t, Array(3).fill(suite));
+    delete f.app.verificationOptions.commandImpl;
+    f.project.testProfile.commands[0].argv = ['/usr/bin/python3', '-I', '-B', 'test_cost.py'];
+    const r = await f.propose();
+    assert.equal(r.status, 'draft', r.message);
+    assert.equal(r.calls, 0);
+    const check = await checkGroup(f.app, f.project, f.tickets, undefined, r);
+    assert.ok(check.passed, check.message);
+    assert.equal(check.checks[0].tests.count, 1);
   }
 );
