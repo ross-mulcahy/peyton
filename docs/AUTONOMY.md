@@ -197,7 +197,9 @@ For Swift, Peyton uses parser ranges to link a changed helper to a disputed call
 
 For a sequential Swift dispatcher with a duplicated run of integer cases, Peyton can move the appended cases together with one direct callback and a matching stage label. It checks case bodies and rejects ambiguous jumps.
 
-Home names the caller and helper and counts local resolutions separately. Before saving a draft, Peyton parses the full candidate and rechecks the linked Python arguments or Swift labels and evidence paths. Static checks do not prove runtime behaviour. Only eligible groups with integration enabled may run their configured tests.
+Home names the caller and helper and counts local resolutions separately. Before saving a draft, Peyton parses the full candidate and rechecks the linked Python arguments or Swift labels and evidence paths. Static checks do not prove runtime behaviour. Integrated builds still require an eligible group and enabled integration.
+
+Peyton also compares independent edits to multiline HTML literals, lists of markers and Python module constants. It can preserve a separate Swift guard clause or stylesheet insertion alongside an adjacent edit. Home counts these local matches before grouping the remaining disputes into function bodies.
 
 ### Test-aware repair
 
@@ -205,7 +207,7 @@ Peyton reads up to four companion Python test files per disputed Python module. 
 
 A simple single-argument function returning a literal dictionary lookup can combine independent new entries when both sides retain the original mapping and fallback and one companion suite checks every new key. The values come from the source copies. Conflicting literal assertions stop before the model call. A candidate that breaks those cases or loses the verified lookup shape cannot produce a draft.
 
-For changed Python tests with literal HTML fixtures, Home compares exact output checks to neighbouring examples that preserve table spacing or simple inline dimensions. Review the indicated test locations and any related implementation keys. An explicit style restriction in the acceptance criteria calls for reviewing its scope before changing the implementation. These hints cannot prove that a test is outdated or that it would fail. Test files remain read-only and held copies never run.
+For changed Python tests with literal HTML fixtures, Home compares exact output checks to neighbouring examples that preserve table spacing or simple inline dimensions. Review the indicated test locations and any related implementation keys. An explicit style restriction in the acceptance criteria calls for reviewing its scope before changing the implementation. These hints cannot prove that a test is outdated or that it would fail. Test files remain read-only. This static comparison does not run held copies.
 
 ### Model-assisted conflict repair
 
@@ -219,7 +221,13 @@ Peyton checks common control lines in order and reparses the composed file to ve
 
 The model can decline or return one replacement for each requested body or section. Peyton reconstructs the candidate independently, preserving the deterministic edits and checking syntax, source identities and input hashes. Home links to a local JSON draft of the replacements. The draft stays outside project folders and is bound to the exact inputs. The source and response stay out of mission summaries.
 
-A held copy can participate in this comparison. Its code never runs. A complete, eligible group with integration enabled still needs the configured checks, observed test execution and a matching candidate fingerprint. A successful check only covers that snapshot. Peyton never applies a draft, accepts a ticket, resolves an owner decision or grants live access through this option. There is no automatic model retry on failure or interruption.
+Held copies participate in the static comparison by default. A complete, eligible group with integration enabled still needs the configured checks, observed test execution and a matching candidate fingerprint. A successful check only covers that snapshot. Peyton never applies a draft, accepts a ticket, resolves an owner decision or grants live access through this option. There is no automatic model retry on failure or interruption.
+
+### Verify a held draft
+
+Select the same held tickets in L4 and choose **Verify the previous held draft offline**. Peyton verifies the saved proposal, selection, companion tests and recomposed fingerprint before running project code. It uses a fresh macOS sandbox copy for each check with restricted reads, scratch and build writes, no inherited credentials and network access denied. The enabled profile must include one `/usr/bin/python3 -B -m unittest` suite (optional `-v`) and may include up to three Python `--demo-smoke` checks. Other test commands block verification. Build, browser, signing and desktop actions are excluded.
+
+The default is verification only. With model repair also selected, a single failed assertion in a bound companion with one disputed function can trigger one correction. The request includes the previous function body and a failure category, with allowlisted element and style names for a matching HTML difference. Logs and expected values stay local. Other edits stay fixed. A correction must pass the static checks and the same offline tests with an unchanged positive test count before it can replace the draft. Home reports both results. No ticket resumes, no change is applied and no acceptance is inferred.
 
 ### Remaining proposals
 

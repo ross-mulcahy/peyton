@@ -228,6 +228,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         maxTokens: Number(values.maxTokens),
         localRepair: values.localRepair === 'on',
         modelRepair: values.modelRepair === 'on',
+        heldDraft: values.heldDraft || undefined,
         plan: JSON.parse(values.plan)
       });
       if (state.dialog?.key === dialog.key && state.dialog.kind === 'mission') modal.close();

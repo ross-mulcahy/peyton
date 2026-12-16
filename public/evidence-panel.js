@@ -22,7 +22,7 @@ export function evidencePanel(data, project, date) {
   const resolution = report =>
     report?.files?.length > 0 &&
     html`<ul>${report.files.map(f => html`<li><strong>${f.path}</strong> · ${f.outcome === 'merged' ? 'Merged' : f.outcome === 'identical' ? 'Identical changes' : f.reason || 'Shared file'}${f.conflicts ? ' · ' + f.conflicts + ' conflicting ' + (f.conflicts === 1 ? 'section' : 'sections') : ''}${semanticEvidence(f.semantic)}<div class="hint">${(f.competing ?? f.ticketIds).map(title).join(' · ')}${f.drift ? ' · Current project changed' : ''}</div></li>`)}</ul>${report.resolved + report.blocked > report.files.length && html`<p>Additional files exceed the comparison limit.</p>`}`;
-  return html`${conflictEvidence(project, mission?.conflictRepair, group)}${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${
+  return html`${conflictEvidence(project, mission?.conflictRepair, group, overlap)}${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${
     group &&
     html`<details><summary>${group.message}</summary><p class="hint">Last checked ${date(group.at)} · ${group.ticketIds.map(title).join(' · ')}</p>
  ${resolution(group.resolution)}
@@ -84,7 +84,12 @@ function expectationEvidence(tests) {
     <p class="hint">Static comparison only. No tests edited or run by this comparison.</p>`;
 }
 
-function conflictEvidence(project, receipt, group) {
+function heldEvidence(checks) {
+  if (!checks) return '';
+  return html`<ul>${Object.entries(checks).map(([stage, check]) => html`<li>${stage === 'before' ? 'Saved draft' : 'Correction'} · ${check.passed ? 'Passed' : 'Did not pass'}<ul>${check.results.map(r => html`<li>${r.name} · ${r.count ? r.count + ' tests · ' + r.failed + ' failed' : r.passed ? 'Passed' : 'No verified pass'}</li>`)}</ul></li>`)}</ul>`;
+}
+
+function conflictEvidence(project, receipt, group, overlap) {
   if (!receipt) return '';
   const result = receipt.draft && group?.draft === receipt.draft ? group : null;
   const label = result
@@ -94,18 +99,27 @@ function conflictEvidence(project, receipt, group) {
     : {
         requested: 'Requested',
         pending: 'Comparing changes',
-        draft: 'Syntax checked · untested',
+        draft: receipt.heldChecks
+          ? (receipt.heldChecks.after ?? receipt.heldChecks.before).passed
+            ? 'Offline checks passed · still held'
+            : 'Offline checks failed · still held'
+          : 'Syntax checked · untested',
         blocked: 'Needs review',
         skipped: 'Skipped'
       }[receipt.status] || 'Interrupted';
   const dep = receipt.dependency;
-  return html`<details><summary>${receipt.localOnly ? 'Local repair' : 'Model repair'} · ${label}</summary>
+  const total = overlap?.files?.reduce((sum, f) => sum + (f.conflicts ?? 0) + (f.semantic?.resolved ?? 0), 0);
+  const remaining = receipt.files?.reduce((sum, f) => sum + f.sections, 0);
+  return html`<details><summary>${receipt.heldChecks ? 'Held draft' : receipt.localOnly ? 'Local repair' : 'Model repair'} · ${label}</summary>${total > 0 && remaining !== undefined && remaining <= total && html`<p>Local comparison · ${total - remaining} of ${total} disputed sections resolved · ${remaining} left for review</p>`}
   ${
     dep &&
     html`<p>Fixture ID ${dep.from} → ${dep.to} on a disposable copy · ${dep.oldCount} → ${dep.remaining} disputed sections after ID repair</p>
   <ul>${dep.files.map(f => html`<li>${f.path} · original lines ${f.lines.join(', ')}</li>`)}</ul>`
-  }${receipt.functions?.length > 0 && html`<ul>${receipt.functions.map(f => html`<li>${f.path} · ${f.caller} → ${f.name} · ${f.resolved ? f.resolved + (f.resolved === 1 ? ' section resolved locally' : ' sections resolved locally') : f.receiver ? 'Rebound to ' + f.receiver : 'Linked for review'}${f.steps && ' · Moved ' + f.steps.count + ' steps from ' + f.steps.from + ' to ' + f.steps.to}</li>`)}</ul>`}${receipt.bodies?.length > 0 && html`<p>Whole functions · ${receipt.bodies.map(b => b.name).join(', ')} · ${receipt.replacements} requested replacements</p>`}<p>${receipt.message || 'One proposal for the selected copies.'}</p>
+  }${receipt.functions?.length > 0 && html`<ul>${receipt.functions.map(f => html`<li>${f.path} · ${f.caller} → ${f.name} · ${f.resolved ? f.resolved + (f.resolved === 1 ? ' section resolved locally' : ' sections resolved locally') : f.receiver ? 'Rebound to ' + f.receiver : 'Linked for review'}${f.steps && ' · Moved ' + f.steps.count + ' steps from ' + f.steps.from + ' to ' + f.steps.to}</li>`)}</ul>`}${receipt.bodies?.length > 0 && html`<p>Whole functions · ${receipt.bodies.map(b => b.name).join(', ')} · ${receipt.replacements} replacement slots</p>`}<p>${receipt.message || 'One proposal for the selected copies.'}</p>
  ${receipt.files?.length > 0 && html`<ul>${receipt.files.map(f => html`<li>${f.path} · ${f.sections} sections</li>`)}</ul>`}
+ ${receipt.sections?.map(f => html`<p>${f.path} · Resolved locally · ${f.rules.join(', ')}</p>`)}
+ ${receipt.correction && html`<p>${receipt.correction.path} · ${receipt.correction.name} · ${receipt.correction.reason}</p>`}
+ ${heldEvidence(receipt.heldChecks)}
  ${expectationEvidence(receipt.expectations)}
  ${receipt.draft && html`<a href="/api/projects/${project.id}/conflict-drafts/${receipt.draft}" target="_blank" rel="noopener">Review draft replacements</a>`}
  <p class="hint">${receipt.calls ?? 0} model calls · ${receipt.tokens ?? 0} tokens · No files applied or tickets accepted.</p></details>`;
