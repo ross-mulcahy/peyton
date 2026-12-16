@@ -18,10 +18,14 @@ export function evidencePanel(data, project, date) {
             data.queue?.some(j => j.ticketId === t.id && j.status === 'paused')
         )
       : [];
-  return html`${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : overlap?.count > 0 && html`<details><summary>Integration risk · ${overlap.count} shared files</summary><p class="hint">At mission start, these copies changed the same files. Review overlapping edits before combining.</p><ul>${overlap.files.map(f => html`<li><strong>${f.path}</strong> · ${f.ticketIds.map(title).join(' · ')}</li>`)}</ul></details>`}${
+  const resolution = report =>
+    report?.files?.length > 0 &&
+    html`<ul>${report.files.map(f => html`<li><strong>${f.path}</strong> · ${f.outcome === 'merged' ? 'Merged' : f.outcome === 'identical' ? 'Identical changes' : f.reason || 'Shared file'}${f.conflicts ? ' · ' + f.conflicts + ' conflicting ' + (f.conflicts === 1 ? 'section' : 'sections') : ''}${semanticEvidence(f.semantic)}<div class="hint">${(f.competing ?? f.ticketIds).map(title).join(' · ')}${f.drift ? ' · Current project changed' : ''}</div></li>`)}</ul>${report.resolved + report.blocked > report.files.length && html`<p>Additional files exceed the comparison limit.</p>`}`;
+  return html`${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${
     group &&
     html`<details><summary>${group.message}</summary><p class="hint">Last checked ${date(group.at)} · ${group.ticketIds.map(title).join(' · ')}</p>
- <ul>${group.checks.map(c => html`<li>${c.name} · ${c.passed ? 'Passed' : 'Failed'}</li>`)}${group.probes.map(probe => html`<li>${probe.ticketIds.map(title).join(' + ')} · ${probe.passed ? 'Passed separately' : 'Failed separately'}</li>`)}</ul>
+ ${resolution(group.resolution)}
+ <ul>${group.checks.map(c => html`<li>${c.name} · ${c.passed ? 'Passed' : 'Failed'}${c.tests?.count > 0 ? ' · ' + c.tests.count + ' tests' : ''}</li>`)}${group.probes.map(probe => html`<li>${probe.ticketIds.map(title).join(' + ')} · ${probe.passed ? 'Passed separately' : 'Failed separately'}</li>`)}</ul>
  ${group.preview && group.passed && html`<a href="/api/combined/${project.id}/${group.fingerprint}" target="_blank" rel="noopener">View combined preview</a>`}
  <p class="hint">These results cover the checked snapshot. Acceptance rechecks the individual copy.</p></details>`
   }
@@ -46,4 +50,17 @@ export function evidencePanel(data, project, date) {
  <button class="text-button" type="button" data-action="ticket" data-id="${c.ticketId}">Open ticket</button></details>`
  )}</details>`
  }`;
+}
+
+function semanticEvidence(result) {
+  if (!result) return '';
+  const labels = {
+    property: 'Swift properties',
+    argument: 'initializer arguments',
+    mapping: 'dictionary entries',
+    object: 'JSON keys',
+    function: 'function definitions'
+  };
+  const rules = result.rules.map(rule => labels[rule]).filter(Boolean);
+  return html`<div>Matched ${result.resolved} of ${result.total} disputed sections${rules.length ? ' · ' + rules.join(', ') : ''}</div>${result.hazards.includes('key') && html`<div>Both edits assign different values to the same dictionary key. Check whether the entries need distinct identifiers.</div>`}${result.lines?.length > 0 && html`<div class="hint">Unresolved edits located at base lines ${result.lines.join(', ')}</div>`}${result.hazards.includes('function') && html`<div>Both edits redefine the same function.</div>`}`;
 }
