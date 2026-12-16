@@ -39,7 +39,7 @@ export function routines(project, data, date) {
     ].map(([kind, title]) => {
       const r = data.routines?.find(r => r.kind === kind && r.projectId === project.id);
       return html`<form class="panel" data-home="routine" method="post" action="/api/projects/${project.id}/routines"><h2>${title}</h2><input type="hidden" name="kind" value="${kind}">
-        <label><input type="checkbox" name="enabled" ${r?.enabled && 'checked'}> Enable ${title}</label>
+        <label class="checkbox"><input type="checkbox" name="enabled" ${r?.enabled && 'checked'}> Enable ${title}</label>
         <div class="actions"><label>Frequency<select name="cadence"><option value="daily">Daily</option><option value="weekly" ${r?.cadence === 'weekly' && 'selected'}>Every Monday</option></select></label>
         <label>Hour<select name="hour">${Array.from({ length: 24 }, (_, i) => html`<option value="${i}" ${(r?.hour ?? 8) === i && 'selected'}>${String(i).padStart(2, '0')}:00</option>`)}</select></label>
         <button class="button">Save routine</button></div><p class="hint">${r?.enabled ? 'Next run · ' + date(r.nextAt) : 'Off'}</p>

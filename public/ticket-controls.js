@@ -662,7 +662,11 @@ export function createTicketControls({
     }
     if (action === 'ticket-refresh-view') {
       const values = [...document.querySelectorAll('#modal textarea')]
-        .filter(input => input.value !== input.defaultValue)
+        .filter(
+          input =>
+            input.value !== input.defaultValue &&
+            !input.matches('[id^=answer-],[id^=correct-],[id^=clarification-answer-]')
+        )
         .map(input => ({ id: input.id, value: input.value }));
       ticketDialog(state.dialog.key);
       for (const value of values) {
@@ -710,6 +714,7 @@ export function createTicketControls({
         .filter(k => k.startsWith('answer-'))
         .map(k => ({ questionId: k.slice(7), answer: values[k], expectedAnswer: values[`expected-${k.slice(7)}`] }));
       await api(`/api/tickets/${dialog.key}/answers`, { answers });
+      form.dispatchEvent(new Event('saved'));
       await refresh();
       ticketDialog(dialog.key);
       notify('Answers saved together. Peyton will prepare one combined review.');
@@ -728,6 +733,7 @@ export function createTicketControls({
         ...values,
         ...(answers.length ? { clarificationAnswers: answers } : {})
       });
+      form.dispatchEvent(new Event('saved'));
       await refresh();
       ticketDialog(dialog.key);
       const review = result.decisionReviews?.find(r => r.id === values.reviewId);

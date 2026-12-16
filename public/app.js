@@ -1,6 +1,10 @@
+import { html, raw } from './html.js';
+import { createViewState, compactNavigation, deliveryReturn } from './view-state.js';
+import { createHistory } from './history.js';
+import { projectEditor, authoritySummary } from './project-editor.js';
 import { previewAction } from './preview.js';
 import { createHome } from './home.js';
-import { createWorkspaceViews, pageHeading } from './workspace-views.js';
+import { createWorkspaceViews } from './workspace-views.js';
 import { createLearningUI } from './learning.js';
 import { mountRiskFirst } from './risk-first.js';
 import { createScreenshotUI } from './screenshots.js';
@@ -72,8 +76,11 @@ const state = {
 };
 const modal = $('#modal');
 const homeUI = createHome({ state, api, refresh, notify, openDialog, modal, renderApp });
+const viewState = createViewState($('#main'), modal);
+const deliveryNav = deliveryReturn(modal, state, homeUI);
+const historyUI = createHistory({ state, renderApp, providerName, date, providerIssue });
 const askUI = createAskPeyton({ state, api: (...args) => api(...args), modal });
-document.body.insertAdjacentHTML('beforeend', String(askUI.launcher()));
+$('.topbar-right').insertAdjacentHTML('beforeend', String(askUI.launcher()));
 let toastTimer;
 let rememberedProject = '';
 const waitingFor = new Map();
@@ -95,6 +102,7 @@ const workflowUI = createWorkflowUI({
   workerFields,
   syncRunOptions,
   planProject,
+  bindTicket: viewState.bindTicket,
   screenshots: (...args) => screenshotUI.markup(...args),
   checkScreenshots: ticket => checkScreenshotsMarkup(ticket, state.data.runs, { date })
 });
@@ -188,6 +196,10 @@ async function api(path, body, method = 'POST') {
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Request failed.');
+  if (method === 'POST')
+    for (const form of document.querySelectorAll('#main form[data-submitting]')) {
+      if (form.getAttribute('action') === path) viewState.discard(form);
+    }
   return data;
 }
 function notify(message) {
@@ -228,10 +240,14 @@ async function refresh(render = true) {
   if (render) renderApp();
 }
 function openDialog(kind, key, title, body, eyebrow = '') {
+  const back = deliveryNav.prepare(kind);
   if (modal.open) modal.close();
   state.dialog = { kind, key };
   modal.classList.toggle('ticket-dialog', kind === 'ticket' && Boolean(key));
-  modal.innerHTML = `<header class="dialog-header"><div>${eyebrow ? `<p class="eyebrow">${escape(eyebrow)}</p>` : ''}<h1 id="dialog-title">${escape(title)}</h1></div><button type="button" class="close-button" data-action="close" aria-label="Close dialog">×</button></header><div class="dialog-body"><div id="dialog-error" class="error" role="alert" hidden></div><p id="dialog-announcement" class="visually-hidden" role="status" aria-live="polite"></p>${body}</div>`;
+  modal.innerHTML = String(
+    html`<header class="dialog-header"><div>${back}${eyebrow && html`<p class="eyebrow">${eyebrow}</p>`}<h1 id="dialog-title">${title}</h1></div><button type="button" class="close-button" data-action="close" aria-label="Close dialog">×</button></header><div class="dialog-body"><div id="dialog-error" class="error" role="alert" hidden></div><p id="dialog-announcement" class="visually-hidden" role="status" aria-live="polite"></p>${raw(body)}</div>`
+  );
+  modal.scrollTop = 0;
   modal.showModal();
 }
 modal.addEventListener('close', () => {
@@ -239,6 +255,8 @@ modal.addEventListener('close', () => {
 });
 
 function renderApp() {
+  if (!['board', 'attention', 'inbox'].includes(state.view)) state.projectId = '';
+  const restore = viewState.before(state);
   const data = state.data;
   localStorage.setItem(`peyton-project-${state.workspace}`, state.projectId);
   const selectedProject = currentProject(state);
@@ -250,7 +268,7 @@ function renderApp() {
   const inboxCount = (data.captures ?? []).filter(c => c.workspace === state.workspace && pendingIdea(c)).length;
   const needs = todoList(data, { workspace: state.workspace }).length;
   const nav = ([value, symbol, title], shared = false) =>
-    `<button class="nav-button" data-action="view" data-id="${value}" data-scope="${shared ? 'shared' : 'space'}" ${state.view === value && (shared || !state.projectId) ? 'aria-current="page"' : ''}><span class="nav-symbol" aria-hidden="true">${symbol}</span>${title}${value === 'updates' && data.notifications.some(u => u.workspace === state.workspace && !u.readAt) ? `<span class="nav-count">${data.notifications.filter(u => u.workspace === state.workspace && !u.readAt).length}</span>` : ''}${value === 'inbox' && inboxCount ? `<span class="nav-count">${inboxCount}</span>` : ''}${value === 'attention' && needs ? `<span class="nav-count">${needs}</span>` : ''}</button>`;
+    `<button class="nav-button" data-action="view" data-id="${value}" data-scope="${shared ? 'shared' : 'space'}" ${state.view === value && (value !== 'board' || !state.projectId) ? 'aria-current="page"' : ''}><span class="nav-symbol" aria-hidden="true">${symbol}</span>${title}${value === 'updates' && data.notifications.some(u => u.workspace === state.workspace && !u.readAt) ? `<span class="nav-count">${data.notifications.filter(u => u.workspace === state.workspace && !u.readAt).length}</span>` : ''}${value === 'inbox' && inboxCount ? `<span class="nav-count">${inboxCount}</span>` : ''}${value === 'attention' && needs ? `<span class="nav-count">${needs}</span>` : ''}</button>`;
   $('#workspace-heading').textContent = `${state.workspace === 'work' ? 'Work' : 'Personal'} workspace`;
   $('#views').innerHTML = [
     ['home', '⌂', 'Home'],
@@ -282,11 +300,13 @@ function renderApp() {
     recent
       .map(
         project =>
-          `<button class="nav-button project-link" data-action="project" data-id="${escape(project.id)}" ${state.projectId === project.id ? 'aria-current="page"' : ''}><span class="project-square" aria-hidden="true"></span><span>${escape(project.name)}</span></button>`
+          `<button class="nav-button project-link" data-action="project" data-id="${escape(project.id)}" ${state.projectId === project.id ? (state.view === 'board' ? 'aria-current="page"' : 'data-selected="true"') : ''}><span class="project-square" aria-hidden="true"></span><span>${escape(project.name)}</span></button>`
       )
       .join('') +
     (recent.length ? '' : '<p class="hint sidebar-caption">No projects yet</p>') +
     `<button class="nav-button all-projects-link" data-action="all-projects" ${state.view === 'projects' ? 'aria-current="page"' : ''}>All projects <span class="nav-count">${projectsHere().length}</span></button>`;
+  compactNavigation($('.sidebar'));
+  if ($('#tools [aria-current]')) $('.sidebar-tools').open = true;
   if (data.buildInfo) {
     $('#build-version').textContent = `v${data.buildInfo.version} · Build ${data.buildInfo.build}`;
     $('#build-version').title =
@@ -317,33 +337,13 @@ function renderApp() {
                       : state.view === 'attention'
                         ? attentionView()
                         : state.view === 'runs'
-                          ? runsView()
+                          ? historyUI.view()
                           : state.view === 'backups'
-                            ? icloudUI.summary() + settingsUI.backupsView()
+                            ? settingsUI.backupsView() + icloudUI.summary()
                             : connectionsView();
   document.title = `${state.view === 'home' ? 'Home' : state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'To do' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
   askUI.sync();
-}
-function heading(title, description, buttons = '') {
-  return String(pageHeading(title, description, buttons));
-}
-function projectsView() {
-  return (
-    heading(
-      `${state.workspace === 'work' ? 'Work' : 'Personal'} projects`,
-      'Choose a project to see its tickets, ideas and decisions.',
-      '<button class="button primary" data-action="new-project">New project</button>',
-      'ALL PROJECTS'
-    ) +
-    `<div class="project-directory">${
-      projectsHere()
-        .map(
-          project =>
-            `<article class="connection-card"><h2>${escape(project.name)}</h2><p>${escape(project.brief.slice(0, 180) || 'Add context to guide the work.')}</p><p class="hint">${state.data.tickets.filter(t => t.projectId === project.id && t.status !== 'done').length} open tickets</p><button class="button" data-action="project" data-id="${project.id}">Open project</button></article>`
-        )
-        .join('') || '<p class="notice">No projects in this Space yet.</p>'
-    }</div>`
-  );
+  restore();
 }
 function changeSpace(workspace) {
   if (!['work', 'personal'].includes(workspace)) return;
@@ -354,7 +354,7 @@ function changeSpace(workspace) {
   state.view = 'home';
   renderApp();
 }
-const { boardView, attentionView } = createWorkspaceViews({
+const { boardView, attentionView, projectsView } = createWorkspaceViews({
   state,
   ticketsHere,
   projectsHere,
@@ -377,24 +377,6 @@ async function allowOwnerFile(ticketId) {
   await refresh();
   notify(decisionReceipt(result.decisionReviews?.find(r => r.id === file.reviewId) ?? {}, state.data));
 }
-function runsView() {
-  const runs = state.data.runs
-    .filter(
-      run => projectsHere().some(p => p.id === run.projectId) && (!state.projectId || state.projectId === run.projectId)
-    )
-    .toReversed();
-  return (
-    heading(
-      'Every run has a record',
-      'A history of the attempts, outputs, and decisions behind your work.',
-      '',
-      'RUN HISTORY'
-    ) +
-    (runs.length
-      ? `<div class="row-list">${runs.map(run => `<div class="list-row"><div><span class="badge ${run.status === 'succeeded' ? '' : 'neutral'}">${escape(run.status === 'running' && providerIssue(run) ? 'Waiting for provider' : run.status)}</span><h2>${escape(runName(run))}</h2><p>${providerName(run.provider)} · ${escape(run.phaseName)} · ${date(run.startedAt)}${run.imported ? ' · Tickets imported' : ''}</p></div><button class="button" data-action="run" data-id="${escape(run.id)}">${run.type === 'scope' && run.status === 'succeeded' && !run.imported ? 'Review draft tickets' : 'View run'}</button></div>`).join('')}</div>`
-      : '<div class="empty-state"><h2>No runs yet.</h2><p>Scope a project idea or start a ticket phase. You’ll see its progress and output here.</p></div>')
-  );
-}
 function connectionsView() {
   return settingsUI.connectionsView();
 }
@@ -405,9 +387,18 @@ function projectDialog(projectId = '') {
     'project',
     projectId,
     project ? 'Project context' : 'Give your project a home',
-    `<form id="project-form" action="/api/projects" method="post"><div class="field"><label for="project-name">Project name *</label><input id="project-name" name="name" required maxlength="100" value="${escape(project?.name)}" autofocus></div><div class="field"><label for="project-brief">Project brief</label><p class="hint" id="brief-help">Goals, audience, constraints, and decisions every ticket should align with.</p><textarea id="project-brief" name="brief" rows="5" maxlength="20000" aria-describedby="brief-help" placeholder="What are we trying to achieve? What does good look like?">${escape(project?.brief)}</textarea></div>${planningUI.contextFields(project)}${autonomyField(project)}<div class="field"><label for="project-run-limit">Run time limit · minutes</label><input id="project-run-limit" name="runTimeLimitMinutes" type="number" min="5" max="240" step="1" value="${escape(project?.runTimeLimitMinutes ?? '')}" placeholder="15" aria-describedby="run-limit-help"><p class="hint" id="run-limit-help">How long one AI run may take before Peyton stops it. Leave blank for 15 minutes. Raise it for large builds or slow test suites.</p></div><div class="field"><label for="project-path">Local project folder</label><p class="hint" id="path-help">Optional absolute path. Codex will work in this folder. Leave blank for text-only work.</p><input id="project-path" name="path" value="${escape(project?.path)}" placeholder="/Users/you/Projects/example" spellcheck="false" autocapitalize="none" aria-describedby="path-help"></div><div class="field"><label for="project-folder-access">Default folder access for Codex execution</label><select id="project-folder-access" name="folderAccess"><option value="read-only" ${project && project.folderAccess?.mode !== 'read-write' ? 'selected' : ''}>Read-only</option><option value="read-write" ${!project || project.folderAccess?.mode === 'read-write' ? 'selected' : ''}>Read and write · persist for this folder</option></select><p class="hint">Saving authorizes this exact folder for future execution phases. Applies only when a folder is configured. Scoping and decision reviews stay read-only; provider permissions and spending approvals still apply.</p></div>${workCopyUI.isolationField(project)}<div class="form-footer"><span class="hint">${state.workspace === 'work' ? 'Work' : 'Personal'} workspace</span><button class="button primary" type="submit">${project ? 'Save context' : 'Create project'}</button></div></form>${project ? planningUI.permissionsMarkup(project) + signingUI.markup(project) + planningUI.decisionsMarkup(project) + `<div class="form-footer"><button class="button danger" type="button" data-action="delete-item" data-kind="projects" data-id="${project.id}" ${state.data.active ? 'disabled' : ''}>Delete project</button></div>` : ''}`,
+    projectEditor({
+      project,
+      workspace: state.workspace,
+      active: state.data.active,
+      planningUI,
+      workCopyUI,
+      signingUI,
+      autonomyField
+    }),
     'PROJECTS'
   );
+  authoritySummary($('#project-form'));
   state.dialog.expectedUpdatedAt = project?.updatedAt ?? project?.createdAt;
 }
 function ticketDialog(ticketId = '') {
@@ -442,6 +433,7 @@ function ticketDialog(ticketId = '') {
     }
     syncRunOptions();
     ticketControls.decorate(ticket);
+    viewState.bindTicket(ticket);
   } else ticketControls.decorateDraft();
 }
 function workerOptions(selected, workspace, assignment = false) {
@@ -723,6 +715,19 @@ document.addEventListener('click', async event => {
   if (!button || button.disabled) return;
   const { action, id: key } = button.dataset;
   try {
+    if (action === 'discard-settings') {
+      viewState.discard(button.form);
+      renderApp();
+      return;
+    }
+    if (action === 'clear-search') {
+      state.search = '';
+      renderApp();
+      $('#ticket-search').focus();
+      return;
+    }
+    if (action === 'back-delivery') return await deliveryNav.back();
+    if (historyUI.handle(action)) return;
     if (await previewAction(button, event, api, notify)) return;
     if (await homeUI.handle(action, key)) return;
     if (action === 'autopilot-disarm' || action === 'autopilot-stop') {
@@ -749,7 +754,7 @@ document.addEventListener('click', async event => {
     else if (action === 'space') changeSpace(key);
     else if (action === 'view') {
       state.view = key;
-      if (button.dataset.scope === 'space') {
+      if (button.dataset.scope || !['board', 'attention', 'inbox'].includes(key)) {
         state.projectId = '';
         state.search = '';
       }
@@ -799,6 +804,13 @@ document.addEventListener('change', event => {
   screenshotUI.handleChange(event);
   planningUI.handleChange(event);
   workflowUI.handleChange(event);
+  if (event.target.id === 'board-column') {
+    const column = document.querySelector('.column[data-status="' + event.target.value + '"]');
+    column?.querySelector('h2').focus({ preventScroll: true });
+    column?.scrollIntoView({ block: 'nearest', inline: 'start' });
+    event.target.value = '';
+  }
+  if (historyUI.change(event.target)) return;
   if (event.target.id === 'space-select') changeSpace(event.target.value);
   if (event.target.id === 'retry-model') updateRetryEfforts();
   if (event.target.id === 'project-filter') {
@@ -845,7 +857,7 @@ document.addEventListener('submit', async event => {
   const button = event.submitter;
   const values = Object.fromEntries(new FormData(form));
   const dialog = { ...state.dialog };
-  if (form.dataset.submitting) return;
+  if (form.dataset.submitting || form.dataset.stale) return;
   form.dataset.submitting = 'true';
   if (button) button.disabled = true;
   if ($('#dialog-error')) $('#dialog-error').hidden = true;
@@ -940,6 +952,7 @@ document.addEventListener('submit', async event => {
       notify(`${tickets.length} tickets imported. Nothing has started automatically.`);
     } else if (form.dataset.form === 'answer') {
       await api(`/api/tickets/${dialog.key}/questions/${form.dataset.id}`, values);
+      form.dispatchEvent(new Event('saved'));
       await refresh();
       ticketDialog(dialog.key);
       notify('Answer saved. Peyton’s assessment is queued; execution remains paused until review.');
@@ -1048,12 +1061,19 @@ async function poll() {
       state.data.captures,
       state.data.tickets.map(t => [t.id, t.updatedAt]),
       state.data.providerPolicies,
+      state.data.connections.context7,
+      state.data.reviewSettings,
       state.data.runs.map(r => [r.id, r.status, r.events.length, r.events.at(-1)?.at])
     ]);
     if (signature !== state.lastRunSignature) {
       const focused = document.activeElement;
       // Avoid replacing page controls while the user is typing or navigating with a keyboard.
-      if (!$('#main').contains(focused) || modal.open) renderApp();
+      if (
+        modal.open ||
+        focused.id === 'page-title' ||
+        (!$('#main').contains(focused) && !$('.sidebar').contains(focused))
+      )
+        renderApp();
       if (modal.open && state.dialog?.kind === 'run') {
         const run = state.data.runs.find(r => r.id === state.dialog.key);
         const previous = old?.runs.find(r => r.id === run.id);

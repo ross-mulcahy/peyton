@@ -1,3 +1,6 @@
+import { todoList } from './next-step.js';
+import { html, raw } from './html.js';
+import { pageHeading } from './workspace-views.js';
 import { queueView as renderQueue, updatesView as renderUpdates } from './activity-views.js';
 import { benchmarkMarkup } from './benchmarks.js';
 import { usageMarkup } from './usage.js';
@@ -59,6 +62,7 @@ export function createAutomationUI({
   modal,
   fileAccessFields
 }) {
+  const updateLimits = { work: 20, personal: 20 };
   let pendingPaid = null,
     approval = null,
     initialPoll = true;
@@ -106,9 +110,26 @@ export function createAutomationUI({
   function queueView() {
     const jobs = here(state.data.queue ?? []),
       paused = state.data.queueSettings?.paused;
+    const owner = new Map(todoList(state.data, { workspace: state.workspace }).map(row => [row.ticket.id, row]));
+    const running = state.data.runs.find(r => r.status === 'running');
+    const worker = state.data.projects.find(p => p.id === running?.projectId)?.workspace;
     return String(
       renderQueue({
-        jobs: jobs.map(job => ({ ...job, actions: jobActions(job) })),
+        jobs: jobs.map(job => {
+          const row = owner.get(job.ticketId);
+          const kind = row?.kind;
+          return {
+            ...job,
+            actions: jobActions(job),
+            category: ['completed', 'cancelled'].includes(job.status)
+              ? ''
+              : job.manualPause
+                ? [kind, 'Paused by you'].filter(Boolean).join(' · ')
+                : kind
+          };
+        }),
+        worker: worker && (worker === 'work' ? 'Work' : 'Personal'),
+        space: state.workspace === 'work' ? 'Work' : 'Personal',
         paused,
         tickets: state.data.tickets
       })
@@ -136,14 +157,25 @@ export function createAutomationUI({
           outputUsd: ''
         }
       ];
-    return `<p class="eyebrow">SPENDING CONTROLS</p><h1 id="page-title" tabindex="-1">Keep paid work within reach</h1>${usageMarkup(state.data.aiUsage?.[state.workspace], state.data.projects, escape)}${learningMarkup(state.data.learning?.[state.workspace])}${benchmarkMarkup(state.data.benchmarks?.[state.workspace], escape)}${budgetCopy}${pricing.status !== 'confirmed' ? `<p class="notice" role="status">${escape(pricing.model || 'Selected DeepSeek model')}: ${pricing.status === 'missing' ? 'no confirmed price is saved' : 'the saved price needs confirmation'}. Confirm the current input and output prices below, then return to the ticket. Saving prices does not start or approve a paid call.</p>` : ''}<p>Paid API budgets start at $0. Set a ticket budget from the ticket, then explicitly approve each DeepSeek phase. The only exception is independent code review within the per-ticket review allowance below. No automatic provider fallback is used for work phases.</p><p><a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener noreferrer">Check DeepSeek’s current prices</a>. Use the highest applicable input cache-miss and output rates to avoid relying on discounts. Prices must match the exact model ID configured in Connections or selected for the run. Confirm current prices before saving.</p><section class="panel"><h2>Model prices</h2><p>Peyton fetches OpenRouter prices from its public model list and DeepSeek prices from its published pricing page, before each paid quote and at most once a day. A rise of more than 25% waits for you. Codex uses your ChatGPT subscription and has no per-token price.</p><button class="button" type="button" data-action="refresh-prices" ${state.data.active ? 'disabled' : ''}>Fetch current prices now</button></section><form id="billing-rates-form" action="/api/billing/rates" method="post"><h2>Paid model prices · USD per million tokens</h2>${rows.map((rate, index) => `<fieldset class="assignment-fieldset" data-rate-row><legend>Model price ${index + 1}</legend><div class="field"><label for="price-model-${index}">Model ID</label><input id="price-model-${index}" name="model-${index}" value="${escape(rate.model)}" placeholder="deepseek-flash" maxlength="100"></div><div class="form-grid"><div class="field"><label for="price-input-${index}">Input cache-miss price</label><input id="price-input-${index}" name="input-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.inputUsd)}"></div><div class="field"><label for="price-output-${index}">Output price</label><input id="price-output-${index}" name="output-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.outputUsd)}"></div></div>${rate.previous ? `<p class="notice" role="status">The published price rose from ${usd(rate.previous.inputUsd)} / ${usd(rate.previous.outputUsd)} to ${usd(rate.inputUsd)} / ${usd(rate.outputUsd)} per million input / output tokens. Paid work on this model is paused until you save these prices.</p>` : ''}${rate.confirmedAt ? `<p class="hint">${rate.source && rate.source !== 'owner' && !rate.previous ? `Fetched from ${escape(rate.source === 'openrouter' ? 'OpenRouter’s model list' : 'DeepSeek’s pricing page')} ${escape(new Date(rate.fetchedAt ?? rate.confirmedAt).toLocaleString())} · refreshed automatically before paid work` : `Confirmed ${escape(new Date(rate.confirmedAt).toLocaleString())} · expires after 30 days`}. Clear the model ID to remove this price.</p>` : ''}<div class="field"><label for="price-cache-${index}">Cached input price · optional</label><input id="price-cache-${index}" name="cache-${index}" type="number" min="0" max="10000" step="0.000001" value="${escape(rate.cacheInputUsd ?? '')}"><p class="hint">Leave blank to keep a conservative input-price estimate. Reservations always use the full input price.</p></div></fieldset>`).join('')}<div class="checkbox"><input id="confirm-prices" type="checkbox" required><label for="confirm-prices">I checked these prices against the provider’s current pricing.</label></div><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save confirmed prices</button></form>${reviewMarkup()}<h2>Ticket usage · ${state.workspace === 'work' ? 'Work' : 'Personal'}</h2>${
-      here(state.data.tickets)
-        .map(
-          ticket =>
-            `<article class="panel"><button class="text-button" data-action="ticket" data-id="${ticket.id}">${escape(ticket.title)}</button><p>${usd(state.data.spending?.[ticket.id]?.spentUsd)} recorded / reserved of ${usd(ticket.budgetUsd)} estimated API budget</p></article>`
-        )
-        .join('') || '<p class="hint">No tickets in this workspace.</p>'
-    }`;
+    const prices = `${budgetCopy}${pricing.status !== 'confirmed' ? `<p class="notice" role="status">${escape(pricing.model || 'Selected DeepSeek model')}: ${pricing.status === 'missing' ? 'no confirmed price is saved' : 'the saved price needs confirmation'}. Confirm the current input and output prices below, then return to the ticket. Saving prices does not start or approve a paid call.</p>` : ''}<p>Paid API budgets start at $0. Set a ticket budget from the ticket, then explicitly approve each DeepSeek phase. The only exception is independent code review within the per-ticket review allowance below. No automatic provider fallback is used for work phases.</p><p><a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener noreferrer">Check DeepSeek’s current prices</a>. Use the highest applicable input cache-miss and output rates to avoid relying on discounts. Prices must match the exact model ID configured in Connections or selected for the run. Confirm current prices before saving.</p><section class="panel"><h2>Model prices</h2><p>Peyton fetches OpenRouter prices from its public model list and DeepSeek prices from its published pricing page, before each paid quote and at most once a day. A rise of more than 25% waits for you. Codex uses your ChatGPT subscription and has no per-token price.</p><button class="button" type="button" data-action="refresh-prices" ${state.data.active ? 'disabled' : ''}>Fetch current prices now</button></section><form id="billing-rates-form" action="/api/billing/rates" method="post"><h2>Paid model prices · USD per million tokens</h2>${rows.map((rate, index) => `<fieldset class="assignment-fieldset" data-rate-row><legend>Model price ${index + 1}</legend><div class="field"><label for="price-model-${index}">Model ID</label><input id="price-model-${index}" name="model-${index}" value="${escape(rate.model)}" placeholder="deepseek-flash" maxlength="100"></div><div class="form-grid"><div class="field"><label for="price-input-${index}">Input cache-miss price</label><input id="price-input-${index}" name="input-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.inputUsd)}"></div><div class="field"><label for="price-output-${index}">Output price</label><input id="price-output-${index}" name="output-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.outputUsd)}"></div></div>${rate.previous ? `<p class="notice" role="status">The published price rose from ${usd(rate.previous.inputUsd)} / ${usd(rate.previous.outputUsd)} to ${usd(rate.inputUsd)} / ${usd(rate.outputUsd)} per million input / output tokens. Paid work on this model is paused until you save these prices.</p>` : ''}${rate.confirmedAt ? `<p class="hint">${rate.source && rate.source !== 'owner' && !rate.previous ? `Fetched from ${escape(rate.source === 'openrouter' ? 'OpenRouter’s model list' : 'DeepSeek’s pricing page')} ${escape(new Date(rate.fetchedAt ?? rate.confirmedAt).toLocaleString())} · refreshed automatically before paid work` : `Confirmed ${escape(new Date(rate.confirmedAt).toLocaleString())} · expires after 30 days`}. Clear the model ID to remove this price.</p>` : ''}<div class="field"><label for="price-cache-${index}">Cached input price · optional</label><input id="price-cache-${index}" name="cache-${index}" type="number" min="0" max="10000" step="0.000001" value="${escape(rate.cacheInputUsd ?? '')}"><p class="hint">Leave blank to keep a conservative input-price estimate. Reservations always use the full input price.</p></div></fieldset>`).join('')}<div class="checkbox"><input id="confirm-prices" type="checkbox" required><label for="confirm-prices">I checked these prices against the provider’s current pricing.</label></div><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save confirmed prices</button></form>`;
+    const usage = state.data.aiUsage?.[state.workspace];
+    const review = state.data.reviewSettings;
+    const tickets = here(state.data.tickets);
+    const funded = t => t.budgetUsd > 0 || state.data.spending?.[t.id]?.spentUsd > 0;
+    const budget = t =>
+      html`<article class="list-row"><button class="text-button" data-action="ticket" data-id="${t.id}">${t.title}</button><span>${usd(state.data.spending?.[t.id]?.spentUsd)} recorded / reserved of ${usd(t.budgetUsd)}</span></article>`;
+    const unused = tickets.filter(t => !funded(t));
+    return html`${pageHeading('Spending controls', 'Usage and ticket budgets are for this Space. Prices and review settings apply to both Spaces.')}
+ <section class="panel"><h2>${usd(usage?.total?.apiUsd)} estimated / reserved · all time</h2>
+ <p>${pricing.model || 'Selected model'} · ${pricing.status === 'confirmed' ? 'Price confirmed' : 'Price ' + pricing.status + ' · check before paid work'}</p>
+ <p>Automatic review and guidance · ${usd(review?.deepseekMaxUsdPerTicket ?? 0.25)} per ticket · Ask Peyton · ${usd(review?.chatMaxUsdPerProjectDay ?? 0.25)} per project per day</p></section>
+ <details class="context-disclosure"><summary>Prices & paid approvals · ${pricing.status}</summary>${raw(prices)}</details>
+ <details class="context-disclosure"><summary>Review & Ask Peyton allowances</summary>${raw(reviewMarkup())}</details>
+ <details class="context-disclosure"><summary>AI usage by project & phase</summary>${raw(usageMarkup(usage, state.data.projects, escape))}</details>
+ <details class="context-disclosure"><summary>Model comparisons & benchmarks</summary>${raw(learningMarkup(state.data.learning?.[state.workspace]))}${raw(benchmarkMarkup(state.data.benchmarks?.[state.workspace], escape))}</details>
+ <h2>Ticket budgets</h2>${tickets.filter(funded).map(budget)}
+ ${!tickets.length && html`<p>No tickets in this Space.</p>`}
+ ${unused.length > 0 && html`<details class="context-disclosure"><summary>Tickets without a budget or spend · ${unused.length}</summary>${unused.map(budget)}</details>`}`;
   }
   function updatesView() {
     const updates = here(state.data.notifications ?? []).toReversed();
@@ -161,7 +193,9 @@ export function createAutomationUI({
       localStorage.getItem('peyton-desktop-alerts') === 'on' && supported && Notification.permission === 'granted';
     return String(
       renderUpdates({
-        updates: updates.map(update => ({ ...update, fileAllow: fileAllow(update) })),
+        updates,
+        fileAllow,
+        limit: updateLimits[state.workspace],
         supported,
         enabled
       })
@@ -193,6 +227,13 @@ export function createAutomationUI({
     return `<p>Conservative reservation for this call: <strong>${usd(quote.reservationUsd)}</strong>. Available estimated API budget: ${usd(quote.remainingUsd)}.</p><p>Model: ${escape(quote.model)} · ${quote.agentic ? `allowance of ${quote.inputTokenAllowance.toLocaleString()} input and ${quote.maxOutputTokens.toLocaleString()} output tokens across the phase. This is an estimate, not a hard cap: the spending limit on your provider key is the hard stop, and the actual cost is recorded afterwards.` : `maximum ${quote.maxOutputTokens} output tokens.`}</p>${budgetCopy}<p class="notice">This approval is for this phase and current request only. Changes to the request, price or budget require a fresh approval.</p><div class="checkbox"><input id="approve-paid" name="approvePaid" type="checkbox" required><label for="approve-paid">Approve this paid ${escape(quote.provider === 'openrouter' ? 'OpenRouter' : 'DeepSeek')} call up to the displayed estimated reservation.</label></div><button class="button primary" type="submit" ${quote.affordable ? '' : 'disabled'}>Approve & start paid phase</button>${!quote.affordable ? '<p class="error">Increase the ticket API budget before approving.</p>' : ''}`;
   }
   async function handleAction(action, key) {
+    if (action === 'more-updates') {
+      updateLimits[state.workspace] += 20;
+      renderApp();
+      const more = document.querySelector('[data-action=more-updates]');
+      (more ?? document.querySelector('#page-title')).focus({ preventScroll: true });
+      return true;
+    }
     if (action === 'refresh-prices') {
       const { results } = await api('/api/billing/rates/refresh', {});
       await refresh();
