@@ -250,13 +250,22 @@ async function nativeChecks(root, output, step) {
   });
 }
 export async function publishRelease(
-  { root = defaultRoot, verify = repositoryChecks, checks, scan = secretChecks, push, onStep = console.log } = /**
+  {
+    root = defaultRoot,
+    verify = repositoryChecks,
+    checks,
+    scan = secretChecks,
+    push,
+    onStep = console.log,
+    localTests = false
+  } = /**
    * @type {{
    *   root?: string,
    *   verify?: (root: string) => Promise<void>,
    *   checks?: (options: { root: string, output: string, step: Function, docsOnly: boolean }) => Promise<void>,
    *   scan?: (root: string, output: string, step: Function) => Promise<void>,
    *   push?: Function,
+   *   localTests?: boolean,
    *   onStep?: (message: string) => void
    * }}
    */ ({})
@@ -346,7 +355,8 @@ export async function publishRelease(
     if (!retrying) await git(root, 'checkout', '-b', branch);
     if (names.length) {
       onStep(`Checks passed. Committing source to ${branch}…`);
-      await git(root, 'commit', '-m', `Release Peyton v${report.release.version} · Build ${report.release.build}`);
+      const title = 'Release Peyton v' + report.release.version + ' · Build ' + report.release.build;
+      await git(root, 'commit', '-m', title + (localTests ? ' [skip ci]' : ''));
       stagedTree = null;
     } else if (
       !(await git(root, 'rev-list', '--count', `origin/${publishTarget.branch}..HEAD`).catch(() => '1'))
@@ -357,6 +367,8 @@ export async function publishRelease(
       throw Error('Nothing to release: the checked source matches GitHub main.');
     }
     const commit = (await git(root, 'rev-parse', 'HEAD')).trim();
+    const skipHosted = (await git(root, 'log', '-1', '--format=%s')).trim().endsWith('[skip ci]');
+    if (localTests && !skipHosted) throw Error('Retry would publish a commit without the requested CI skip marker.');
     report.commit = commit;
     report.status = 'committed';
     await save();
@@ -394,7 +406,7 @@ export async function publishRelease(
         )
       ).stdout.trim();
       if (remote !== commit) throw Error('Remote commit confirmation did not match. Review GitHub before retrying.');
-      const body = `Release v${report.release.version} · Build ${report.release.build}.\n\nOpened by \`npm run release:publish\` after local validation${report.docsOnly ? ' (documentation-only: app checks skipped)' : ', native packaging and smoke test'}, Gitleaks scans and the configured-credential check passed. Merge after the Validate check passes.`;
+      const body = `Release v${report.release.version} · Build ${report.release.build}.\n\nOpened by \`npm run release:publish\` after local validation${report.docsOnly ? ' (documentation-only: app checks skipped)' : ', native packaging and smoke test'}, Gitleaks scans and the configured-credential check passed. ${skipHosted ? 'Local validation only for this release. Hosted tests were skipped by request.' : 'Merge after the Validate check passes.'}`;
       report.pullRequest = (
         await execute(
           'gh',
@@ -409,6 +421,7 @@ export async function publishRelease(
             `head=${branch}`,
             '-f',
             'base=main',
+            ...(skipHosted ? ['-F', 'draft=true'] : []),
             '-f',
             `body=${body}`,
             '--jq',
@@ -439,11 +452,12 @@ export async function publishRelease(
   }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length > 2) {
+  const localTests = process.argv.length === 3 && process.argv[2] === '--local-tests';
+  if (process.argv.length > 2 && !localTests) {
     console.error('This release command accepts no skip-check or force-push flags.');
     process.exitCode = 1;
   } else
-    await publishRelease().catch(error => {
+    await publishRelease({ localTests }).catch(error => {
       console.error(error.message);
       process.exitCode = 1;
     });

@@ -183,9 +183,15 @@ Home lists the matching rules, the number of disputed sections matched and the r
 
 Home shows the last group result, members, checks and any smaller check results. If the combined run supplies a PNG, the successful result includes a preview. Peyton rechecks the candidate fingerprint and image checksum when opening it. Saved results describe the snapshot that ran. A later change calls for another check.
 
+### Local dependency repair
+
+On a scoped L4 mission, choose **Repair conflicting fixture IDs locally** to compare without contacting a model. Model-assisted repair also runs this step first. When a new numbered sample record collides with a named ID in the same Python mapping, Peyton can move the literal ID to a free number. It checks up to 32 references in the affected copies, including Swift smoke selectors, then repeats the comparison. Home shows which original lines moved and how many sections remain.
+
+This first pass handles one unambiguous collision in demo, sample or fixture data. It considers changed Python and Swift files from the selection. It cannot infer dynamic IDs, migrate real records or rewrite tests. Unsupported references, conflicting ownership or changed inputs stop the proposal. A partial comparison never produces a usable draft. Local-only mode can produce a complete draft without a model if the remaining changes merge cleanly.
+
 ### Model-assisted conflict repair
 
-To request a repair, select 2–20 isolated tickets in an L4 mission and enable **Try one model-assisted conflict repair**. The option starts off. All tickets must have the same first-phase subscription assignment allowed for this workspace. The project needs its current read/write grant. Manual pauses and live connector work stay outside this flow.
+To request a repair, select 2–20 isolated tickets in an L4 mission and enable **Include local repair and try one model-assisted conflict repair**. The option starts off. All tickets must have the same first-phase subscription assignment allowed for this workspace. The project needs its current read/write grant. Manual pauses and live connector work stay outside this flow.
 
 If conflicts remain after local comparison, Peyton can send the selected titles and acceptance criteria, disputed Python or Swift source, and up to 800 characters of context on each side to that subscription provider. Test files and sensitive paths are excluded. Review the selection before enabling this option. Source excerpts can contain private project information. The worker runs without tools in an empty temporary directory. There is no metered fallback. A mission reserves at most one call, with at most four disputed files, 24 sections, 96,000 prompt bytes and five minutes within the mission deadline. Reported usage counts toward the mission token limit. As with other workers, the token cap applies between calls.
 
