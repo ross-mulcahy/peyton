@@ -113,3 +113,51 @@ operation counter with the replacement. Native-only checks requested after an
 AI mission stops do not renew that mission’s time/token allowance or dispatch a
 worker. Their queue entry remains paused after the check. A native fixture pass
 does not establish the real account operation.
+
+## L4 mission evidence and next steps
+
+### Choosing a mission
+
+Open mission readiness and expand **Run selected tickets only**. Selecting a ticket limits the mission to the checked entries. A selected **Resume hold** starts with evidence recovery and can continue into worker phases. **Check eligibility only** reports a technical hold and leaves the queue entry untouched. For a single local check without AI work, use the separate local-check option. Leave all checkboxes empty for the default scope.
+
+A build number is local to a ticket copy. Peyton checks the source, targets, worker provenance and approved profile before executing a new candidate. Replaying a known build also requires the retained identity. Matching saved images can go straight to the worker. Owner sign-off stays separate. Earlier missions appear in readiness after the next start. History begins with the last mission available at upgrade.
+
+### Offline desktop verification
+
+An app can link [PeytonDesktopProbe.swift](../scripts/desktop/PeytonDesktopProbe.swift) into a macOS smoke target. Only enable it in the existing offline smoke path with synthetic fixtures and an in-memory account store. Use the actual build identifier, wait for the fixture to settle and use window coordinates from the rendered view. The runner denies network access. The probe posts events to its own app and uses the enabled menu item's action. It never posts system-wide events or requests Accessibility access.
+
+For example, include this plan in the project's approved native test profile.
+
+```json
+{
+  "native": {
+    "executable": "build/Demo.app/Contents/MacOS/Demo",
+    "desktop": [{ "action": "click", "target": "details", "expect": "panel-open" }]
+  }
+}
+```
+
+In the app's main-actor smoke handler, add the trace before saving the native report.
+
+```swift
+let probe = try PeytonDesktopProbe(window: window, build: build, offline: usingOfflineFixture)
+try await probe.step(.click(buttonCenter), target: "details") {
+    detailsPanel.isVisible ? "panel-open" : nil
+}
+report["desktop"] = probe.report
+```
+
+The observation must initially be absent and become available within five seconds. A plan accepts 1–12 steps using `click`, `double-click`, `menu` or `shortcut`. Keep each PNG under 2 MiB and the entire verification evidence under 6 MiB. The runner checks the order, targets, observed values, build and each frame. The trace is app-reported evidence of the specified interactions. It cannot certify physical input, an original binary built without the probe, a recording or a comparison of two builds.
+
+### Where the proposed capabilities overlap
+
+These are follow-up proposals. Each builds on an existing component and keeps the original mission limits.
+
+| Priority | Current support | Next increment | How to judge it |
+| --- | --- | --- | --- |
+| P2 · Replanning | Ticket guidance detects repeated trouble and validates alternatives and splits into 2–5 tickets. The mission distinguishes local evidence gaps from failures. | After the bounded repair, prepare one alternative or split with the remaining acceptance criteria and dependencies. Keep unsupported evidence as a named gap. Ask before changing agreed scope. | Fewer repeated failures on the same inputs, with every original criterion still accounted for. |
+| P2 · Decisions | Project knowledge ranks prior decisions and answers. Decision review can apply routine continuations and exact grants. | Group equivalent open questions by scope and consequence. Show a recommended answer, its source, affected tickets and what will resume. Surface conflicts and keep permission, spending and acceptance separate. | Fewer repeated questions and no reuse outside the approved scope. |
+| P2 · Integration | Project checks test eligible copies one at a time. A passing check belongs to one source and target fingerprint. | Compose a dependency-closed set on one disposable base, reject collisions and test the combined candidate. Save every input hash with one preview. Isolate a failing subset within budget. | Two individually passing changes that conflict together must fail before review. No writes to the shared folder. |
+| P3 · Outcomes | Outcome tracking measures ticket flow. Project goals, ticket acceptance and build evidence are available separately. | Map original goals to criteria and combined-build evidence. Report met, partial, missing and unverified goals. Propose follow-up work for uncovered goals with links to the gaps. | A finished board cannot conceal an unmet goal or a stale test. |
+
+Start with replanning and decision grouping so a technical gap produces one actionable next step. Combined verification then gives the outcome review a reliable build to assess.
