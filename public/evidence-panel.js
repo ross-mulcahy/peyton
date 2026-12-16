@@ -67,6 +67,23 @@ function semanticEvidence(result) {
   return html`<div>Matched ${result.resolved} of ${result.total} disputed sections${rules.length ? ' · ' + rules.join(', ') : ''}</div>${result.hazards.includes('key') && html`<div>Both edits assign different values to the same dictionary key. Check whether the entries need distinct identifiers.</div>`}${result.lines?.length > 0 && html`<div class="hint">Unresolved edits located at base lines ${result.lines.join(', ')}</div>`}${result.hazards.includes('function') && html`<div>Both edits redefine the same function.</div>`}`;
 }
 
+function expectationEvidence(tests) {
+  if (!tests?.length) return '';
+  return html`<h4>Test expectations · static review</h4>
+    ${tests.map(
+      t => html`<p>${t.path} · ${t.count} tests · ${t.assertions} assertion sites${t.resolved > 0 && ' · ' + t.resolved + (t.resolved === 1 ? ' lookup repaired' : ' lookups repaired')}${t.lines?.length > 0 && ' · lines ' + t.lines.join(', ')}</p>
+      ${
+        t.findings.length > 0 &&
+        html`<ul>${t.findings.map(
+          f => html`<li><strong>${f.policy ? 'Check acceptance criteria' : 'Review exact output'}</strong>
+        <p>The test at line ${f.line} omits ${f.fields.join(', ')} from its expected output. The test at line ${f.peer} retains formatting in another fixture.${f.sourceLines?.length > 0 && ' Related keys appear in ' + t.source + ' at ' + f.sourceLines.join(', ') + '.'}</p>
+        <p>${f.policy ? 'Keep the restrictive check. Confirm where the style restriction applies before changing the implementation. Preserve checks for unsafe content.' : 'Compare the intended output. If the formatting is intentional, include it in the exact expectation and retain the other assertions.'}</p></li>`
+        )}</ul>`
+      }`
+    )}
+    <p class="hint">Static comparison only. No tests edited or run by this comparison.</p>`;
+}
+
 function conflictEvidence(project, receipt, group) {
   if (!receipt) return '';
   const result = receipt.draft && group?.draft === receipt.draft ? group : null;
@@ -89,6 +106,7 @@ function conflictEvidence(project, receipt, group) {
   <ul>${dep.files.map(f => html`<li>${f.path} · original lines ${f.lines.join(', ')}</li>`)}</ul>`
   }${receipt.functions?.length > 0 && html`<ul>${receipt.functions.map(f => html`<li>${f.path} · ${f.caller} → ${f.name} · ${f.resolved ? f.resolved + (f.resolved === 1 ? ' section resolved locally' : ' sections resolved locally') : f.receiver ? 'Rebound to ' + f.receiver : 'Linked for review'}${f.steps && ' · Moved ' + f.steps.count + ' steps from ' + f.steps.from + ' to ' + f.steps.to}</li>`)}</ul>`}${receipt.bodies?.length > 0 && html`<p>Whole functions · ${receipt.bodies.map(b => b.name).join(', ')} · ${receipt.replacements} requested replacements</p>`}<p>${receipt.message || 'One proposal for the selected copies.'}</p>
  ${receipt.files?.length > 0 && html`<ul>${receipt.files.map(f => html`<li>${f.path} · ${f.sections} sections</li>`)}</ul>`}
+ ${expectationEvidence(receipt.expectations)}
  ${receipt.draft && html`<a href="/api/projects/${project.id}/conflict-drafts/${receipt.draft}" target="_blank" rel="noopener">Review draft replacements</a>`}
  <p class="hint">${receipt.calls ?? 0} model calls · ${receipt.tokens ?? 0} tokens · No files applied or tickets accepted.</p></details>`;
 }
