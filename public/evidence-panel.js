@@ -85,9 +85,9 @@ function conflictEvidence(project, receipt, group) {
   return html`<details><summary>${receipt.localOnly ? 'Local repair' : 'Model repair'} · ${label}</summary>
   ${
     dep &&
-    html`<p>Fixture ID ${dep.from} → ${dep.to} on a disposable copy · ${dep.oldCount} → ${dep.remaining} disputed sections after local repair</p>
+    html`<p>Fixture ID ${dep.from} → ${dep.to} on a disposable copy · ${dep.oldCount} → ${dep.remaining} disputed sections after ID repair</p>
   <ul>${dep.files.map(f => html`<li>${f.path} · original lines ${f.lines.join(', ')}</li>`)}</ul>`
-  }<p>${receipt.message || 'One proposal for the selected copies.'}</p>
+  }${receipt.functions?.length > 0 && html`<ul>${receipt.functions.map(f => html`<li>${f.path} · ${f.caller} → ${f.name} · ${f.resolved ? f.resolved + (f.resolved === 1 ? ' section resolved locally' : ' sections resolved locally') : 'Linked for review'}${f.steps && ' · Moved ' + f.steps.count + ' steps from ' + f.steps.from + ' to ' + f.steps.to}</li>`)}</ul>`}<p>${receipt.message || 'One proposal for the selected copies.'}</p>
  ${receipt.files?.length > 0 && html`<ul>${receipt.files.map(f => html`<li>${f.path} · ${f.sections} sections</li>`)}</ul>`}
  ${receipt.draft && html`<a href="/api/projects/${project.id}/conflict-drafts/${receipt.draft}" target="_blank" rel="noopener">Review draft replacements</a>`}
  <p class="hint">${receipt.calls ?? 0} model calls · ${receipt.tokens ?? 0} tokens · No files applied or tickets accepted.</p></details>`;
