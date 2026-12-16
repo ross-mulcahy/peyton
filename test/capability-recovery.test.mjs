@@ -1,3 +1,4 @@
+import { png } from './fixture-png.mjs';
 import { createWorkspace } from '../lib/ticket-workspace.mjs';
 import { missionForm } from '../public/autonomy.js';
 import { nativeObstacle, evidenceGap } from '../lib/native-recovery.mjs';
@@ -72,7 +73,7 @@ async function fixture(
     verificationOptions: {
       commandImpl: async (_argv, { output }) => {
         local++;
-        for (const file of attachments) await writeFile(join(output, file), 'fixture');
+        for (const file of attachments) await writeFile(join(output, file), png());
         await writeFile(
           join(output, 'report.json'),
           JSON.stringify({
@@ -341,4 +342,103 @@ test('AU-19: evidence is constrained to approved capabilities, requested files a
   assert.match(evidenceGap(request, evidence), /Expected build/);
   native.nativeBuild = '44';
   assert.match(evidenceGap(request, evidence), /preview.png/);
+});
+
+test('AU-24 scoped L4 preflights unsupported requests, parks local mismatches, preserves holds and archives the prior mission', async t => {
+  const f = await fixture(t, { isolation: 'ticket', attachments: ['proof.png'] });
+  const { store } = f.app;
+  await f.post('/api/queue/settings', { paused: true });
+  const project = store.put('projects', { ...f.project, autonomy: 'L4' });
+  const route = '/api/projects/' + project.id + '/autopilot',
+    key = 'autopilot:' + project.id;
+  const entries = [];
+  for (const [index, reason] of [
+    'Need build 57',
+    'Record control-click across builds 17 and 18',
+    'Save proof.png',
+    'Unrelated'
+  ].entries()) {
+    const item =
+      index === 0
+        ? f.ticket
+        : await f.post('/api/tickets', {
+            projectId: project.id,
+            title: 'Fixture ' + index,
+            requirements: 'r',
+            acceptance: 'a',
+            phases: ['Build'],
+            provider: 'codex'
+          });
+    const copy = await createWorkspace({
+      folder: f.root,
+      dataDir: f.root + '-data',
+      projectId: project.id,
+      ticketId: item.id
+    });
+    const ticket = store.put('tickets', {
+      ...item,
+      status: 'ready',
+      workCopy: { ...copy, status: 'active', folder: f.root },
+      executionBlocker: {
+        ...blocker,
+        reason,
+        revision: item.revision,
+        phaseId: item.phases[0].id,
+        runId: 'synthetic-' + index
+      }
+    });
+    entries.push(
+      store.put('queue', {
+        ...(await f.post('/api/queue', { ticketId: ticket.id, mode: 'continue' })),
+        status: 'paused',
+        manualPause: true,
+        reason: 'Paused by you.',
+        waitingOn: 'owner'
+      })
+    );
+  }
+  store.put('local_settings', {
+    id: key,
+    projectId: project.id,
+    level: 'L4',
+    runId: 'previous',
+    ticketIds: [f.ticket.id],
+    startedAt: new Date().toISOString(),
+    stoppedAt: new Date().toISOString(),
+    status: 'stopped',
+    stopKind: 'stopped',
+    stopReason: 'Earlier check'
+  });
+  await f.post('/api/queue/settings', { paused: false });
+  const readiness = await (await fetch(f.base + route)).json();
+  assert.ok(readiness.rows.every(r => r.status === 'held'));
+  assert.match(String(missionForm(project, { autopilot: [] }, readiness)), /Resume hold/);
+  const selection = entries
+    .slice(0, 3)
+    .map((j, i) => ({ ticketId: j.ticketId, queueVersion: j.updatedAt, resumeHeld: i !== 1 }));
+  const start = selection =>
+    f.post(route, { action: 'start', plan: readiness.plan, selection, maxMinutes: 2, maxTokens: 100000 });
+  for (const bad of [
+    [],
+    [selection[0], selection[0]],
+    [{ ...selection[0], queueVersion: 'old' }],
+    [{ ...selection[0], resumeHeld: false }]
+  ])
+    await assert.rejects(start(bad));
+  const mission = await start(selection);
+  assert.equal(mission.history[0].reason, 'Earlier check');
+  assert.equal(mission.preflightHolds[0].ticketId, entries[1].ticketId);
+  assert.equal(mission.ticketIds.length, 3);
+  await until(() => store.get('local_settings', key).status !== 'running');
+  const end = store.get('local_settings', key);
+  assert.equal(end.stopKind, 'waiting', end.stopReason);
+  assert.equal(store.get('queue', entries[0].id).waitingOn, 'failure');
+  assert.deepEqual(store.get('queue', entries[1].id), entries[1]);
+  assert.deepEqual(store.get('queue', entries[3].id), entries[3]);
+  const run = store.all('runs').find(r => r.ticketId === entries[2].ticketId && r.type === 'execute');
+  assert.ok(
+    run?.context.peytonChecks.attachments.some(a => a.filename === 'native-proof.png'),
+    end.stopReason
+  );
+  assert.equal(run.context.ticketScreenshots.at(-1).filename, 'native-proof.png');
 });
