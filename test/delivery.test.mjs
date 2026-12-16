@@ -293,3 +293,96 @@ test('DL-02: acceptance reruns checks after a successful batch and refuses newly
   assert.equal(await readFile(join(path, 'a'), 'utf8'), 'delivered');
   assert.equal(calls, 3);
 });
+
+test('AU-28 combined integration finds failures across otherwise passing copies, rejects overlap and rechecks every input', async t => {
+  const { compatibleReviews, currentGroup } = await import('../lib/integration-group.mjs');
+  const { dir } = await folder(t),
+    path = join(dir, 'project'),
+    dataDir = join(dir, 'data');
+  await mkdir(path);
+  for (const name of ['a', 'b']) await writeFile(join(path, name), 'old');
+  const p = {
+    ...project,
+    path,
+    isolation: 'ticket',
+    integration: true,
+    updatedAt: at,
+    testProfile: {
+      version: 1,
+      enabled: true,
+      sources: ['a', 'b'],
+      commands: [{ kind: 'test', name: 'Compatibility', argv: ['test'] }]
+    }
+  };
+  const tickets = [];
+  for (const name of ['a', 'b']) {
+    const copy = await createWorkspace({ folder: path, dataDir, projectId: p.id, ticketId: name });
+    await writeFile(join(copy.path, name), 'new');
+    tickets.push({
+      ...ticket,
+      id: name,
+      title: name,
+      updatedAt: at,
+      workCopy: { ...copy, status: 'active', folder: path }
+    });
+  }
+  const results = [],
+    calls = [];
+  let drift = false;
+  const app = {
+    dataDir,
+    hasActive: () => false,
+    queue: { preferences: () => ({}) },
+    maintain: fn => fn(),
+    store: {
+      get: (k, id) => (k === 'projects' ? p : tickets.find(t => t.id === id)),
+      all: () => tickets,
+      put: (_, row) => {
+        results.push(row);
+        return row;
+      }
+    },
+    projectPath: async x => x,
+    verificationOptions: {
+      commandImpl: async (_, { root }) => {
+        const pair = await Promise.all(['a', 'b'].map(n => readFile(join(root, n), 'utf8')));
+        calls.push(pair.join(','));
+        if (drift && pair.join(',') === 'new,fixed') await writeFile(join(tickets[1].workCopy.path, 'b'), 'late');
+        const passed = pair.join(',') !== 'new,new';
+        return {
+          passed,
+          exitCode: passed ? 0 : 1,
+          log: passed ? '1 test' : 'AssertionError: 1 failed',
+          error: passed ? '' : 'AssertionError'
+        };
+      }
+    }
+  };
+  const ids = ['a', 'b'];
+  const res = await checkProject(app, p, ids);
+  assert.deepEqual(
+    res.map(r => r.passed),
+    [true, true, false]
+  );
+  assert.deepEqual(calls, ['new,old', 'old,new', 'new,new', 'new,old', 'old,new']);
+  assert.equal(res.at(-1).probes.length, 2);
+  assert.equal(await readFile(join(path, 'a'), 'utf8'), 'old');
+  await writeFile(join(tickets[1].workCopy.path, 'b'), 'fixed');
+  const pass = (await checkProject(app, p, ids)).at(-1);
+  assert.ok(pass.passed, pass.message);
+  assert.equal(pass.inputs.length, 2);
+  assert.ok(currentGroup(pass, p, tickets));
+  assert.equal(currentGroup(pass, p, [{ ...tickets[0], revision: 2 }, tickets[1]]), false);
+  drift = true;
+  assert.match((await checkProject(app, p, ids)).at(-1).message, /changed/);
+  await writeFile(join(tickets[1].workCopy.path, 'a'), 'other');
+  assert.match((await checkProject(app, p, ids)).at(-1).message, /overlap/);
+  tickets[1].dependencies = ['a'];
+  assert.deepEqual(compatibleReviews(p, [tickets[1]], tickets), []);
+  assert.deepEqual(
+    compatibleReviews(p, tickets.slice().reverse(), tickets).map(t => t.id),
+    ids
+  );
+  tickets[0].questions = [{ answer: '' }];
+  assert.deepEqual(compatibleReviews(p, tickets, tickets), []);
+});

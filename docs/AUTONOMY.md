@@ -159,9 +159,24 @@ On Home, **Review & answer** lists matching questions and the next phase for eac
 
 Select **Remember** to reuse a short display value in future L4 work for the same project. Peyton checks the source, mission scope, holds and budget each time, records the source on the answer and schedules the usual decision review. Correcting or deleting the source prevents reuse. Choose **Stop reusing** in **Project knowledge** to remove a default. Approval, spending, access and visual sign-off stay separate.
 
+### Recording a desktop comparison
+
+In Home, open **Desktop recordings** for a project with an enabled native test profile and an isolated, paused ticket. Choose the ticket, app bundle path relative to its working copy, expected build number and a duration from 5 to 120 seconds. Use a test app designed for offline demo data. The recorder needs macOS 15 or later, the Swift toolchain and macOS screen recording permission. It does not request Accessibility privileges.
+
+**Launch & record** checks the signature and bundle metadata, copies the app into a temporary directory, and runs that copy with a temporary home and a network restriction. ScreenCaptureKit includes only the launched app’s windows on its initial display. It excludes audio and the system cursor. The app closes when recording ends. Use the controls during capture, or select automatic steps for a smoke target implementing the configured desktop plan. The probe supports click, double-click, right-click menu, Control-click menu (`control-menu`) and shortcut actions. An automated clip needs the expected observation and a frame digest for every step in order.
+
+Record each requested build separately. The local MP4 files stay in the workspace recordings directory. Review clips from Home. On explicit ticket selection L4 rechecks the recording digests, app bundles, ticket revision, blocker and source/target fingerprints. Matching clips move the mission item to human review. They do not prove a negative control, grant access, or change the ticket’s acceptance criteria. A mismatch leaves verification unresolved. The single-build smoke runner cannot satisfy a recording request by itself.
+
+### Continuous integration
+
+Enable integration in Project context. With two or more eligible completed copies in Review, L4 checks the combined changes on a temporary copy of the current project. **Check ready copies** also runs this from Home. A scoped mission only considers selected copies and skips the separate project-wide delivery check. A read-only overlap check for selections of 2–20 active copies can flag shared paths before ticket completion, even when integration is disabled.
+
+Peyton orders up to 20 copies whose prerequisites are accepted or included in the group. It rejects edits to the same file, changed base content and sensitive paths. Group checks use the approved local profile. A local assertion failure can trigger two smaller checks when the halves have their prerequisites. Both halves passing leaves the original failure visible. No candidate is applied. Individual acceptance still checks the current shared project.
+
+Home shows the last group result, members, checks and any smaller check results. If the combined run supplies a PNG, the successful result includes a preview. Peyton rechecks the candidate fingerprint and image checksum when opening it. Saved results describe the snapshot that ran. A later change calls for another check.
+
 ### Remaining proposals
 
 | Priority | Current support | Next increment | How to judge it |
 | --- | --- | --- | --- |
-| P2 · Integration | Project checks test eligible copies one at a time. A passing check belongs to one source and target fingerprint. | Compose a dependency-closed set on one disposable base, reject collisions and test the combined candidate. Save every input hash with one preview. Isolate a failing subset within budget. | Two individually passing changes that conflict together must fail before review. No writes to the shared folder. |
 | P3 · Outcomes | Outcome tracking measures ticket flow. Project goals, ticket acceptance and build evidence are available separately. | Map original goals to criteria and combined-build evidence. Report met, partial, missing and unverified goals. Propose follow-up work for uncovered goals with links to the gaps. | A finished board cannot conceal an unmet goal or a stale test. |

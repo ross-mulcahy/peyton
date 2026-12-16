@@ -1,3 +1,4 @@
+import { evidencePanel } from './evidence-panel.js';
 import { groupDialog, homeDecisions, decisionCard, preferenceList, replanMarkup } from './mission-insights.js';
 import { missionForm } from './autonomy.js';
 import { projectDelivery, dependencyActions } from './project-delivery.js';
@@ -66,7 +67,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       ${project.context?.goals && html`<details><summary>Agreed goals</summary><p class="prewrap">${project.context.goals}</p></details>`}
       ${
         project.integration === true &&
-        html`<details><summary>Integration queue</summary><p class="hint">Check up to 20 separate copies against accepted work in sequence. Acceptance checks again before applying each change.</p>
+        html`<details><summary>Integration queue</summary><p class="hint">Check up to 20 reviewed copies individually and together on a disposable base. Acceptance checks again before applying each change.</p>
       ${[...byId.values()]
         .filter(t => t.projectId === project.id && t.status === 'review' && t.workCopy?.status === 'active')
         .map(t => {
@@ -74,6 +75,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
           return html`<p>${t.title} · ${receipt ? date(receipt.at) + ' · ' + receipt.message : 'Unchecked'}</p>`;
         })}${action('integrate', project.id, 'Check ready copies')}</details>`
       }
+      ${evidencePanel(data, project, date)}
       <div class="actions">${action('delivery', project.id, 'Delivery review')}${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
     };
     return html`<div class="delivery-home">${pageHeading('Home', 'Since ' + date(since), action('caught-up', workspace, 'Mark caught up'))}
@@ -162,7 +164,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         .slice(0, 20)
         .map(t => t.id);
       if (!ticketIds.length) throw Error('No separate copies with accepted prerequisites are ready.');
-      notify('Checking combined sources in sequence…');
+      notify('Checking individual copies and the combined build…');
       const results = await api('/api/projects/' + key + '/integration', { ticketIds });
       await refresh();
       notify(results.find(r => !r.passed)?.message ?? 'Integration checks passed. Acceptance is still yours.');
@@ -190,6 +192,20 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     return true;
   }
   async function submit(form, values, dialog) {
+    if (form.dataset.home === 'record-window') {
+      notify('Starting offline capture. Use the test app until it closes.');
+      await api('/api/tickets/' + values.ticketId + '/recordings', {
+        action: 'record',
+        bundle: values.bundle,
+        build: values.build,
+        seconds: Number(values.seconds),
+        automated: values.automated === 'on',
+        offline: values.offline === 'on'
+      });
+      await refresh();
+      notify('Recording saved for review.');
+      return true;
+    }
     if (['group-answer', 'forget-answer'].includes(form.dataset.home)) {
       const forget = form.dataset.home === 'forget-answer';
       await api(

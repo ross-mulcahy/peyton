@@ -44,7 +44,7 @@ final class PeytonDesktopProbe: NSObject {
     }
 
     enum Input {
-        case click(NSPoint), doubleClick(NSPoint), menu(NSPoint, String), shortcut(String, UInt16)
+        case click(NSPoint), doubleClick(NSPoint), menu(NSPoint, String), controlMenu(NSPoint, String), shortcut(String, UInt16)
     }
 
     func step(_ input: Input, target: String, observe: () -> String?) async throws {
@@ -68,13 +68,13 @@ final class PeytonDesktopProbe: NSObject {
                     else { throw Failure.unavailable }
                 NSApp.postEvent(event, atStart: false)
             }
-        case let .click(point), let .doubleClick(point), let .menu(point, _):
+        case let .click(point), let .doubleClick(point), let .menu(point, _), let .controlMenu(point, _):
             guard view.bounds.contains(view.convert(point, from: nil)) else { throw Failure.unavailable }
             var types: [NSEvent.EventType] = [.leftMouseDown, .leftMouseUp]
             switch input {
-            case let .menu(_, title):
-                action = "menu"
-                types = [.rightMouseDown, .rightMouseUp]
+            case let .menu(_, title), let .controlMenu(_, title):
+                if case .controlMenu = input { action = "control-menu" }
+                else { action = "menu"; types = [.rightMouseDown, .rightMouseUp] }
                 requestedItem = title
                 invoked = false
                 notifications.addObserver(self, selector: #selector(tracking(_:)),
@@ -85,7 +85,7 @@ final class PeytonDesktopProbe: NSObject {
             for count in 1...(action == "double-click" ? 2 : 1) {
                 if count == 2 { try await Task.sleep(nanoseconds: 80_000_000) }
                 for type in types {
-                    guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: action == "control-menu" ? [.control] : [],
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: number, context: nil,
                         eventNumber: 2 * steps.count + count, clickCount: count, pressure: type == .leftMouseUp ? 0 : 1) else { throw Failure.unavailable }
                     NSApp.postEvent(event, atStart: false)
