@@ -25,7 +25,7 @@ import { createWorkCopyUI } from '/work-copy.js';
 import { createTicketRevise } from '/ticket-revise.js';
 import { createDraftReviewUI } from '/draft-review.js';
 import { createRunRecord } from '/run-record.js';
-import { autonomyField } from '/autonomy.js';
+import { autonomyLevels, autonomyField } from '/autonomy.js';
 
 const $ = selector => document.querySelector(selector);
 const escape = value =>
@@ -673,7 +673,7 @@ function runDialog(runId) {
     `<div id="run-progress">${progressPanel(
       run,
       state.data.tickets.find(t => t.id === run.ticketId)
-    )}</div><div id="run-live">${runMarkup(run)}</div>${run.ticketId ? `<div class="form-footer"><button class="button" data-action="ticket" data-id="${escape(run.ticketId)}">Open ticket & questions</button><button class="button" data-action="review" data-id="${escape(run.ticketId)}">Review deliverables</button></div>` : ''}${review ? `<form id="import-form" action="/api/runs/${run.id}/import" method="post"><p class="notice">These are drafts. Edit the requirements, acceptance criteria, and phases below. Importing creates Inbox tickets; it does not start work.</p>${run.result.tickets.map((ticket, index) => `<fieldset class="draft-ticket"><legend>Draft ticket ${index + 1}</legend><div class="field"><label for="draft-title-${index}">Title *</label><input id="draft-title-${index}" name="title-${index}" value="${escape(ticket.title)}" maxlength="200" required></div><div class="field"><label for="draft-requirements-${index}">Requirements</label><textarea id="draft-requirements-${index}" name="requirements-${index}" maxlength="20000">${escape(ticket.requirements)}</textarea></div><div class="field"><label for="draft-acceptance-${index}">Acceptance criteria</label><textarea id="draft-acceptance-${index}" name="acceptance-${index}" maxlength="20000">${escape(ticket.acceptance)}</textarea></div><div class="field"><label for="draft-phases-${index}">Phases · one per line</label><textarea id="draft-phases-${index}" name="phases-${index}" required maxlength="800">${escape(ticket.phases.join('\n'))}</textarea></div></fieldset>`).join('')}<button class="button primary" type="submit">Import ${run.result.tickets.length} tickets into Inbox</button></form>` : ''}`,
+    )}</div><div id="run-live">${runMarkup(run)}</div>${run.ticketId ? `<div class="form-footer"><button class="button" data-action="ticket" data-id="${escape(run.ticketId)}">Open ticket & questions</button><button class="button" data-action="review" data-id="${escape(run.ticketId)}">Review deliverables</button></div>` : ''}${review ? `<form id="import-form" action="/api/runs/${run.id}/import" method="post"><p class="notice">These are drafts. Edit the requirements, acceptance criteria, and phases below. ${state.data.projects.find(p => p.id === run.projectId)?.autonomy === 'L3' ? 'Importing starts project autopilot with the default limits.' : 'Importing creates Inbox tickets. Start work from the board.'}</p>${run.result.tickets.map((ticket, index) => `<fieldset class="draft-ticket"><legend>Draft ticket ${index + 1}</legend><div class="field"><label for="draft-title-${index}">Title *</label><input id="draft-title-${index}" name="title-${index}" value="${escape(ticket.title)}" maxlength="200" required></div><div class="field"><label for="draft-requirements-${index}">Requirements</label><textarea id="draft-requirements-${index}" name="requirements-${index}" maxlength="20000">${escape(ticket.requirements)}</textarea></div><div class="field"><label for="draft-acceptance-${index}">Acceptance criteria</label><textarea id="draft-acceptance-${index}" name="acceptance-${index}" maxlength="20000">${escape(ticket.acceptance)}</textarea></div><div class="field"><label for="draft-phases-${index}">Phases · one per line</label><textarea id="draft-phases-${index}" name="phases-${index}" required maxlength="800">${escape(ticket.phases.join('\n'))}</textarea></div></fieldset>`).join('')}<button class="button primary" type="submit">Import ${run.result.tickets.length} tickets into Inbox</button></form>` : ''}`,
     run.type === 'scope' ? 'PROJECT SCOPING' : 'EXECUTION RECORD'
   );
   if (review) draftReviewUI.mount(runId);
@@ -725,10 +725,10 @@ document.addEventListener('click', async event => {
   try {
     if (await previewAction(button, event, api, notify)) return;
     if (await homeUI.handle(action, key)) return;
-    if (action === 'autopilot-start' || action === 'autopilot-stop') {
-      await api(`/api/projects/${key}/autopilot`, { action: action === 'autopilot-start' ? 'start' : 'stop' });
+    if (action === 'autopilot-disarm' || action === 'autopilot-stop') {
+      await api(`/api/projects/${key}/autopilot`, { action: action === 'autopilot-disarm' ? 'disarm' : 'stop' });
       await refresh();
-      notify(action === 'autopilot-start' ? 'Project autopilot started.' : 'Project autopilot stopped.');
+      notify(action === 'autopilot-disarm' ? 'Automatic resume disabled.' : 'Project autopilot stopped.');
       return;
     }
     if (action === 'ask-peyton') return await askUI.open();
@@ -835,6 +835,10 @@ document.addEventListener('input', event => {
   }
 });
 
+document.addEventListener('change', event => {
+  if (event.target.id === 'project-autonomy')
+    $('#autonomy-summary').textContent = autonomyLevels.find(level => level.id === event.target.value).summary;
+});
 document.addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.target;
@@ -1028,6 +1032,8 @@ async function poll() {
     const signature = JSON.stringify([
       state.data.routines,
       state.data.autopilot,
+      state.data.deliveries,
+      state.data.controls,
       state.data.integrations,
       state.data.benchmarks,
       state.data.queue,

@@ -13,23 +13,10 @@ export function delivery(data, workspace, since, projectId = '') {
   const scoped = { ...data, tickets, projects, runs };
   const todo = todoList(scoped, { workspace });
   const reviews = tickets.filter(t => t.status === 'review');
-  const held = new Set();
   const decisions = todo.filter(({ ticket, step }) => {
     if (step.action.key === 'review') return false;
     const job = data.queue?.find(j => j.ticketId === ticket.id && !['completed', 'cancelled'].includes(j.status));
-    const mission = data.autopilot?.find(m => m.projectId === ticket.projectId);
-    if (
-      step.action.key === 'queue' &&
-      job?.status === 'paused' &&
-      !job.manualPause &&
-      job.autopilotPaused &&
-      mission?.status === 'stopped' &&
-      !job.waitingOn &&
-      job.reason?.startsWith('Project autopilot stopped.')
-    ) {
-      held.add(ticket.id);
-      return false;
-    }
+    if (step.action.key === 'queue' && job?.waitingOn === 'failure' && !job.manualPause) return false;
     return true;
   });
   const events = [];
@@ -67,7 +54,13 @@ export function delivery(data, workspace, since, projectId = '') {
     const mission = data.autopilot?.find(m => m.projectId === project.id);
     const active = runs.find(r => r.projectId === project.id && r.status === 'running');
     const waiting = steps.filter(s => s.step.owner === 'ticket').length;
-    const blocked = steps.filter(s => s.step.status === 'Blocked on Peyton');
+    const blocked = steps.filter(
+      s =>
+        s.step.status === 'Blocked on Peyton' ||
+        data.queue?.some(
+          j => j.ticketId === s.ticket.id && j.status === 'paused' && j.waitingOn === 'failure' && !j.manualPause
+        )
+    );
     const queued = steps.filter(s => s.step.status === 'Queued for Peyton');
     return {
       project,
@@ -76,7 +69,7 @@ export function delivery(data, workspace, since, projectId = '') {
       reviews: open.filter(t => t.status === 'review').length,
       verified: open.filter(verifiedByPeyton).length,
       mission,
-      held: open.filter(t => held.has(t.id)).length,
+      held: steps.filter(row => row.step.status === 'Mission paused').length,
       resumed: items.reduce(
         (n, t) => n + (t.decisionReviews ?? []).filter(r => r.status === 'applied' && r.appliedBy === 'peyton').length,
         0
@@ -100,7 +93,9 @@ export function consequence(ticket, step, data) {
     job?.manualPause || data.queueSettings?.paused
       ? 'Dispatch stays paused.'
       : mission?.status === 'stopped' && mission.stopKind !== 'waiting' && mission.ticketIds?.includes(ticket.id)
-        ? 'Project autopilot stays stopped until you start a new mission.'
+        ? mission.stopKind === 'failed'
+          ? 'Autopilot can resume after the failed phase succeeds on the same plan within the original limits.'
+          : 'Project autopilot stays stopped until you start a new mission.'
         : !job
           ? 'No phase is queued.'
           : job.mode === 'one' || project?.autonomy === 'L0'
