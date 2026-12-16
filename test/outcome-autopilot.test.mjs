@@ -355,6 +355,8 @@ test('AU-28 scoped L4 tests only the two selected completed copies together and 
   await mkdir(path);
   const names = ['a', 'b', 'c'];
   for (const file of names) await writeFile(join(path, file), '0');
+  const common = 'before\nunchanged\nafter\n';
+  await writeFile(join(path, 'shared'), common);
   const calls = [];
   const app = createApp({
     dataDir,
@@ -364,6 +366,7 @@ test('AU-28 scoped L4 tests only the two selected completed copies together and 
     verificationOptions: {
       commandImpl: async (_, { root }) => {
         const pair = (await Promise.all(names.map(n => readFile(join(root, n), 'utf8')))).join('');
+        if (pair === '110') assert.equal(await readFile(join(root, 'shared'), 'utf8'), 'A\nunchanged\nB\n');
         calls.push(pair);
         return pair === '110'
           ? { passed: false, exitCode: 1, log: 'AssertionError: 1 failed', error: 'AssertionError' }
@@ -402,6 +405,10 @@ test('AU-28 scoped L4 tests only the two selected completed copies together and 
     const item = app.store.newTicket(p, { title: name });
     const copy = await createWorkspace({ folder: path, dataDir, projectId: p.id, ticketId: item.id });
     await writeFile(join(copy.path, name), '1');
+    await writeFile(
+      join(copy.path, 'shared'),
+      name === 'a' ? common.replace('before', 'A') : common.replace('after', name.toUpperCase())
+    );
     app.store.put('tickets', {
       ...item,
       status: 'review',
@@ -418,6 +425,9 @@ test('AU-28 scoped L4 tests only the two selected completed copies together and 
   await post(route, { action: 'start', plan, selection });
   const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
   for (let i = 0; i < 500 && mission().status === 'running'; i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal(mission().overlap.resolved, 1);
+  assert.equal(app.store.get('local_settings', 'combined:' + p.id).resolution.files[0].outcome, 'merged');
+  assert.equal(await readFile(join(path, 'shared'), 'utf8'), common);
   assert.equal(mission().stopKind, 'waiting', JSON.stringify(mission().checks));
   assert.equal(mission().checks.filter(c => c.ticketIds?.length === 2 && c.status === 'failed').length, 1);
   assert.ok(mission().waiting.some(w => w.title === 'Combined build'));
