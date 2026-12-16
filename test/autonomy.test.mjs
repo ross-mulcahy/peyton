@@ -209,3 +209,55 @@ test('autopilot orders tickets prerequisites first and keeps project order other
     ['a', 'b', 'c', 'd']
   );
 });
+
+test('AU-13: accepting an L3 prerequisite resumes its waiting child on the original mission', async t => {
+  const { request, until } = await fixture(t, () => result);
+  const project = (await request('/api/projects', { name: 'Delivery', workspace: 'personal', autonomy: 'L3' })).data;
+  const first = (await request('/api/tickets', twoPhases(project.id))).data;
+  const child = (
+    await request('/api/tickets', { ...twoPhases(project.id), title: 'Dependent', dependencies: [first.id] })
+  ).data;
+  await request('/api/projects/' + project.id + '/autopilot', { action: 'start' });
+  const stopped = await until(s => s.autopilot[0]?.stopKind === 'waiting');
+  const ready = stopped.tickets.find(t => t.id === first.id);
+  const accepted = await request('/api/tickets/' + first.id + '/review', {
+    decision: 'accept',
+    revision: ready.revision,
+    expectedUpdatedAt: ready.updatedAt
+  });
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.data));
+  const finished = await until(s => s.tickets.find(t => t.id === child.id)?.status === 'review');
+  assert.equal(finished.autopilot[0].runId, stopped.autopilot[0].runId);
+  assert.equal(finished.autopilot[0].startedAt, stopped.autopilot[0].startedAt);
+});
+
+test('AU-13: accepting a prerequisite preserves a manual pause on the waiting ticket', async t => {
+  const { request, until, state } = await fixture(t, () => result);
+  const project = (await request('/api/projects', { name: 'Manual hold', workspace: 'personal', autonomy: 'L3' })).data;
+  const first = (await request('/api/tickets', twoPhases(project.id))).data;
+  const child = (
+    await request('/api/tickets', { ...twoPhases(project.id), title: 'Dependent', dependencies: [first.id] })
+  ).data;
+  await request('/api/projects/' + project.id + '/autopilot', { action: 'start' });
+  const stopped = await until(s => s.autopilot[0]?.stopKind === 'waiting');
+  const job = stopped.queue.find(j => j.ticketId === child.id);
+  assert.equal((await request('/api/queue/' + job.id + '/pause', {})).status, 200);
+  const ready = stopped.tickets.find(t => t.id === first.id);
+  assert.equal(
+    (
+      await request('/api/tickets/' + first.id + '/review', {
+        decision: 'accept',
+        revision: ready.revision,
+        expectedUpdatedAt: ready.updatedAt
+      })
+    ).status,
+    200
+  );
+  const after = await state();
+  assert.equal(after.autopilot[0].status, 'stopped');
+  assert.equal(after.queue.find(j => j.id === job.id).manualPause, true);
+  assert.equal(
+    after.runs.some(r => r.ticketId === child.id),
+    false
+  );
+});

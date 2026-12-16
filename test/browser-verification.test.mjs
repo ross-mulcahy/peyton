@@ -264,3 +264,55 @@ test('browser screenshots are saved before traces so large traces cannot crowd t
   assert.ok(!names.includes('browser-mobile-trace.zip'));
   assert.ok(result.artifactWarnings.some(w => w.includes('browser-mobile-trace.zip')));
 });
+
+test(
+  'DL-03: Chrome preview serves frozen interactive files offline and rejects a stale launch',
+  needsChrome,
+  async t => {
+    const { createPreview } = await import('../lib/preview.mjs');
+    const { chromium } = await import('playwright-core');
+    const path = await fixture(t);
+    const profile = testProfile(interestProfile());
+    const project = { id: 'p', path, testProfile: profile };
+    const ticket = { id: 't', projectId: 'p', revision: 1, status: 'review', updatedAt: 'one' };
+    const { report } = await run(path, profile);
+    const check = {
+      id: 'r',
+      status: 'succeeded',
+      ticketId: 't',
+      revision: 1,
+      provider: 'local',
+      type: 'verification',
+      context: { project },
+      report
+    };
+    let browser;
+    const preview = createPreview(
+      {
+        store: { get: table => (table === 'tickets' ? ticket : project), where: () => [check] },
+        projectPath: async x => x,
+        hasActive: () => false
+      },
+      async () => (browser = await chromium.launch({ channel: 'chrome', headless: true }))
+    );
+    t.after(() => preview.close());
+    const body = { runId: 'r', expectedUpdatedAt: 'one' };
+    await preview.open('t', body);
+    const page = browser.contexts()[0].pages()[0];
+    await page.getByLabel('Email address *').fill('bad');
+    await page.getByRole('button').click();
+    assert.match(await page.getByRole('alert').innerText(), /valid email/);
+    assert.equal(await page.evaluate(async () => (await fetch('/unlisted.txt')).status), 404);
+    assert.equal(
+      await page.evaluate(async () =>
+        fetch('https://outside.invalid/').then(
+          () => true,
+          () => false
+        )
+      ),
+      false
+    );
+    await writeFile(join(path, 'index.html'), 'stale');
+    await assert.rejects(preview.open('t', body), /current passing/);
+  }
+);

@@ -1,3 +1,5 @@
+import { createPreview } from './lib/preview.mjs';
+import { createRoutines } from './lib/routines.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -138,13 +140,18 @@ export function createApp(
     });
   }
 
+  app.preview = createPreview(app);
+  app.routines = createRoutines(app);
   const server = (app.server = createHttpServer(app, createApi(app)));
   server.once('listening', () => {
+    app.routines.schedule();
     app.cloud.start();
     kickDecisionReviews();
   });
   async function close() {
     app.closing = true;
+    app.routines.close();
+    await app.preview.close();
     app.appChecks.manager.close();
     app.changes.close();
     app.queue.close();
