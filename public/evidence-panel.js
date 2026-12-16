@@ -22,7 +22,7 @@ export function evidencePanel(data, project, date) {
   const resolution = report =>
     report?.files?.length > 0 &&
     html`<ul>${report.files.map(f => html`<li><strong>${f.path}</strong> · ${f.outcome === 'merged' ? 'Merged' : f.outcome === 'identical' ? 'Identical changes' : f.reason || 'Shared file'}${f.conflicts ? ' · ' + f.conflicts + ' conflicting ' + (f.conflicts === 1 ? 'section' : 'sections') : ''}${semanticEvidence(f.semantic)}<div class="hint">${(f.competing ?? f.ticketIds).map(title).join(' · ')}${f.drift ? ' · Current project changed' : ''}</div></li>`)}</ul>${report.resolved + report.blocked > report.files.length && html`<p>Additional files exceed the comparison limit.</p>`}`;
-  return html`${conflictEvidence(project, mission?.conflictRepair, group, overlap)}${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${
+  return html`${desktopReview(project, mission, tickets)}${conflictEvidence(project, mission?.conflictRepair, group, overlap)}${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${
     group &&
     html`<details><summary>${group.message}</summary><p class="hint">Last checked ${date(group.at)} · ${group.ticketIds.map(title).join(' · ')}</p>
  ${resolution(group.resolution)}
@@ -82,6 +82,24 @@ function expectationEvidence(tests) {
       }`
     )}
     <p class="hint">Static comparison only. No tests edited or run by this comparison.</p>`;
+}
+
+function desktopReview(project, mission, tickets) {
+  const preview = mission?.conflictRepair?.preview;
+  if (!preview) return '';
+  if (!preview.ready)
+    return html`<p role="status">Desktop preview stopped during ${preview.step}. Tickets remain held.</p>`;
+  const path = '/api/projects/' + project.id + '/review-builds/' + preview.key + '/';
+  const selected = tickets.filter(t => mission.ticketIds.includes(t.id));
+  const questions = selected.reduce((sum, t) => sum + (t.questions?.filter(q => !q.answer).length ?? 0), 0);
+  const proof = mission.preflightHolds?.filter(h => h.recordings?.length).length ?? 0;
+  return html`<section class="offline-review"><h4>Ready for offline review · v${preview.identity.version} · Build ${preview.identity.build}</h4>
+ <p>${selected.length} tickets · ${preview.count} native checks passed · ${preview.images.length} screenshots${preview.steps > 0 && ' · ' + preview.steps + ' observed steps'}</p>
+ <form data-home="replay-build"><input type="hidden" name="key" value="${preview.key}"><input type="hidden" name="projectId" value="${project.id}"><button type="submit" class="button">Replay offline demo</button></form>
+ <p class="hint">Runs the checked snapshot in a sandbox and closes it automatically. No installation or live access.</p>
+ ${preview.recording ? html`<video controls preload="none" class="desktop-recording" aria-label="Offline demo recording" src="${path}capture.mp4"></video>` : html`<p class="hint">Window recording unavailable. Review the saved screenshots.</p>`}
+ <details><summary>View screenshots</summary><ul>${preview.images.map(image => html`<li><a href="${path}${image.name}" target="_blank" rel="noopener">${image.name.replace(/\.png$/, '').replaceAll('-', ' ')}</a></li>`)}</ul></details>
+ <p>${questions} unanswered ${questions === 1 ? 'question' : 'questions'}${proof > 0 && html` · Earlier recordings to review for ${proof} ${proof === 1 ? 'ticket' : 'tickets'}`}. Acceptance remains separate.</p></section>`;
 }
 
 function heldEvidence(checks) {

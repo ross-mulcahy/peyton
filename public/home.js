@@ -192,6 +192,14 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     return true;
   }
   async function submit(form, values, dialog) {
+    if (form.dataset.home === 'replay-build') {
+      notify('Starting the checked offline demo. It closes when the checks finish.');
+      const result = await api('/api/projects/' + values.projectId + '/review-builds/' + values.key + '/replay', {
+        offline: true
+      });
+      notify('Offline replay passed ' + result.count + ' native checks. Tickets remain held.');
+      return true;
+    }
     if (form.dataset.home === 'record-window') {
       notify('Starting offline capture. Use the test app until it closes.');
       await api('/api/tickets/' + values.ticketId + '/recordings', {
@@ -228,7 +236,8 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         maxTokens: Number(values.maxTokens),
         localRepair: values.localRepair === 'on',
         modelRepair: values.modelRepair === 'on',
-        heldDraft: values.heldDraft || undefined,
+        heldDraft: values.heldMode ? values.draftKey : undefined,
+        reviewBuild: values.heldMode === 'build',
         plan: JSON.parse(values.plan)
       });
       if (state.dialog?.key === dialog.key && state.dialog.kind === 'mission') modal.close();

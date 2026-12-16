@@ -225,9 +225,15 @@ Held copies participate in the static comparison by default. A complete, eligibl
 
 ### Verify a held draft
 
-Select the same held tickets in L4 and choose **Verify the previous held draft offline**. Peyton verifies the saved proposal, selection, companion tests and recomposed fingerprint before running project code. It uses a fresh macOS sandbox copy for each check with restricted reads, scratch and build writes, no inherited credentials and network access denied. The enabled profile must include one `/usr/bin/python3 -B -m unittest` suite (optional `-v`) and may include up to three Python `--demo-smoke` checks. Other test commands block verification. Build, browser, signing and desktop actions are excluded.
+Select the same held tickets in L4 and choose **Verify offline** under **Previous held draft**. Peyton verifies the saved proposal, selection, companion tests and recomposed fingerprint before running project code. It uses a fresh macOS sandbox copy for each check with restricted reads, scratch and build writes, no inherited credentials and network access denied. The enabled profile must include one `/usr/bin/python3 -B -m unittest` suite (optional `-v`) and may include up to three Python `--demo-smoke` checks. Other test commands block verification. Verification alone excludes build, browser, signing and desktop actions.
 
 The default is verification only. With model repair also selected, a single failed assertion in a bound companion with one disputed function can trigger one correction. The request includes the previous function body and a failure category, with allowlisted element and style names for a matching HTML difference. Logs and expected values stay local. Other edits stay fixed. A correction must pass the static checks and the same offline tests with an unchanged positive test count before it can replace the draft. Home reports both results. No ticket resumes, no change is applied and no acceptance is inferred.
+
+### Desktop review builds
+
+Choose **Verify and build a desktop preview** to follow successful offline tests with a fresh build. The current macOS adapter supports one configured `/bin/bash build.sh` command, a tracked build script and targets in one `build/*.app` bundle. The app must support an offline `--smoke-test` and supply versioned checks and at least one PNG. A configured desktop interaction plan must also pass. Peyton denies network and Keychain access, verifies an ad hoc signature and checks that sources and bundle bytes stay unchanged. No installation or release signing takes place.
+
+Home shows the checked snapshot, native check count, screenshots and a silent recording of the test app’s own windows when capture is available. App-reported checks and recorded windows do not certify every manual interaction. **Replay offline demo** rechecks the selected inputs and saved app before launching a temporary copy. It closes automatically. Changed inputs require a new check. The build remains local and separate from acceptance. Questions, recording reviews and live permissions stay with the owner.
 
 ### Remaining proposals
 
