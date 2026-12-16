@@ -298,3 +298,52 @@ test('AU-18: command discrepancies permit a single isolated evidence repair, nev
   ])
     assert.equal(repairableTicket(state, project, ticket, job, [{ ...mismatch, ...change }]), null);
 });
+test('AU-23: one checked native assertion may return to its editable worker, never an unknown launch failure', () => {
+  const blocker = {
+    runId: 'producer',
+    revision: 1,
+    phaseId: 'b',
+    reason: 'Verify build 8',
+    owner: 'peyton',
+    kind: 'capability_unavailable'
+  };
+  const item = { ...ticket, executionBlocker: blocker };
+  const producer = { ...run, id: 'producer', status: 'succeeded', failureKind: undefined };
+  const failure = name => ({
+    kind: 'native-smoke',
+    passed: false,
+    assertionReport: true,
+    exitCode: 1,
+    nativeBuild: '8',
+    details: [{ name, passed: false }],
+    error: 'Native smoke failed: the app reported: ' + name
+  });
+  const check = failure('Preview shows the heading');
+  const repair = (patch = {}, extra = []) =>
+    repairableTicket(state, project, item, job, [
+      producer,
+      {
+        ...run,
+        type: 'verification',
+        recoveryOf: 'producer',
+        failureKind: 'native_assertion',
+        report: {
+          passed: false,
+          checks: [{ kind: 'worker-build', runId: 'producer', passed: true }, { ...check, ...patch }, ...extra]
+        }
+      }
+    ]);
+  assert.equal(repair()?.reason, 'native_assertion');
+  for (const patch of [
+    { assertionReport: false },
+    { exitCode: null },
+    { exitCode: 0 },
+    { exitCode: 127 },
+    { nativeBuild: '9' },
+    { details: [] },
+    failure('Permission denied'),
+    failure('Fixture timed out')
+  ])
+    assert.equal(repair(patch), null);
+  assert.equal(repair({}, [{ kind: 'setup', passed: false }]), null);
+});
