@@ -29,7 +29,7 @@ export function appConnectorMarkup(ticket, data) {
     return String(
       html`<p role="status">${ticket.appConnector.status === 'passed' && ticket.appConnector.checkOnly ? 'The requested native app check passed. The stopped AI mission remains stopped.' : (messages[ticket.appConnector.status] ?? 'App check pending.')}</p>${ticket.appConnector.detail ? html`<p class="hint">${ticket.appConnector.detail}</p>` : ''}`
     );
-  if (ticket.executionBlocker?.owner !== 'peyton') return '';
+  if (ticket.executionBlocker?.owner !== 'peyton' || localEvidenceBlock(ticket)) return '';
   if (ticket.appCheckAccess?.state === 'adapter-blocked')
     return saveAsBuild(ticket, data)
       ? String(
@@ -95,4 +95,15 @@ export function createAppConnectorUI({ api, openDialog, refresh, ticketDialog, n
       return true;
     }
   };
+}
+
+// A technical evidence gap is not an implicit request for a live connector.
+export function localEvidenceBlock(ticket) {
+  const b = ticket.executionBlocker;
+  return (
+    b?.kind === 'capability_unavailable' &&
+    /\bcross[ -]build|\bcredential audit|\bnegative control|\bsigned (?:native|build)|\b(?:recording|recordings)\b/i.test(
+      [b.reason, b.nextAction].join(' ')
+    )
+  );
 }

@@ -1,3 +1,4 @@
+import { recoveryChoice, recoveryResult } from './recovery.js';
 import { replanMarkup, advice, questionLabel } from './mission-insights.js';
 import { html } from './html.js';
 
@@ -69,13 +70,15 @@ export function autopilotBanner(project, data) {
   const status = running
     ? 'Running'
     : run?.status === 'finished'
-      ? run.trial
-        ? 'Local evidence saved · ticket still paused'
-        : `${verified} of ${report?.tickets.length ?? 0} verified · awaiting your acceptance`
+      ? run.recovery
+        ? 'Local evidence saved · phase pending'
+        : run.trial
+          ? 'Local evidence saved · ticket still paused'
+          : `${verified} of ${report?.tickets.length ?? 0} verified · awaiting your acceptance`
       : run?.status === 'stopped'
         ? `Stopped · ${run.waiting?.length ?? 0} ${run.waiting?.length === 1 ? 'ticket' : 'tickets'} waiting`
         : 'Not started';
-  return html`<section class="autopilot-compact" aria-labelledby="autopilot-heading"><div class="toolbar"><div><h2 id="autopilot-heading">${outcome ? 'Outcome autopilot' : 'Project autopilot'}</h2><p class="hint">${status}${running ? ' · ' + run.limits.maxMinutes + ' min · ' + run.limits.maxTokens.toLocaleString() + ' tokens' : ''}</p></div><div class="actions">${!running && ['waiting', 'failed'].includes(run?.stopKind) && html`<button class="button" type="button" data-action="autopilot-disarm" data-id="${project.id}">Disable auto-resume</button>`}${running ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>` : html`<button class="button" type="button" data-action="mission" data-id="${project.id}">${run ? 'New mission' : 'Start autopilot'}</button>`}</div></div>${run?.status === 'stopped' && html`<p>${run.stopReason?.slice(0, 160)} ${['waiting', 'failed'].includes(run.stopKind) ? 'Check the waiting tickets and auto-resume setting below.' : 'Start a new mission to continue.'}</p>`}<details><summary>Autopilot details${run?.waiting?.length ? ` · ${run.waiting.length} waiting` : ''}</summary><p class="prewrap">${run?.stopReason || (running ? `Running since ${new Date(run.startedAt).toLocaleString()}. Caps: ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens.` : 'Start runs open tickets in dependency order within a time and token cap. New permissions, spending gates and final acceptance still wait for you.')}</p>${run?.waiting?.length > 0 && html`<ul>${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}</ul>`}${report && html`<p>${report.minutes} min · ${report.tokens.toLocaleString()} tokens</p><ul>${report.tickets.map(ticket => html`<li>${ticket.title} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}</li>`)}</ul>`}</details></section>`;
+  return html`<section class="autopilot-compact" aria-labelledby="autopilot-heading"><div class="toolbar"><div><h2 id="autopilot-heading">${outcome ? 'Outcome autopilot' : 'Project autopilot'}</h2><p class="hint">${status}${running ? ' · ' + run.limits.maxMinutes + ' min · ' + run.limits.maxTokens.toLocaleString() + ' tokens' : ''}</p></div><div class="actions">${!running && ['waiting', 'failed'].includes(run?.stopKind) && html`<button class="button" type="button" data-action="autopilot-disarm" data-id="${project.id}">Disable auto-resume</button>`}${running ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>` : html`<button class="button" type="button" data-action="mission" data-id="${project.id}">${run ? 'New mission' : 'Start autopilot'}</button>`}</div></div>${run?.status === 'stopped' && html`<p>${run.stopReason?.slice(0, 160)} ${['waiting', 'failed'].includes(run.stopKind) ? 'Check the waiting tickets and auto-resume setting below.' : 'Start a new mission to continue.'}</p>`}${recoveryResult(run?.recovery)}${run?.investigations?.map(recoveryResult)}<details><summary>Autopilot details${run?.waiting?.length ? ` · ${run.waiting.length} waiting` : ''}</summary><p class="prewrap">${run?.stopReason || (running ? `Running since ${new Date(run.startedAt).toLocaleString()}. Caps: ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens.` : 'Start runs open tickets in dependency order within a time and token cap. New permissions, spending gates and final acceptance still wait for you.')}</p>${run?.waiting?.length > 0 && html`<ul>${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}</ul>`}${report && html`<p>${report.minutes} min · ${report.tokens.toLocaleString()} tokens</p><ul>${report.tickets.map(ticket => html`<li>${ticket.title} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}</li>`)}</ul>`}</details></section>`;
 }
 
 export function missionForm(project, data, readiness) {
@@ -106,6 +109,7 @@ export function missionForm(project, data, readiness) {
     <h2>${project.context?.goals || project.brief || project.name}</h2>
     ${project.context?.constraints && html`<p>${project.context.constraints}</p>`}
     <h3>Mission readiness</h3>
+    ${outcome && recoveryChoice(readiness.investigations?.[0])}
     ${
       previous?.history?.length > 0 &&
       html`<details><summary>Earlier missions</summary><ol>${previous.history

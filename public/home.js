@@ -238,6 +238,16 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     }
     if (form.dataset.home === 'mission') {
       const selection = new FormData(form).getAll('selected').map(value => JSON.parse(String(value)));
+      if (
+        values.recoveryKey &&
+        (selection.length ||
+          values.trial ||
+          values.localRepair ||
+          values.modelRepair ||
+          values.heldMode ||
+          values.decisionsOnly)
+      )
+        throw Error('Run blocker recovery on its own.');
       if (selection.length && values.trial) throw Error('Choose selected tickets or one local check.');
       if (values.decisionsOnly === 'on') {
         if (!selection.length || values.localRepair || values.modelRepair || values.heldMode || values.trial)
@@ -258,6 +268,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       }
       await api('/api/projects/' + dialog.key + '/autopilot', {
         action: 'start',
+        ...(values.recoveryKey ? { recoveryKey: values.recoveryKey } : {}),
         ...(selection.length ? { selection } : {}),
         ...(values.trial ? JSON.parse(values.trial) : {}),
         maxMinutes: Number(values.maxMinutes),
