@@ -206,11 +206,16 @@ import { ticketBudgetReason } from '../lib/mission-budget.mjs';
 import { missionReadiness } from '../lib/mission-readiness.mjs';
 import { validateCopy } from '../lib/working-reconciliation.mjs';
 
-async function reconcileFixture(t, conflict = false) {
+import { connectorPermission, connectorPolicy, appConnectorCheck } from '../lib/app-connector.mjs';
+import { verifyCopyRoute } from '../lib/working-reconciliation.mjs';
+import { signingPlan } from '../lib/signed-candidate.mjs';
+async function reconcileFixture(t, conflict = false, native = null) {
+  const target = native ? '11111111-1111-4111-8111-111111111111' : 'target';
   const { app, project: p, tickets, runs, seen } = await setup(t);
   const { store, queue } = app;
   p.folderAccess = { mode: 'read-write', path: p.path };
   p.name = 'Reader';
+  if (native) native(app, p, target);
   app.sourceControl = createSourceControl(app);
   for (const ticket of tickets) {
     const run = store.get('runs', ticket.verified.buildRunId);
@@ -220,11 +225,17 @@ async function reconcileFixture(t, conflict = false) {
   const group = await checkGroup(app, p, tickets, AbortSignal.timeout(30000), null, true);
   assert.equal(group.passed, true, group.message);
   seen.length = 0;
-  const copy = await createWorkspace({ dataDir: app.dataDir, folder: p.path, projectId: p.id, ticketId: 'target' });
+  const copy = await createWorkspace({ dataDir: app.dataDir, folder: p.path, projectId: p.id, ticketId: target });
   await writeFile(join(copy.path, conflict ? 'lib.py' : 'feature.py'), 'new feature');
   await writeFile(join(copy.path, 'private.bin'), 'untracked');
   const ticket = {
-    id: 'target',
+    id: target,
+    ...(native
+      ? {
+          appConnector: { status: 'passed', revision: 1, grantId: 'g' },
+          reconciled: { checkId: 'prior', phaseId: 'one', revision: 1, grantId: 'g' }
+        }
+      : {}),
     workspace: p.workspace,
     projectId: p.id,
     revision: 1,
@@ -466,3 +477,184 @@ test('a saved evidence-only review gets a single offline check with no second mo
   assert.equal(app.store.all('runs').at(-1).id, old.id);
   assert.equal(app.store.get('local_settings', copy.id).verification.reviewRunId, old.id);
 });
+
+async function signedMission(t, fault = '') {
+  const calls = [];
+  let number = 0;
+  const { app, p, start, finish, ticket, row } = await reconcileFixture(t, false, (app, p, id) => {
+    const bundle = 'build/Peyton Mail.app',
+      executable = bundle + '/Contents/MacOS/PeytonMail';
+    const identitySha1 = 'A'.repeat(40),
+      identityName = 'Apple Development: Test Owner (TEAM123456)';
+    p.signing = {
+      status: 'approved',
+      approvedBy: 'owner',
+      projectPath: p.path,
+      identitySha1,
+      identityName,
+      bundle,
+      entitlements: '',
+      entitlementsSha256: ''
+    };
+    p.permissions = [
+      {
+        id: 'g',
+        projectId: p.id,
+        projectPath: p.path,
+        status: 'approved',
+        approvedBy: 'owner',
+        ...connectorPermission,
+        appConnector: connectorPolicy(p, id)
+      }
+    ];
+    app.store.put('local_settings', { id: 'app-check:g', operationId: 'prior' });
+    p.testProfile.native = { executable };
+    p.testProfile.targets = [executable];
+    p.testProfile.commands.unshift({ kind: 'build', name: 'Build', argv: ['build'] });
+    app.verificationOptions.signingExec = async (file, args) => {
+      if (file === '/usr/bin/security')
+        return { code: 0, output: '  1) ' + identitySha1 + ' "' + identityName + '"\n     1 valid identities found' };
+      calls.push(args[0]);
+      if (args[0] === '--force') {
+        assert.equal(args[2], identitySha1);
+        await writeFile(join(args.at(-1), 'Contents/signed'), 'signed');
+      }
+      return {
+        code: fault === 'identity' && args.includes('-R') ? 1 : 0,
+        output: 'CDHash=abc123\nAuthority=' + identityName + '\n'
+      };
+    };
+    app.verificationOptions.commandImpl = async ([cmd, flag], { root, output, native }) => {
+      if (cmd === 'build') {
+        number++;
+        await mkdir(join(root, bundle, 'Contents/MacOS'), { recursive: true });
+        await writeFile(join(root, executable), 'demo');
+        await writeFile(
+          join(root, bundle, 'Contents/Info.plist'),
+          '<plist><dict><key>CFBundleVersion</key><string>' +
+            number +
+            '</string><key>CFBundleShortVersionString</key><string>1</string><key>CFBundleIdentifier</key><string>local.peyton.mail</string><key>PeytonAppConnectorVersion</key><string>1</string></dict></plist>'
+        );
+      }
+      if (native) {
+        assert.equal(flag, '--smoke-test');
+        if (number === 3) {
+          assert.equal(await readFile(join(cmd, '../../signed'), 'utf8'), 'signed');
+          if (fault === 'tamper') await writeFile(cmd, 'changed');
+        }
+        if (fault !== 'stale' || number !== 3)
+          await writeFile(
+            join(output, 'report.json'),
+            JSON.stringify({
+              format: 'peyton-native-smoke',
+              passed: true,
+              build: String(number),
+              checks: [{ name: fault === 'fixture' ? 'opens' : appConnectorCheck, passed: true }]
+            })
+          );
+      }
+      if (number === 3 && cmd === 'test') {
+        if (fault === 'stale')
+          await writeFile(
+            join(output, 'report.json'),
+            JSON.stringify({
+              format: 'peyton-native-smoke',
+              passed: true,
+              build: String(number),
+              checks: [{ name: appConnectorCheck, passed: true }]
+            })
+          );
+        if (fault === 'source') await writeFile(join(root, 'feature.py'), 'changed');
+        if (fault === 'stop') app.active.values().next().value.abort();
+      }
+      return {
+        passed: true,
+        exitCode: 0,
+        log: number === 3 && fault === 'coverage' ? '1 passed' : '4 passed',
+        error: ''
+      };
+    };
+  });
+  start();
+  const initial = await finish();
+  assert.equal(initial.status, 'finished', initial.stopReason);
+  const get = () => app.store.get('local_settings', 'working-copy:' + ticket.id);
+  const copy = get();
+  assert.equal(copy.bundle.build, '2');
+  const old = {
+    id: 'review',
+    ticketId: ticket.id,
+    projectId: p.id,
+    phaseId: copy.plan.phaseId,
+    revision: 1,
+    type: 'review',
+    status: 'succeeded',
+    reviewOf: { workingCopy: copy.checkpoint.sha, base: copy.pinned.reviewed },
+    review: {
+      verdict: 'changes_requested',
+      criteria: [{ id: 'AC1', status: 'unclear' }],
+      findings: [
+        { severity: 'blocker', breaks: 'AC1', issue: 'No live result on this build.', fix: 'Run a live check.' }
+      ]
+    }
+  };
+  app.store.put('runs', old);
+  app.store.put('local_settings', { ...copy, reviewRunId: old.id });
+  assert.ok(row().verificationOnly);
+  if (!fault) {
+    await verifyCopyRoute(app, p, get(), () => {});
+    assert.equal(row().signingOnly, true);
+    assert.throws(() => start(true), /Select one reconciliation/);
+  }
+  const done = Promise.withResolvers();
+  app.queue.kick = () => done.resolve();
+  start();
+  await done.promise;
+  const result = app.autopilot.status(p.id);
+  const next = get();
+  assert.equal(
+    next?.preparation?.status,
+    fault ? 'held' : 'passed',
+    JSON.stringify([result.stopReason, result.checks, next?.message])
+  );
+  assert.equal(row().status, 'held');
+  assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
+  assert.deepEqual(next.bundle, copy.bundle);
+  assert.equal(ticket.status, 'ready');
+  assert.equal(app.store.all('runs').at(-1).id, old.id);
+  assert.equal(calls.filter(c => c === '--force').length, ['coverage', 'source', 'stop'].includes(fault) ? 0 : 1);
+  return { app, p, ticket, result, next, row };
+}
+test('L4 signs a separately rebuilt Git copy once, preserves the original and keeps spent live evidence held', async t => {
+  const { app, p, ticket, result, next, row } = await signedMission(t);
+  assert.equal(result.status, 'finished', result.stopReason);
+  assert.equal(result.report.tokens, 0);
+  assert.equal(result.checks[0].status, 'held');
+  assert.equal(next.verificationRoute.kind, 'permission');
+  assert.equal(next.preparation.bundle.build, '3');
+  assert.equal(next.preparation.connectorFixture, true);
+  assert.match(row().reason, /Signed Build 3/);
+  const key = next.preparation.bundle.key;
+  const signed = await candidateBundle(app, p.id, key);
+  assert.notEqual(signed, await candidateBundle(app, p.id, next.bundle.key));
+  assert.match(
+    String(evidencePanel({ groups: [next], tickets: [ticket] }, p, String)),
+    /Show signed Build 3 in Finder/
+  );
+  const plan = project => signingPlan(project, ticket, next, next.verification.route);
+  assert.ok(plan(p));
+  for (const change of [
+    { autonomy: 'L3' },
+    { signing: null },
+    { signing: { ...p.signing, approvedBy: 'worker' } },
+    { testProfile: { ...p.testProfile, autoVerify: false } },
+    { permissions: [] }
+  ])
+    assert.equal(plan({ ...p, ...change }), undefined);
+  await writeFile(join(signed, 'Contents/signed'), 'tampered');
+  await assert.rejects(candidateBundle(app, p.id, key), /changed/);
+});
+for (const fault of ['coverage', 'source', 'stop', 'fixture', 'identity', 'tamper', 'stale'])
+  test('L4 signed preparation stops on ' + fault, async t => {
+    await signedMission(t, fault);
+  });
