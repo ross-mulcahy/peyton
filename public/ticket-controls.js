@@ -587,7 +587,32 @@ export function createTicketControls({
     },
     true
   );
-  async function handleAction(action, key) {
+  async function handleAction(action, key, button = null) {
+    if (action === 'prepare-comparison' || action === 'show-comparison') {
+      const ticket = state.data.tickets.find(t => t.id === key && t.id === state.dialog.key);
+      if (!ticket || !button) return true;
+      const prepare = action === 'prepare-comparison';
+      const label = button.textContent;
+      button.disabled = true;
+      button.textContent = prepare ? 'Building, signing and testing both apps…' : 'Checking signature…';
+      try {
+        await api('/api/tickets/' + key + '/comparison', {
+          expectedUpdatedAt: ticket.updatedAt,
+          pairId: ticket.comparison?.id,
+          action: prepare ? 'prepare' : 'show',
+          index: Number(button.dataset.index)
+        });
+        if (prepare) {
+          await refresh();
+          if (state.dialog?.key === key) ticketDialog(key);
+          notify('Both signed builds are ready.');
+        }
+      } finally {
+        button.disabled = false;
+        button.textContent = label;
+      }
+      return true;
+    }
     if (await connectorUI.handleAction(action, key)) return true;
     if (action === 'run-project-tests') {
       const run = await api('/api/runs', { type: 'verification', ticketId: key });
@@ -652,6 +677,7 @@ export function createTicketControls({
           $('#note-form label[for="ticket-note"]').textContent = guide.pair
             ? 'Both build numbers and what happened on each'
             : 'Version, steps and actual result';
+          if (guide.comparison) note.value = guide.comparison.builds.map(b => b.label + ' — ').join('\n');
           note.placeholder = guide.pair
             ? 'First build and prompt or result…\nSecond build and prompt or result…\nAnything still untested…'
             : 'What I tried…\nExpected…\nObserved…';
