@@ -58,7 +58,7 @@ test('AU-45 separates technical recovery from live observation and escapes the s
   const current = guide(ticket);
   const page = String(blockerMarkup(current, 1));
   assert.match(page, /Blocked on Peyton · 1 ticket depends/);
-  assert.match(page, /one-time signed build comparison and read-only audit/);
+  assert.match(page, /reviewed signed build comparison and read-only audit/);
   assert.match(page, /project uses L3/);
   assert.match(page, /In live use.*&lt;settings&gt;/);
   assert.match(page, /separate folders/);
