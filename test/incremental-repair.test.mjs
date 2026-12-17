@@ -1,0 +1,278 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
+import { createApp } from '../server.mjs';
+import { qaHash } from '../lib/qa-plan.mjs';
+import { incrementalPlan } from '../lib/incremental-plan.mjs';
+import { turnAllowance, retryBudgetHold, missionTokens } from '../lib/mission-budget.mjs';
+
+const limits = { maxTokens: 500000, ticketTokens: 500000, localWorkers: true, subscriptionOnly: true, maxMinutes: 20 };
+function fixture() {
+  const ticket = {
+    id: 'a',
+    projectId: 'p',
+    revision: 2,
+    condition: 'checks_failed',
+    status: 'ready',
+    workCopy: { status: 'active', path: '/copy' },
+    phases: [{ id: 'build', name: 'Build' }],
+    questions: [],
+    recoveryGroup: { seed: 'fixed', protectedCases: ['existing'] },
+    qaDefect: { caseIds: ['cart', 'payment'] }
+  };
+  const common = {
+    projectId: 'p',
+    ticketId: 'a',
+    revision: 2,
+    phaseId: 'build',
+    startedAt: '2026-01-02',
+    context: { project: { path: '/copy' }, ticket: {} }
+  };
+  const edit = {
+    ...common,
+    id: 'one',
+    type: 'execute',
+    status: 'cancelled',
+    allowEdits: true,
+    sourceCheckpoint: { sha: 'first', changed: true },
+    usage: { inputTokens: 345000, cachedInputTokens: 310000, outputTokens: 1308 }
+  };
+  const qa = {
+    kind: 'independent-qa',
+    passed: false,
+    cases: ['cart', 'existing'],
+    replay: {
+      seed: 'fixed',
+      observations: ['cart', 'existing', 'payment'].map(id => ({
+        id,
+        states: Array(3).fill(id === 'payment' ? 'failed' : 'passed')
+      }))
+    }
+  };
+  const check = {
+    ...common,
+    id: 'two',
+    type: 'verification',
+    provider: 'local',
+    status: 'failed',
+    postBuild: { buildRunId: 'one', checkpoint: { sha: 'first' } },
+    report: {
+      passed: false,
+      source: { sha256: 'source' },
+      targets: { sha256: 'targets' },
+      managedSource: 'snapshot',
+      checks: [{ kind: 'test', passed: true }, qa]
+    }
+  };
+  const mission = {
+    projectId: 'p',
+    ticketIds: ['a'],
+    level: 'L4',
+    status: 'running',
+    startedAt: '2026-01-01',
+    offlineRecovery: true,
+    limits
+  };
+  return { mission, ticket, edit, check, qa, runs: [edit, check] };
+}
+
+test('retries charge cached input and preserve review funds without pricing one proven gap as an entire build', () => {
+  const { mission, ticket, runs } = fixture();
+  assert.equal(missionTokens(mission, runs), 346308);
+  assert.equal(turnAllowance(mission, runs, ticket.id, true, true), 92216);
+  assert.equal(retryBudgetHold(mission, runs, ticket, 'build', 'execute'), '');
+  assert.match(retryBudgetHold({ ...mission, offlineRecovery: false }, runs, ticket, 'build', 'execute'), /346,308/);
+  assert.equal(turnAllowance(mission, [], ticket.id, true, true), 300000);
+  assert.equal(
+    turnAllowance(
+      mission,
+      [{ projectId: 'p', status: 'succeeded', type: 'review', usage: { inputTokens: 210000 } }],
+      ticket.id,
+      true,
+      true
+    ),
+    290000
+  );
+  assert.match(
+    retryBudgetHold({ ...mission, limits: { ...limits, ticketTokens: 400000 } }, runs, ticket, 'build', 'execute'),
+    /allowance/
+  );
+});
+
+test('incremental dispatch fails closed on unstable, stale, repeated or regressing results', () => {
+  for (const patch of [
+    ({ qa }) => (qa.replay.observations[2].states[2] = 'passed'),
+    ({ qa }) => qa.cases.splice(1, 1),
+    ({ qa }) => (qa.replay.seed = 'other'),
+    ({ edit }) => (edit.incremental = { remaining: ['payment'] }),
+    ({ edit }) => (edit.sourceCheckpoint.changed = false),
+    ({ edit }) => (edit.testIntegrity = { passed: false }),
+    ({ ticket }) => ticket.questions.push({ question: 'Confirm?' }),
+    ({ check }) => (check.report.checks[0].passed = false),
+    ({ check }) => (check.revision = 1),
+    ({ check }) => (check.context.project.path = '/moved'),
+    ({ runs }) => runs.push({ ...runs[0], id: 'intervening' })
+  ]) {
+    const f = fixture();
+    patch(f);
+    assert.equal(incrementalPlan(f.ticket, 'build', f.runs), undefined);
+    assert.match(retryBudgetHold(f.mission, f.runs, f.ticket, 'build', 'execute'), /Repair held/);
+  }
+});
+
+for (const interrupted of [false, true])
+  test(
+    'incremental checkout and full review after ' + (interrupted ? 'an interrupted mission' : 'a partial fix'),
+    { skip: process.platform !== 'darwin' },
+    async t => {
+      const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-incremental-');
+      const root = join(dir, 'shop');
+      await mkdir(root);
+      await writeFile(join(root, 'shop.py'), 'cart = False\npayment = False\n');
+      await writeFile(
+        join(root, 'qa_probe.py'),
+        `import sys,os,json
+sys.path.insert(0,os.getcwd())
+import shop
+cases={c['id']:c['input'] for c in json.load(sys.stdin)}
+x=cases['cart']
+print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discountCents']+x['taxCents'] if shop.cart else 0},'payment':{'attempts':1 if shop.payment else 2}}))
+`
+      );
+      const calls = [];
+      const app = createApp({
+        dataDir: join(dir, 'data'),
+        connectionOptions: { env: {} },
+        getModels: async () => [],
+        checkCodex: async () => ({ available: true }),
+        workers: {
+          codex: async ({ run, directory, prompt, onEvent }) => {
+            calls.push({ type: run.type, prompt, incremental: run.incremental });
+            onEvent({
+              type: 'usage',
+              usage: { input_tokens: calls.length === 1 ? 346000 : 1000, output_tokens: 308 },
+              text: 'synthetic usage'
+            });
+            if (run.type === 'review')
+              return {
+                verdict: 'approve',
+                summary: 'Confirmed both fixes',
+                criteria: [{ id: 'AC1', status: 'met', evidence: 'Regression' }],
+                findings: []
+              };
+            await writeFile(
+              join(directory, 'shop.py'),
+              calls.length === 1 ? 'cart = True\npayment = False\n' : 'cart = True\npayment = True\n'
+            );
+            if (interrupted && calls.length === 1) {
+              onEvent({ type: 'file_change', changes: [{ path: 'shop.py' }], status: 'completed' });
+              onEvent({
+                type: 'usage',
+                usage: { input_tokens: 346000, output_tokens: 308 },
+                limitReached: true,
+                text: 'synthetic usage'
+              });
+            }
+            return {
+              outcome: 'completed',
+              summary: 'Changed checkout behaviour',
+              questions: [],
+              deliverables: [],
+              permissionRequest: null,
+              blocker: null
+            };
+          }
+        },
+        verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: '1 passed', error: '' }) }
+      });
+      cleanup.defer(() => app.close());
+      await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+      const url = 'http://127.0.0.1:' + app.server.address().port + '/api/';
+      const { csrf } = await (await fetch(url + 'state')).json();
+      const post = async (path, body) => {
+        const response = await fetch(url + path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Peyton-Token': csrf },
+          body: JSON.stringify(body)
+        });
+        const result = await response.json();
+        assert.equal(response.status, 200, result.error);
+        return result;
+      };
+      const p = await post('projects', {
+        name: 'Storefront',
+        workspace: 'personal',
+        path: root,
+        folderAccess: 'read-write',
+        isolation: 'ticket',
+        integration: true,
+        autonomy: 'L4',
+        testProfile: {
+          version: 1,
+          enabled: true,
+          sources: ['shop.py', 'qa_probe.py'],
+          targets: ['shop.py'],
+          autoVerify: true,
+          completePhaseOnPass: false,
+          commands: [{ name: 'Tests', kind: 'test', argv: ['test'] }]
+        }
+      });
+      const item = await post('tickets', {
+        projectId: p.id,
+        title: 'Repair cart and payment',
+        requirements: 'Calculate total and deduplicate payments',
+        acceptance:
+          'The independent regression checks must pass on the corrected candidate. Preserve all earlier passing checks. No external actions.',
+        phases: ['Build', 'Automated verification'],
+        provider: 'codex'
+      });
+      app.store.put('tickets', {
+        ...app.store.get('tickets', item.id),
+        qaDefect: { caseIds: ['cart', 'payment'] },
+        recoveryGroup: { seed: qaHash('replay-v1:' + p.id), members: [], protectedCases: [] }
+      });
+      const route = 'projects/' + p.id + '/autopilot',
+        ready = await (await fetch(url + route)).json();
+      await post(route, {
+        action: 'start',
+        offlineRecovery: true,
+        plan: ready.plan,
+        selection: [{ ticketId: item.id, queueVersion: null }],
+        ...limits,
+        ...(interrupted ? { maxTokens: 425000 } : {})
+      });
+      const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
+      for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
+      if (interrupted) {
+        const next = await (await fetch(url + route)).json(),
+          row = next.rows.find(r => r.ticketId === item.id);
+        assert.equal(calls.length, 1);
+        assert.deepEqual(row.incremental?.remaining, ['payment'], mission().stopReason);
+        assert.equal(mission().report.tokens, 346308);
+        await post(route, {
+          action: 'start',
+          offlineRecovery: true,
+          plan: next.plan,
+          selection: [{ ticketId: item.id, queueVersion: row.queueVersion }],
+          ...limits
+        });
+        for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
+      }
+      const runs = app.store.where('runs', 'ticketId', item.id);
+      assert.deepEqual(
+        calls.map(c => c.type),
+        ['execute', 'execute', 'review'],
+        JSON.stringify([mission().stopReason, runs.map(r => [r.status, r.error, r.report?.checks?.at(-1)?.error])])
+      );
+      assert.deepEqual(calls[1].incremental.remaining, ['payment']);
+      assert.match(calls[1].prompt, /Duplicate submission/);
+      assert.match(calls[2].prompt, /\+cart = True/);
+      assert.match(calls[2].prompt, /payment = True/);
+      assert.deepEqual(runs.at(-1).reviewOf.buildRunIds, [runs[0].id, runs[2].id]);
+      assert.equal(app.store.get('tickets', item.id).status, 'review');
+      assert.equal(await readFile(join(root, 'shop.py'), 'utf8'), 'cart = False\npayment = False\n');
+    }
+  );
