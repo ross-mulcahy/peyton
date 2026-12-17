@@ -15,6 +15,7 @@ import { instrumentStore } from './lib/server/store-diagnostics.mjs';
 import { createChangeFeed } from './lib/server/changes.mjs';
 import { createServices } from './lib/server/services.mjs';
 import { createRunner } from './lib/server/runs.mjs';
+import { createSourceControl } from './lib/source-control.mjs';
 import { createAppChecks } from './lib/server/app-checks.mjs';
 import { createDecisionPump } from './lib/server/decision-pump.mjs';
 import { createGuidance } from './lib/server/guidance.mjs';
@@ -104,6 +105,7 @@ export function createApp(
   Object.assign(app, { recoveryGrants });
   app.ownerFileOptions = { ...ownerFileOptions, protectedFolders: [root, dataDir] };
   const { active, backups, hasActive, notifyUpdate } = app;
+  Object.assign(app, { sourceControl: createSourceControl(app) });
   Object.assign(app, createRunner(app));
   Object.assign(app, createGuidance(app));
   Object.assign(app, createChat(app));
@@ -150,6 +152,7 @@ export function createApp(
     app.autopilot.kick();
     app.routines.schedule();
     app.cloud.start();
+    app.sourceControl.start();
     kickDecisionReviews();
   });
   async function close() {
@@ -165,6 +168,7 @@ export function createApp(
     const deadline = Date.now() + 5000;
     while ((active.size || app.startingRun) && Date.now() < deadline)
       await new Promise(resolve => setTimeout(resolve, 50));
+    await app.sourceControl.close();
     await app.cloud.close();
     if (!active.size && !app.startingRun) store.close();
     backups.close();
