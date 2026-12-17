@@ -799,3 +799,19 @@ test('VF-12 an unavailable explicit subscription reviewer never falls through to
   assert.deepEqual(f.reviewers, []);
   assert.equal(f.app.store.get('tickets', f.ticket.id).condition, 'review_pending');
 });
+
+test('AU-41 only the editing worker receives current source excerpts without adding code to shared knowledge', async t => {
+  const f = await fixture(t, { reviews: () => approve, autonomy: 'L4', isolation: 'ticket' });
+  await writeFile(join(f.project.path, 'app.js'), 'export function initialValue() {\n  return 1289;\n}\n');
+  f.app.store.put('tickets', { ...f.ticket, requirements: 'Replace initialValue with an exported value of 2.' });
+  const job = await f.queue();
+  assert.equal(job.status, 'completed', job.reason);
+  const run = f.app.store.all('runs').find(r => r.type === 'execute');
+  assert.equal(f.prompts.length, 1);
+  assert.match(f.prompts[0], /return 1289/);
+  assert.match(f.prompts[0], /AC1: value is 2/);
+  assert.equal(run.efficiency.sourceExcerpts[0].symbol, 'initialValue');
+  assert.equal(run.efficiency.promptBytes, Buffer.byteLength(f.prompts[0]));
+  assert.doesNotMatch(JSON.stringify(run.context.projectKnowledge), /return 1289/);
+  assert.doesNotMatch(f.reviewers[0].prompt, /untrusted_working_copy_excerpt/);
+});
