@@ -78,6 +78,8 @@ export function nextStep(ticket, data) {
   return {
     owner,
     status,
+    ...(summary.technicalHold && { technicalHold: true }),
+    ...(summary.observationPending && { observationPending: true }),
     headline: summary.headline,
     next: summary.next,
     detail: summary.detail ?? '',

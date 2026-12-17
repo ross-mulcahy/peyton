@@ -72,6 +72,7 @@ export function delivery(data, workspace, since, projectId = '') {
       active,
       waiting,
       blocked,
+      observations: steps.filter(s => s.step.observationPending),
       queued,
       needs: decisions.filter(d => d.ticket.projectId === project.id).length
     };

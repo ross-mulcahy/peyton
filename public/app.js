@@ -960,7 +960,7 @@ document.addEventListener('submit', async event => {
       await api(`/api/tickets/${dialog.key}/notes`, values);
       await refresh();
       ticketDialog(dialog.key);
-      notify('Decision saved. Peyton’s assessment is queued.');
+      notify('Saved. Peyton’s assessment is queued.');
     } else if (form.id === 'manual-form') {
       await api(form.getAttribute('action'), values);
       await refresh();
