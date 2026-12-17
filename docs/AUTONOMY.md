@@ -292,3 +292,11 @@ Peyton estimates uncached input and output per remaining case from up to eight r
 When room remains after a useful edit and estimated review, Peyton holds at least 96,000 tokens for one correction and a second review. A correction can use that reserve while keeping room for its review. These are planning estimates. A budget can still run out before the review finishes.
 
 Before a correction, Peyton replays local checks on the reviewed Git checkpoint. An unambiguous major or blocking finding can make an existing host check permanent when it fails consistently on both fixed samples and the rotating variant. The project keeps the case identifier and evidence references. A missing protected check blocks verification. Unmatched findings remain instructions for correction and independent review, without an automatic claim of coverage. No reviewer-supplied code runs as a test. Existing projects need no migration.
+
+### Testing reviewed prerequisites together
+
+When L4 integration is enabled, Peyton can test a reviewed ticket with up to 19 verified prerequisites before you accept them. Each prerequisite is a read-only input. The mission only edits selected tickets. Peyton checks review history and Git checkpoints, then applies each change to a disposable folder in dependency order. When two tickets edit the same file, the later edit must start with the exact contents and permissions left by the earlier one. Conflicting changes stay separate.
+
+The candidate goes through the project checks and any required independent regression checks. Its build stays local. Neither ticket acceptance nor the stable Git branches change as a result of this check. On the project screen, use Show Build in Finder to locate a retained native app. Peyton checks the source and app again before revealing it. A pass here provides local evidence only.
+
+To retest an existing verified recovery ticket, select it alone in New mission and enable offline recovery. This checks its reviewed prerequisite chain without a model turn or signed-in testing. Older workspaces need no migration. A missing Git checkpoint requires fresh verification.

@@ -5,7 +5,8 @@ export function evidencePanel(data, project, date) {
     title = id => tickets.find(t => t.id === id)?.title || 'Ticket';
   const mission = data.autopilot?.find(m => m.projectId === project.id);
   const overlap = mission?.overlap;
-  const group = data.groups?.find(s => s.projectId === project.id);
+  const groups = data.groups?.filter(s => s.projectId === project.id) ?? [];
+  const group = groups.find(g => !g.candidate);
   const clips = data.recordings?.filter(c => c.projectId === project.id) ?? [];
   const executable = project.testProfile?.native?.executable;
   const choices =
@@ -22,14 +23,14 @@ export function evidencePanel(data, project, date) {
   const resolution = report =>
     report?.files?.length > 0 &&
     html`<ul>${report.files.map(f => html`<li><strong>${f.path}</strong> · ${f.outcome === 'merged' ? 'Merged' : f.outcome === 'identical' ? 'Identical changes' : f.reason || 'Shared file'}${f.conflicts ? ' · ' + f.conflicts + ' conflicting ' + (f.conflicts === 1 ? 'section' : 'sections') : ''}${semanticEvidence(f.semantic)}<div class="hint">${(f.competing ?? f.ticketIds).map(title).join(' · ')}${f.drift ? ' · Current project changed' : ''}</div></li>`)}</ul>${report.resolved + report.blocked > report.files.length && html`<p>Additional files exceed the comparison limit.</p>`}`;
-  return html`${desktopReview(project, mission, tickets)}${conflictEvidence(project, mission?.conflictRepair, group, overlap)}${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${
-    group &&
-    html`<details><summary>${group.message}</summary><p class="hint">Last checked ${date(group.at)} · ${group.ticketIds.map(title).join(' · ')}</p>
+  return html`${desktopReview(project, mission, tickets)}${conflictEvidence(project, mission?.conflictRepair, group, overlap)}${overlap?.unavailable ? html`<p>Could not compare the selected copies.</p>` : (overlap?.count > 0 || overlap?.drift > 0) && html`<details><summary>${overlap.resolved === undefined ? 'Integration risk · ' + overlap.count + ' shared files' : 'Mission start · ' + overlap.resolved + ' resolved · ' + overlap.blocked + ' unresolved'}</summary><p class="hint">Read-only comparison at mission start. No tests or changes to your files.</p>${resolution(overlap)}${overlap.alternatives?.length > 0 && html`<p>These groups combine without file conflicts. Tests and approvals are still pending.</p><ul>${overlap.alternatives.map(ids => html`<li>${ids.map(title).join(' + ')}</li>`)}</ul>`}</details>`}${groups.map(
+    group => html`<details ${group.candidate && 'open'}><summary>${group.message}</summary>
+ ${group.candidate && group.passed && group.bundle && html`<button type="button" class="button" data-action="reveal-candidate" data-id="${group.bundle.key}">Show Build ${group.bundle.build} in Finder</button>`}<p class="hint">Last checked ${date(group.at)} · ${group.ticketIds.map(title).join(' · ')}</p>
  ${resolution(group.resolution)}
  <ul>${group.checks.map(c => html`<li>${c.name} · ${c.passed ? 'Passed' : 'Failed'}${c.tests?.count > 0 ? ' · ' + c.tests.count + ' tests' : ''}</li>`)}${group.probes.map(probe => html`<li>${probe.ticketIds.map(title).join(' + ')} · ${probe.passed ? 'Passed separately' : 'Failed separately'}</li>`)}</ul>
  ${group.preview && group.passed && html`<a href="/api/combined/${project.id}/${group.fingerprint}" target="_blank" rel="noopener">View combined preview</a>`}
  <p class="hint">These results cover the checked snapshot. Acceptance rechecks the individual copy.</p></details>`
-  }
+  )}
  ${
    (choices.length > 0 || clips.length > 0) &&
    html`<details><summary>Desktop recordings · ${clips.length}</summary>
