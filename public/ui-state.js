@@ -43,6 +43,7 @@ export function ticketSignals(ticket, data) {
   return {
     progress: `${run?.id ?? ''}:${run?.status ?? ''}`,
     questions: JSON.stringify([
+      ticket.verificationRoute,
       ticket.questions.map(q => [q.id, q.answer]),
       review?.id,
       review?.status,
@@ -104,6 +105,8 @@ export function primaryAction(ticket, data) {
       label: 'Answer questions',
       message: `${questions.length} unanswered question${questions.length === 1 ? '' : 's'} blocking progress.`
     };
+  if (ticket.verificationRoute)
+    return { key: 'progress', label: 'View verification evidence', message: ticket.verificationRoute.next };
   if (
     !ticket.appConnector &&
     !localEvidenceBlock(ticket) &&
@@ -215,6 +218,7 @@ export function runOutcome(run) {
   if (run.result?.outcome === 'needs_input') return 'Run ended — needs input';
   if (run.type === 'decision') return 'Assessment finished';
   if (run.type === 'guidance') return 'Ticket guidance ready';
+  if (run.verificationRoute) return run.verificationRoute.title;
   if (run.type === 'review')
     return run.review?.verdict === 'approve' ? 'Independent review approved' : 'Independent review requested changes';
   if (run.type === 'verification') return run.report?.passed ? 'Automated checks passed' : 'Automated checks finished';
@@ -309,6 +313,12 @@ export function ticketStatusSummary(ticket, data) {
   if (questions.length) {
     result.remaining.unshift(`${questions.length} unanswered question${questions.length === 1 ? '' : 's'}`);
     return set('Waiting for your answer', 'You', 'Answer the outstanding questions in Questions & Decisions.');
+  }
+  if (ticket.verificationRoute && !job?.manualPause) {
+    const route = ticket.verificationRoute;
+    result.detail = route.detail;
+    Object.assign(result, { verificationRoute: route });
+    return set(route.title, route.owner, route.next, 'blocked');
   }
   if (
     !ticket.appConnector &&

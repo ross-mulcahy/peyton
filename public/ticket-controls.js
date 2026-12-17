@@ -242,6 +242,12 @@ export function createTicketControls({
       unblocks = summary.unblocks
         ? ` · Unblocks ${summary.unblocks} other ticket${summary.unblocks === 1 ? '' : 's'}`
         : '';
+    if (summary.verificationRoute) {
+      const route = summary.verificationRoute;
+      return String(
+        html`<h2>${route.title}</h2><p class="next-step-lead">${route.next}</p>${route.detail && html`<p>${route.detail}</p>`}<p class="hint">${route.checked === false ? 'Peyton can check the saved build and permissions in a local mission without another model call.' : route.checked ? 'Local verification finished. Live access remains separate.' : route.owner + ' acts next.'}${unblocks}</p>`
+      );
+    }
     if (summary.guide) return String(blockerMarkup(summary.guide, summary.unblocks, summary));
     return `<h2>${yours ? 'What you need to do' : summary.owner === 'Nobody' ? 'Nothing left to do' : 'Nothing for you right now'}</h2><p class="next-step-lead">${yours || summary.owner === 'Nobody' ? '' : `${escape(summary.owner)} acts next. `}${escape(summary.next)}</p><p class="hint">${escape(summary.headline)}${escape(unblocks)}</p><details class="next-step-details"><summary>Progress & details</summary><dl class="ticket-status-facts"><div><dt>Done</dt><dd>${escape(summary.completed.join(' · ') || 'No phases completed yet.')}</dd></div><div><dt>Still pending</dt><dd>${escape(summary.remaining.join(' · ') || 'Nothing.')}</dd></div>${summary.detail ? `<div><dt>Peyton’s exact words</dt><dd class="prewrap">${escape(summary.detail)}</dd></div>` : ''}</dl></details>`;
   }
