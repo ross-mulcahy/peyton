@@ -300,3 +300,7 @@ When L4 integration is enabled, Peyton can test a reviewed ticket with up to 19 
 The candidate goes through the project checks and any required independent regression checks. Its build stays local. Neither ticket acceptance nor the stable Git branches change as a result of this check. On the project screen, use Show Build in Finder to locate a retained native app. Peyton checks the source and app again before revealing it. A pass here provides local evidence only.
 
 To retest an existing verified recovery ticket, select it alone in New mission and enable offline recovery. This checks its reviewed prerequisite chain without a model turn or signed-in testing. Older workspaces need no migration. A missing Git checkpoint requires fresh verification.
+
+### Running a single ticket with local checks
+
+Select one ready ticket in New mission and choose Test one selected ticket locally. This option requires L4 integration, a separate working copy, local checks and a fresh budget. It also works for an ordinary follow-up to a reviewed ticket. The project keeps its signed-in testing preference. For this mission, Peyton withholds external worker permissions and skips authenticated account checks. Implementation and review still use the subscription. Existing private source sync is unchanged. Local results cannot satisfy live acceptance criteria. No migration is required.

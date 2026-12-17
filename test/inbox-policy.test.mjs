@@ -94,6 +94,7 @@ test('only active, in-budget L4 tickets can use the standing permission and revo
     { ticketIds: [] },
     { status: 'stopped' },
     { inboxPolicy: 'other' },
+    { offlineRecovery: true },
     { trial: {} },
     { recovery: {} },
     { heldOnly: true },

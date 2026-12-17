@@ -55,6 +55,14 @@ test('Generated, withheld, public and approved examples cannot pass on text alon
     evaluateMail(byId('template'), result, [{ ...view, text: 'This is preheader text Call To Action' }])[0],
     'failed'
   );
+  const conditional = byId('conditional-style');
+  assert.match(conditional.html, /<style media="screen and/);
+  const narrow = { width: 360, structure: true, text: conditional.expect + ' ' + conditional.mediaText };
+  const wide = { width: 900, structure: true, text: 'Order details' };
+  assert.equal(evaluateMail(conditional, result, [narrow, wide])[0], 'passed');
+  for (const text of [conditional.expect, conditional.mediaText])
+    assert.equal(evaluateMail(conditional, result, [{ ...narrow, text }, wide])[0], 'failed');
+  assert.equal(evaluateMail(conditional, result, [wide])[0], 'missing');
   assert.equal(evaluateMail(byId('privacy'), { unsafe: true })[0], 'failed');
   assert.equal(evaluateMail(byId('attachment'), result)[0], 'missing');
   const sample = { unsafe: false, words: 3, sourceHTML: true, formatted: true, retained: 80 };

@@ -123,12 +123,15 @@ test('incremental dispatch fails closed on unstable, stale, repeated or regressi
   }
 });
 
-for (const scenario of ['partial', 'interrupted', 'review']) {
-  const interrupted = scenario === 'interrupted',
+for (const scenario of ['partial', 'interrupted', 'review', 'ordinary']) {
+  const ordinary = scenario === 'ordinary',
+    interrupted = scenario === 'interrupted',
     requested = scenario === 'review';
   test(
-    'incremental checkout and full review after ' +
-      (requested ? 'a review rejection' : interrupted ? 'an interrupted mission' : 'a partial fix'),
+    ordinary
+      ? 'ordinary isolated L4 ticket uses local checks without authenticated access'
+      : 'incremental checkout and full review after ' +
+          (requested ? 'a review rejection' : interrupted ? 'an interrupted mission' : 'a partial fix'),
     { skip: process.platform !== 'darwin' },
     async t => {
       const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-incremental-');
@@ -182,12 +185,13 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
                 criteria: [{ id: 'AC1', status: 'met', evidence: 'Regression' }],
                 findings: []
               };
-            await writeFile(
-              join(directory, 'shop.py'),
-              calls.length === 1
-                ? 'cart = True\npayment = False\n'
-                : 'cart = True\npayment = True\n' + (calls.length === 4 ? 'kept = True\n' : '')
-            );
+            if (run.allowEdits)
+              await writeFile(
+                join(directory, 'shop.py'),
+                !ordinary && calls.length === 1
+                  ? 'cart = True\npayment = False\n'
+                  : 'cart = True\npayment = True\n' + (calls.length === 4 ? 'kept = True\n' : '')
+              );
             if (interrupted && calls.length === 1) {
               onEvent({ type: 'file_change', changes: [{ path: 'shop.py' }], status: 'completed' });
               onEvent({
@@ -250,11 +254,12 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         phases: ['Build', 'Automated verification'],
         provider: 'codex'
       });
-      app.store.put('tickets', {
-        ...app.store.get('tickets', item.id),
-        qaDefect: { caseIds: ['cart', 'payment'] },
-        recoveryGroup: { seed: qaHash('replay-v1:' + p.id), members: [], protectedCases: [] }
-      });
+      if (!ordinary)
+        app.store.put('tickets', {
+          ...app.store.get('tickets', item.id),
+          qaDefect: { caseIds: ['cart', 'payment'] },
+          recoveryGroup: { seed: qaHash('replay-v1:' + p.id), members: [], protectedCases: [] }
+        });
       const route = 'projects/' + p.id + '/autopilot',
         ready = await (await fetch(url + route)).json();
       await post(route, {
@@ -283,6 +288,22 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
       }
       const runs = app.store.where('runs', 'ticketId', item.id);
+      if (ordinary) {
+        assert.deepEqual(
+          calls.map(c => c.type),
+          ['execute', 'review', 'execute'],
+          mission().stopReason
+        );
+        assert.equal(runs.at(-1).allowEdits, false);
+        assert.equal(mission().inboxPolicy, null);
+        assert.equal(mission().buildInbox, null);
+        assert.deepEqual(mission().inboxChecks, []);
+        assert.deepEqual(runs[0].context.project.permissions, []);
+        assert.equal(runs[0].context.project.localWorkers, true);
+        assert.equal(app.store.get('tickets', item.id).status, 'review');
+        assert.equal(await readFile(join(root, 'shop.py'), 'utf8'), 'cart = False\npayment = False\n');
+        return;
+      }
       assert.deepEqual(
         calls.map(c => c.type),
         requested ? ['execute', 'execute', 'review', 'execute', 'review'] : ['execute', 'execute', 'review'],
