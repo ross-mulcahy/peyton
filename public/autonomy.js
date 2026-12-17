@@ -82,6 +82,22 @@ export function autopilotBanner(project, data) {
   return html`<section class="autopilot-compact" aria-labelledby="autopilot-heading"><div class="toolbar"><div><h2 id="autopilot-heading">${outcome ? 'Outcome autopilot' : 'Project autopilot'}</h2><p class="hint">${status}${running ? ' · ' + run.limits.maxMinutes + ' min · ' + run.limits.maxTokens.toLocaleString() + ' tokens' : ''}</p></div><div class="actions">${!running && ['waiting', 'failed'].includes(run?.stopKind) && html`<button class="button" type="button" data-action="autopilot-disarm" data-id="${project.id}">Disable auto-resume</button>`}${running ? html`<button class="button" type="button" data-action="autopilot-stop" data-id="${project.id}">Stop autopilot</button>` : html`<button class="button" type="button" data-action="mission" data-id="${project.id}">${run ? 'New mission' : 'Start autopilot'}</button>`}</div></div>${run?.status === 'stopped' && html`<p>${run.stopReason?.slice(0, 160)} ${['waiting', 'failed'].includes(run.stopKind) ? 'Check the waiting tickets and auto-resume setting below.' : 'Start a new mission to continue.'}</p>`}${inboxControls(project, data, run)}${recoveryResult(run?.recovery)}${run?.investigations?.map(recoveryResult)}<details><summary>Autopilot details${run?.waiting?.length ? ` · ${run.waiting.length} waiting` : ''}</summary><p class="prewrap">${run?.stopReason || (running ? `Running since ${new Date(run.startedAt).toLocaleString()}. Caps: ${run.limits.maxMinutes} min and ${run.limits.maxTokens.toLocaleString()} tokens.` : 'Start runs open tickets in dependency order within a time and token cap. New permissions, spending gates and final acceptance still wait for you.')}</p>${run?.waiting?.length > 0 && html`<ul>${run.waiting.map(item => html`<li><strong>${item.title}</strong> · ${waitingLabels[item.on] ?? 'Waiting'}: ${item.reason}</li>`)}</ul>`}${report && html`<p>${report.minutes} min · ${report.tokens.toLocaleString()} tokens</p><ul>${report.tickets.map(ticket => html`<li>${ticket.title}${ticket.tokens != null ? ' · ' + ticket.tokens.toLocaleString() + ' tokens' : ''} · ${ticket.verified ? 'Verified by Peyton' : ticket.status === 'done' ? 'Accepted' : 'Not verified'}</li>`)}</ul>`}</details></section>`;
 }
 
+function recoveryPanel(project, { recoveryReport: r, recovering, busy, rows }) {
+  if (!project.integration || project.isolation !== 'ticket') return '';
+  return html`<section class="panel"><h4>Project recovery</h4>
+ <p class="hint">Checkpoint each copy, retry enabled private sync and check the stable Git version locally. Peyton groups related failures for repair. Owner decisions and manual pauses stay in place.</p>
+ <button type="button" class="button" data-action="${recovering ? 'stop-recovery' : 'recover-project'}" data-id="${project.id}" ${busy && !recovering ? 'disabled' : ''}>${recovering ? 'Stop recovery' : 'Reconcile project'}</button>
+ ${
+   r &&
+   html`<p>Last recovery · ${new Date(r.at).toLocaleString()} · ${r.base.main.slice(0, 8)} · ${r.base.copies.length} copies · ${r.base.sync.connected ? (r.base.sync.paused ? 'Sync paused' : r.base.sync.pending.length + ' branches pending') : 'Local Git'}</p>
+ <p>${r.build && 'Build ' + r.build + ' · '}${r.passed ? 'Project checks passed' : 'Failed at ' + (r.failedCheck || 'project checks')} · ${r.released.length} holds cleared · ${r.uncovered.length} checks without proof</p>
+ ${r.groups.map(g => html`<p><button type="button" class="text-button" data-action="ticket" data-id="${g.ticketId}">${rows.find(t => t.ticketId === g.ticketId)?.title || 'Open repair'}</button> · ${g.caseIds.length} checks · ${g.members.length} linked tickets · ${g.related?.length ?? 0} other copies share files</p>`)}
+ ${r.groups.length > 0 && html`<label><input type="checkbox" name="offlineRecovery">Run one selected repair offline using subscription workers only. Excludes signed-in checks.</label>`}
+ ${r.checks?.length > 0 && html`<details><summary>Regression checks</summary>${r.checks.map(c => html`<p><strong>${c.title}</strong> · ${c.status}<br>${c.detail}</p>`)}</details>`}
+ <details><summary>Evidence by ticket</summary>${r.records.map(t => html`<p>${rows.find(x => x.ticketId === t.ticketId)?.title || 'Archived ticket'} · ${t.supported}/${t.total} criteria supported ${t.manual ? '· Manually paused' : r.released.includes(t.ticketId) ? '· Technical hold cleared' : ''}</p>`)}</details>`
+ }</section>`;
+}
+
 export function missionForm(project, data, readiness) {
   const previous = data.autopilot.find(m => m.projectId === project.id);
   const { rows, paused, busy } = readiness;
@@ -109,7 +125,7 @@ export function missionForm(project, data, readiness) {
     <input type="hidden" name="plan" value="${plan}">
     <h2>${project.context?.goals || project.brief || project.name}</h2>
     ${project.context?.constraints && html`<p>${project.context.constraints}</p>`}
-    <h3>Mission readiness</h3>
+    <h3>Mission readiness</h3>${outcome && recoveryPanel(project, readiness)}
     ${outcome && data.inboxPolicies?.some(p => p.projectId === project.id && p.enabled) && html`<p>Automatic Gmail testing is on for registered copies in regular L4 missions. The signed app previews up to six real emails read-only and tests two HTML messages per build. Single local checks and repair trials stay offline.</p>`}
     ${outcome && recoveryChoice(readiness.investigations?.[0])}
     ${

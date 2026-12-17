@@ -16,7 +16,7 @@ export function sourceView(project, status) {
   return html`<div class="source-panel">
     <section class="panel"><div class="toolbar"><h2>${!remote ? 'Local history' : paused ? 'Private sync paused' : pending || error ? 'Sync pending' : 'Synced privately'}</h2>${button(project.id, 'view', 'Refresh')}</div>
     ${remote && html`<p><a href="${url}" target="_blank" rel="noopener noreferrer">${remote.fullName} ↗</a></p>`}
-    ${status.syncedAt && html`<p class="hint">Last push · ${date(status.syncedAt)}</p>`}
+    ${status.pendingRefs?.length > 0 && html`<p>${status.pendingRefs.length} pending branches ${status.syncAttemptAt && '· Last attempt ' + date(status.syncAttemptAt)}</p>`}${status.syncedAt && html`<p class="hint">Last push · ${date(status.syncedAt)}</p>`}
     ${error && html`<p class="notice" role="alert">${error}</p>`}
     ${Object.entries(holds).map(([name, reason]) => html`<p class="notice">${name} · ${reason}</p>`)}
     <div class="actions">${button(project.id, 'sync', remote && !paused ? 'Sync now' : 'Save checkpoint')}${remote && button(project.id, paused ? 'resume' : 'pause', paused ? 'Resume sync' : 'Pause sync')}</div>
