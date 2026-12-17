@@ -745,7 +745,7 @@ document.addEventListener('click', async event => {
     if (await ticketRevise.handleAction(action, key)) return;
     if (await learningUI.handleAction(action, key)) return;
     if (await screenshotUI.handleAction(action, key, button)) return;
-    if (await ticketControls.handleAction(action, key)) return;
+    if (await ticketControls.handleAction(action, key, button)) return;
     if (await benchmarkUI.handleAction(action, key)) return;
     if (await automationUI.handleAction(action, key, button)) return;
     if (await trashUI.handleAction(action, key, button)) return;
