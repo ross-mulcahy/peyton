@@ -332,3 +332,13 @@ After a pass, **Review signed-in testing access** is available on the ticket. An
 The scoped connector starts with `--peyton-connector --scoped-testing`. Its live hello must include a stable opaque per-account `accountBinding` of 64 lowercase hexadecimal characters. Never send an email address, credential or token. The host checks a permission-specific digest on reuse. The app must compare the echoed binding in the execute frame with its current account before reading anything. Legacy one-shot connectors keep their original protocol and allowances.
 
 Peyton reserves a build before launching the connector and records the operation before sending it. A failed launch, interruption, account change or ambiguous result prevents automatic reuse. A new review or build requires fresh boundary evidence. The ticket stays open for review after a successful live receipt. No model budget, mailbox edits or ticket acceptance are granted.
+
+### Correcting missing app checks
+
+An isolated L4 ticket is eligible when its approved signed candidate passed the attachment fixture and all host controls, but the app omitted one or more required refusal checks. A failed launch, stale copy, unavailable account, missing permission or interrupted check stays on hold.
+
+Select the ticket alone with local testing and a subscription budget. The mission uses at most one implementation turn and one separate read-only review within the selected budget, with a 20-minute ceiling. It reserves review capacity before editing. A saved attempt prevents another turn on identical evidence even after interruption.
+
+Peyton gives the worker a disposable checkout of the exact failed source. Only existing implementation and test files in the test profile can change. Peyton checks the changes, records a separate Git checkpoint, then rebuilds from that checkpoint without the worker’s generated files. The app must report all four checks and retain its existing test coverage. The independent reviewer sees the correction diff and offline criteria. Any missing criterion or major finding keeps the previous build current.
+
+Only after approval of the correction does Peyton sign a separate build and repeat the sandboxed checks. The previous builds remain available. This process never runs a signed-in operation or accepts the ticket. Any required live observation still needs its own evidence.
