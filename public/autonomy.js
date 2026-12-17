@@ -137,7 +137,7 @@ export function missionForm(project, data, readiness) {
     ${outcome && html`<label>Tokens per ticket<input required name="ticketTokens" type="number" min="1000" value="${previous?.limits.ticketTokens ?? 250000}"></label>`}</div>
     <label><input type="checkbox" name="localWorkers" ${previous?.limits.localWorkers ? 'checked' : ''}>Withhold external project permissions from workers for this mission</label>
     <label><input type="checkbox" name="subscriptionOnly" ${previous?.limits.subscriptionOnly ? 'checked' : ''}>Use subscription workers only, including reviews and guidance</label>
-    <p class="hint">The smaller remaining allowance applies. Local subscription workers stop when reported usage reaches it. Delayed or unavailable counters can cause overruns. L4 holds a retry if the previous attempt used more tokens than remain. Waiting counts toward time. Paid phases still need approval under your spending controls. Only you accept work.</p>
+    <p class="hint">Local subscription builds reserve up to 100,000 tokens for review and stop early based on the next estimated usage report. The smaller remaining allowance applies. Local subscription workers stop when reported usage reaches it. Delayed or unavailable counters can cause overruns. L4 holds a retry if the previous attempt used more tokens than remain. Waiting counts toward time. Paid phases still need approval under your spending controls. Only you accept work.</p>
     <div class="form-footer"><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary" ${!rows.length || (outcome && (paused || busy)) ? 'disabled' : ''}>Start ${project.autonomy} mission</button></div>
   </form>`;
 }
