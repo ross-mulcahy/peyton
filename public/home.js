@@ -209,6 +209,15 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         );
       return true;
     }
+    if (action === 'reveal-candidate') {
+      const group = state.data.groups?.find(s => s.bundle?.key === key && s.candidate && s.passed);
+      if (!group?.bundle) throw Error('Refresh the combined build before opening it.');
+      await api('/api/projects/' + group.projectId + '/integration', {
+        action: 'reveal-candidate',
+        key: group.bundle.key
+      });
+      return true;
+    }
     if (action === 'integrate') {
       const ticketIds = state.data.tickets
         .filter(
