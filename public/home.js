@@ -278,6 +278,8 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         ...(values.trial ? JSON.parse(values.trial) : {}),
         maxMinutes: Number(values.maxMinutes),
         maxTokens: Number(values.maxTokens),
+        localWorkers: values.localWorkers === 'on',
+        subscriptionOnly: values.subscriptionOnly === 'on',
         localRepair: values.localRepair === 'on',
         modelRepair: values.modelRepair === 'on',
         heldDraft: values.heldMode ? values.draftKey : undefined,
