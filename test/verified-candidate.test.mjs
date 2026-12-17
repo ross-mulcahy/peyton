@@ -559,7 +559,9 @@ async function signedMission(t, fault = '', proof = false) {
               version: '1.0.0',
               checks: [
                 { name: fault === 'fixture' ? 'opens' : appConnectorCheck, passed: true },
-                ...(proof ? Object.values(boundaryChecks).map(name => ({ name, passed: true })) : [])
+                ...(proof === true || (typeof proof === 'function' && proof(number))
+                  ? Object.values(boundaryChecks).map(name => ({ name, passed: true }))
+                  : [])
               ]
             })
           );
@@ -772,3 +774,91 @@ test('L4 scoped access requires separate consent, a selected online mission and 
   assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
   assert.equal((await api('POST', path, { enabled: false, version: policy.version })).enabled, false);
 });
+
+async function correctionMission(t, fault = '') {
+  const f = await signedMission(t, '', n => n >= 4 && fault !== 'missing' && !(n === 5 && fault === 'signed'));
+  const { app, p, ticket, start, row, next } = f;
+  const calls = [];
+  app.providers = {
+    get: () => ({
+      run: async req => {
+        calls.push(req);
+        req.onEvent({ type: 'usage', usage: { input_tokens: 1000, output_tokens: 500 } });
+        if (req.run.type === 'review')
+          return {
+            summary: 'Correction checked',
+            verdict: 'approve',
+            findings: [],
+            criteria: [1, 2, 3, 4].map(n => ({
+              id: 'AC' + n,
+              status: fault === 'review' && n === 2 ? 'unclear' : 'met',
+              evidence: 'lib.py:1'
+            }))
+          };
+        if (fault === 'budget')
+          req.onEvent({ type: 'usage', usage: { input_tokens: req.run.tokenAllowance, output_tokens: 1 } });
+        if (fault !== 'noop') await writeFile(join(req.directory, 'lib.py'), 'parent + child + corrected');
+        return { outcome: 'completed', summary: 'Edited', questions: [], deliverables: [] };
+      }
+    })
+  };
+  assert.equal(row().correction.key, next.boundary.key);
+  const plan = missionReadiness(app, p).plan,
+    selection = [{ ticketId: ticket.id, queueVersion: row().queueVersion }];
+  assert.throws(() => app.autopilot.start(p.id, { plan, selection, maxTokens: 200000 }), /local testing/);
+  assert.throws(
+    () =>
+      app.autopilot.start(p.id, {
+        plan,
+        selection,
+        offlineRecovery: true,
+        localWorkers: true,
+        subscriptionOnly: true,
+        maxTokens: 95000
+      }),
+    /96,000/
+  );
+  const done = Promise.withResolvers();
+  app.queue.kick = () => done.resolve();
+  start();
+  await done.promise;
+  const result = app.autopilot.status(p.id);
+  const copy = app.store.get('local_settings', next.id);
+  const attempt = app.store.get('local_settings', 'verification-repair:' + next.boundary.key);
+  assert.equal(
+    attempt?.status,
+    fault ? 'held' : 'passed',
+    JSON.stringify([attempt?.reason, attempt?.stage, result.stopReason, result.checks])
+  );
+  assert.equal(row().status, 'held');
+  assert.equal(result.offlineRecovery, true);
+  assert.equal(ticket.verified, undefined);
+  assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
+  assert.equal(await readFile(join(p.path, 'lib.py'), 'utf8'), 'base');
+  assert.equal(await readFile(join(ticket.workCopy.path, 'lib.py'), 'utf8'), 'base');
+  assert.throws(() => start());
+  assert.equal(calls.length, ['noop', 'missing', 'budget'].includes(fault) ? 1 : 2);
+  if (fault) assert.deepEqual(copy.preparation, next.preparation);
+  return { ...f, attempt, copy, calls, result };
+}
+test('L4 corrects a held signed copy once, independently reviews the correction and rechecks the new signed app', async t => {
+  const { app, p, copy, next, calls, result } = await correctionMission(t);
+  assert.equal(result.status, 'finished');
+  assert.equal(result.report.tokens, 3000);
+  assert.equal(calls[0].run.allowEdits, true);
+  assert.match(calls[0].prompt, /App connector rejects an untrusted caller/);
+  assert.doesNotMatch(calls[0].prompt, /private.bin|app-check:g/);
+  assert.equal(calls[1].run.allowEdits, false);
+  assert.equal(calls[1].run.benchmarkTextOnly, true);
+  assert.equal(copy.verificationRoute.kind, 'permission');
+  assert.equal(copy.boundary.status, 'passed');
+  assert.equal(copy.preparation.bundle.build, '5');
+  assert.equal(copy.correction.parent, next.checkpoint.sha);
+  assert.notEqual(copy.checkpoint.sha, next.checkpoint.sha);
+  await candidateBundle(app, p.id, next.preparation.bundle.key);
+  await candidateBundle(app, p.id, copy.preparation.bundle.key);
+});
+for (const fault of ['noop', 'budget', 'missing', 'review', 'signed'])
+  test('verification correction preserves the original and prevents another worker after ' + fault, async t => {
+    await correctionMission(t, fault);
+  });
