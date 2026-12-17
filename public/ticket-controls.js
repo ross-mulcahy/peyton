@@ -215,9 +215,29 @@ export function createTicketControls({
       summary,
       state.data.projects.find(p => p.id === ticket.projectId)
     );
-    return { ...summary, guide, unblocks: unblockedBy(ticket, state.data.tickets).length };
+    return {
+      ...summary,
+      guide,
+      completion:
+        ticket.completion?.revision === ticket.revision && !['done', 'review'].includes(ticket.status)
+          ? ticket.completion
+          : null,
+      unblocks: unblockedBy(ticket, state.data.tickets).length
+    };
   }
   function statusMarkup(summary) {
+    const record = summary.completion;
+    const status = leadMarkup(summary);
+    if (!record?.gaps?.length) return status;
+    const remaining = record.criteria.filter(row => row.state !== 'met').map(row => row.id);
+    return (
+      status +
+      String(
+        html`<p><strong>Last evidence check</strong> · ${record.criteria.length - remaining.length} of ${record.criteria.length} criteria supported</p>${remaining.length ? html`<p>Still unverified · ${remaining.join(', ')}</p>` : ''}<p class="hint">Next for Peyton · ${record.next}</p>${record.historicalObservation ? html`<p class="hint">An earlier observation belongs to a different check. Peyton still needs evidence for this build.</p>` : ''}`
+      )
+    );
+  }
+  function leadMarkup(summary) {
     const yours = summary.owner === 'You',
       unblocks = summary.unblocks
         ? ` · Unblocks ${summary.unblocks} other ticket${summary.unblocks === 1 ? '' : 's'}`
