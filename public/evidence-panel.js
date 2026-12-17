@@ -29,7 +29,7 @@ export function evidencePanel(data, project, date) {
  ${resolution(group.resolution)}
  <ul>${group.checks.map(c => html`<li>${c.name} · ${c.passed ? 'Passed' : 'Failed'}${c.tests?.count > 0 ? ' · ' + c.tests.count + ' tests' : ''}</li>`)}${group.probes.map(probe => html`<li>${probe.ticketIds.map(title).join(' + ')} · ${probe.passed ? 'Passed separately' : 'Failed separately'}</li>`)}</ul>
  ${group.preview && group.passed && html`<a href="/api/combined/${project.id}/${group.fingerprint}" target="_blank" rel="noopener">View combined preview</a>`}
- <p class="hint">These results cover the checked snapshot. Acceptance rechecks the individual copy.</p></details>`
+ <p class="hint">${group.plan ? 'This build is a separate Git copy. Earlier signed-in checks belong to the original build. The ticket stays paused until any review findings and required live checks are resolved.' : 'These results cover the checked snapshot. Acceptance rechecks the individual copy.'}</p></details>`
   )}
  ${
    (choices.length > 0 || clips.length > 0) &&

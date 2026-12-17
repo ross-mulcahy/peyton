@@ -330,6 +330,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         maxMinutes: Number(values.maxMinutes),
         ...(values.ticketTokens ? { ticketTokens: Number(values.ticketTokens) } : {}),
         maxTokens: Number(values.maxTokens),
+        reviewCopy: values.reviewCopy === 'on',
         offlineRecovery: values.offlineRecovery === 'on',
         localWorkers: values.offlineRecovery === 'on' || values.localWorkers === 'on',
         subscriptionOnly: values.offlineRecovery === 'on' || values.subscriptionOnly === 'on',
