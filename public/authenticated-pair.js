@@ -1,6 +1,15 @@
 import { html } from './html.js';
 
 const labels = {
+  rendered:
+    'No Keychain prompt. Rendered two real HTML emails at 360 and 900 pixels, checked for overflow and missing labels, then reopened the first.',
+  insufficient: 'Fewer than two HTML emails in the sample. Content verification is incomplete.',
+  preview: 'A real message preview could not be fetched.',
+  render: 'The Mail renderer could not display a message.',
+  overflow: 'A real email was wider than the reading pane.',
+  empty: 'A real email had no visible body after formatting.',
+  accessibility: 'A heading or labeled element was missing accessible text.',
+  navigation: 'Returning to the first message failed.',
   refreshed: 'Keychain opened without a prompt. Inbox loaded and refreshed.',
   'interaction-required': 'macOS required interaction. Peyton stopped before a prompt could appear.',
   'access-denied': 'macOS denied access. A prompt could not be confirmed.',
@@ -28,7 +37,7 @@ export function authenticatedMarkup(ticket) {
  ${last.builds.map(b => html`<p>Build ${b.build} · ${labels[b.state] ?? 'Peyton could not verify the result.'}</p>`)}`
  }
  <details><summary>${last ? 'Run another comparison' : 'Test two signed builds'}</summary>
- <p>Peyton will build two temporary copies, load and refresh your Gmail Inbox in each and check whether Keychain needs interaction. It cannot answer prompts or change your mail. Only check results and build details are saved.</p>
+ <p>Peyton will build two temporary copies, load and refresh your Gmail Inbox, preview up to six messages in each copy and check two HTML emails at two widths. It checks for Keychain interaction and reopens the first message. It cannot answer prompts or change your mail. Only check results and build details are saved.</p>
  <button class="button" type="button" data-action="authenticated-pair" data-id="${ticket.id}">Allow one pair and test Gmail</button></details>`;
 }
 export function testAuthenticatedPair(ticket, api) {
@@ -45,8 +54,8 @@ export function inboxControls(project, data, mission) {
   if (!policy) return '';
   return html`<section class="notice"><strong>Read-only Gmail testing · ${policy.enabled ? 'Automatic in L4' : policy.stale ? 'Permission expired' : 'Off'}</strong>
  ${mission?.checkingInbox && html`<p role="status">Checking two signed builds against the saved Gmail account…</p>`}
- ${mission?.inboxChecks?.map(c => html`<p>${c.passed ? (c.status === 'reused' ? 'Reused verified result' : 'Inbox loaded and refreshed without a prompt') : 'Comparison incomplete'}${c.builds.length ? ' · Builds ' + c.builds.join(' and ') : ''} <button type="button" class="text-button" data-action="ticket" data-id="${c.ticketId}">View ticket</button></p>`)}
- <p class="hint">Only registered signed Mail copies can load and refresh the Inbox. Workers receive no account access from this setting. Successful results can be reused for 24 hours.</p>
+ ${mission?.inboxChecks?.map(c => html`<p>${c.passed ? (c.status === 'reused' ? 'Reused verified result' : c.contentChecked ? 'Two real HTML emails per build · two widths · label and return checks passed' : 'Inbox loaded and refreshed without a prompt') : 'Comparison incomplete'}${c.builds.length ? ' · Builds ' + c.builds.join(' and ') : ''} <button type="button" class="text-button" data-action="ticket" data-id="${c.ticketId}">View ticket</button></p>`)}
+ <p class="hint">Only registered signed Mail copies can preview up to six Inbox messages per build. They render two real HTML emails at two widths, check layout and text labels and return to the first message. No mail content is saved in results. Workers receive no account access from this setting. Successful results can be reused for 24 hours.</p>
  ${
    policy.enabled || policy.stale
      ? html`<button type="button" class="button" data-action="disable-inbox" data-id="${project.id}">Turn off automatic checks</button>`

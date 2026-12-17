@@ -286,7 +286,7 @@ test('AU-14: L4 waits for a successful replacement phase then releases the origi
   const end = await until(s => s.autopilot[0]?.status === 'finished');
   const mission = end.autopilot[0];
   assert.equal(mission.runId, started.data.runId);
-  assert.deepEqual(mission.limits, { maxMinutes: 20, maxTokens: 40000 });
+  assert.deepEqual(mission.limits, { maxMinutes: 20, maxTokens: 40000, ticketTokens: 40000 });
   assert.equal(mission.recoveries.length, 1);
   assert.equal(end.tickets.filter(t => t.status === 'review').length, 2);
   assert.equal(end.controls[0].resume, 1);

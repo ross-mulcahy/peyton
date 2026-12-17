@@ -22,24 +22,36 @@ test('Inbox adapter only hooks the expected entry and never drives the GUI', () 
     source.indexOf('SecKeychainSetUserInteractionAllowed(false)') < source.indexOf('KeychainAccountStore(operations:')
   );
   assert.match(source, /requiresIMAP: true/);
-  assert.doesNotMatch(source, /mark_read|\.save\(|\.clear\(|action: "preview"/);
+  assert.doesNotMatch(source, /mark_read|\.save\(|\.clear\(/);
+  assert.match(source, /action: "preview"/);
+  assert.match(source, /\.previewFetch/);
+  assert.match(source, /inbox\.prefix\(6\)/);
+  assert.match(source, /sample\.count == 2/);
+  assert.match(source, /back\.preview == sample/);
+  assert.match(source, /EmailWebView\.document/);
+  assert.match(source, /allowsContentJavaScript = false/);
+  assert.match(source, /\.nonPersistent\(\)/);
+  assert.match(source, /scrollWidth/);
+  assert.doesNotMatch(source, /takeSnapshot|markRead|\.print\(/);
 });
 
 test('Inbox protocol separates interaction, denied access, session failure and offline preflight', () => {
   const tag = Buffer.alloc(32).toString('base64');
-  const ok = 'inbox-v1 42 refreshed ' + tag + '\n';
-  assert.deepEqual(decodeInbox(ok, 0, '42'), { state: 'refreshed', tag });
+  const ok = 'inbox-v2 42 rendered ' + tag + '\n';
+  assert.deepEqual(decodeInbox(ok, 0, '42'), { state: 'rendered', tag });
   for (const state of ['interaction-required', 'access-denied', 'no-account', 'oauth', 'refresh']) {
-    assert.deepEqual(decodeInbox('inbox-v1 42 ' + state + ' -\n', 1, '42'), { state });
+    assert.deepEqual(decodeInbox('inbox-v2 42 ' + state + ' -\n', 1, '42'), { state });
   }
-  assert.equal(decodeInbox('inbox-v1 42 offline -\n', 0, '42', true).state, 'offline');
+  assert.equal(decodeInbox('inbox-v2 42 offline -\n', 0, '42', true).state, 'offline');
   for (const args of [
+    ['inbox-v1 42 refreshed ' + tag + '\n', 0, '42'],
+    ['inbox-v2 42 refreshed ' + tag + '\n', 0, '42'],
     [ok, 0, '41'],
     [ok, 1, '42'],
     [ok, 0, '42', true],
     [ok + 'unexpected', 0, '42'],
-    ['inbox-v1 42 offline -\n', 0, '42'],
-    ['inbox-v1 42 refreshed -\n', 0, '42'],
+    ['inbox-v2 42 offline -\n', 0, '42'],
+    ['inbox-v2 42 rendered -\n', 0, '42'],
     ['private text', 1, '42']
   ]) {
     assert.deepEqual(decodeInbox(...args), { state: 'unknown' });
@@ -56,7 +68,7 @@ test('the pair must match, retain no tags, and never retry an uncertain first re
         assert.ok(saved.length);
         calls.push(nonce);
         if (n === 1 && !['same', 'different'].includes(scenario)) return { state: scenario };
-        return { state: 'refreshed', tag: n === 2 && scenario === 'different' ? 'other-tag' : 'private-tag' };
+        return { state: 'rendered', tag: n === 2 && scenario === 'different' ? 'other-tag' : 'private-tag' };
       },
       record => saved.push(record)
     );
