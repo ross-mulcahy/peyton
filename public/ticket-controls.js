@@ -1,3 +1,4 @@
+import { authenticatedMarkup, testAuthenticatedPair } from './authenticated-pair.js';
 import { appConnectorMarkup, createAppConnectorUI } from './app-connector.js';
 import { html } from './html.js';
 import {
@@ -244,6 +245,7 @@ export function createTicketControls({
     return `<h2>Properties</h2><dl class="ticket-property-list"><div><dt>Priority</dt><dd class="priority ${ticket.priority}">${escape(ticket.priority)}</dd></div><div><dt>Worker</dt><dd>${escape({ codex: 'Codex', deepseek: 'DeepSeek', openrouter: 'OpenRouter' }[ticket.provider] ?? 'Manual')}</dd></div><div><dt>Phases</dt><dd>${ticket.phases.filter(p => p.status === 'completed').length} / ${ticket.phases.length} complete</dd></div><div><dt>Revision</dt><dd>${ticket.revision}${ticket.baseline ? ' · Locked' : ' · Editable'}</dd></div>${job ? `<div><dt>Queue</dt><dd>${escape(job.status.replaceAll('_', ' '))}</dd></div>` : ''}${spending?.spentUsd ? `<div><dt>API spend</dt><dd>$${Number(spending.spentUsd).toFixed(4)}</dd></div>` : ''}</dl>`;
   }
   function liveMarkup(ticket) {
+    if (ticket.authenticatedPair && !ticket.liveConfirmation) return String(authenticatedMarkup(ticket));
     const gate = ticket.liveConfirmation;
     if (!gate || !['awaiting_confirmation', 'artifact_unavailable', 'confirmed'].includes(gate.status)) return '';
     const a = gate.artifact;
@@ -351,7 +353,7 @@ export function createTicketControls({
     connector.innerHTML = appConnectorMarkup(ticket, state.data);
     connector.hidden = !connector.innerHTML;
     body.append(summary, connector, guidance, rework, live, status, layout);
-    state.dialog.liveSignature = JSON.stringify(ticket.liveConfirmation);
+    state.dialog.liveSignature = JSON.stringify([ticket.liveConfirmation, ticket.authenticatedPair]);
     const requirements = document.createElement('div');
     requirements.append(
       readText('Description', ticket.requirements),
@@ -476,7 +478,7 @@ export function createTicketControls({
     }
     const signals = ticketSignals(ticket, state.data),
       editing = isEditing();
-    const liveSignature = JSON.stringify(ticket.liveConfirmation);
+    const liveSignature = JSON.stringify([ticket.liveConfirmation, ticket.authenticatedPair]);
     if (liveSignature !== state.dialog.liveSignature && !editing) {
       const live = $('#ticket-live-confirmation');
       if (live) {
@@ -598,6 +600,22 @@ export function createTicketControls({
     true
   );
   async function handleAction(action, key, button = null) {
+    if (action === 'authenticated-pair') {
+      const ticket = state.data.tickets.find(t => t.id === key && state.dialog?.key === key);
+      if (!ticket?.authenticatedPair || !button || button.disabled) return true;
+      button.disabled = true;
+      button.textContent = 'Building and checking both apps…';
+      try {
+        const result = await testAuthenticatedPair(ticket, api);
+        notify(
+          result.passed ? 'Both signed builds refreshed Gmail without a prompt.' : 'Review the signed-in check results.'
+        );
+      } finally {
+        await refresh();
+        if (state.dialog?.key === key) ticketDialog(key);
+      }
+      return true;
+    }
     if (action === 'prepare-comparison' || action === 'show-comparison') {
       const ticket = state.data.tickets.find(t => t.id === key && t.id === state.dialog.key);
       if (!ticket || !button) return true;
