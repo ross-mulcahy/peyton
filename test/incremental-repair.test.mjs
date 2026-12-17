@@ -123,9 +123,12 @@ test('incremental dispatch fails closed on unstable, stale, repeated or regressi
   }
 });
 
-for (const interrupted of [false, true])
+for (const scenario of ['partial', 'interrupted', 'review']) {
+  const interrupted = scenario === 'interrupted',
+    requested = scenario === 'review';
   test(
-    'incremental checkout and full review after ' + (interrupted ? 'an interrupted mission' : 'a partial fix'),
+    'incremental checkout and full review after ' +
+      (requested ? 'a review rejection' : interrupted ? 'an interrupted mission' : 'a partial fix'),
     { skip: process.platform !== 'darwin' },
     async t => {
       const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-incremental-');
@@ -139,7 +142,7 @@ sys.path.insert(0,os.getcwd())
 import shop
 cases={c['id']:c['input'] for c in json.load(sys.stdin)}
 x=cases['cart']
-print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discountCents']+x['taxCents'] if shop.cart else 0},'payment':{'attempts':1 if shop.payment else 2}}))
+print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discountCents']+x['taxCents'] if shop.cart else 0},'payment':{'attempts':1 if shop.payment else 2},'recovery':{'draft':cases['recovery']['draft'] if getattr(shop,'kept',False) else -1}}))
 `
       );
       const calls = [];
@@ -153,9 +156,25 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
             calls.push({ type: run.type, prompt, incremental: run.incremental });
             onEvent({
               type: 'usage',
-              usage: { input_tokens: calls.length === 1 ? 346000 : 1000, output_tokens: 308 },
+              usage: { input_tokens: calls.length === 1 ? (requested ? 100000 : 346000) : 1000, output_tokens: 308 },
               text: 'synthetic usage'
             });
+            if (requested && calls.length === 3)
+              return {
+                verdict: 'changes_requested',
+                summary: 'Fix draft retention',
+                criteria: [{ id: 'AC1', status: 'not_met', evidence: 'Draft disappears' }],
+                findings: [
+                  {
+                    severity: 'blocker',
+                    file: 'shop.py',
+                    line: 1,
+                    breaks: 'AC1',
+                    issue: 'Recover from invalid input loses draft',
+                    fix: 'Preserve draft after validation'
+                  }
+                ]
+              };
             if (run.type === 'review')
               return {
                 verdict: 'approve',
@@ -165,7 +184,9 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
               };
             await writeFile(
               join(directory, 'shop.py'),
-              calls.length === 1 ? 'cart = True\npayment = False\n' : 'cart = True\npayment = True\n'
+              calls.length === 1
+                ? 'cart = True\npayment = False\n'
+                : 'cart = True\npayment = True\n' + (calls.length === 4 ? 'kept = True\n' : '')
             );
             if (interrupted && calls.length === 1) {
               onEvent({ type: 'file_change', changes: [{ path: 'shop.py' }], status: 'completed' });
@@ -264,15 +285,25 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
       const runs = app.store.where('runs', 'ticketId', item.id);
       assert.deepEqual(
         calls.map(c => c.type),
-        ['execute', 'execute', 'review'],
+        requested ? ['execute', 'execute', 'review', 'execute', 'review'] : ['execute', 'execute', 'review'],
         JSON.stringify([mission().stopReason, runs.map(r => [r.status, r.error, r.report?.checks?.at(-1)?.error])])
       );
       assert.deepEqual(calls[1].incremental.remaining, ['payment']);
       assert.match(calls[1].prompt, /Duplicate submission/);
       assert.match(calls[2].prompt, /\+cart = True/);
       assert.match(calls[2].prompt, /payment = True/);
-      assert.deepEqual(runs.at(-1).reviewOf.buildRunIds, [runs[0].id, runs[2].id]);
+      assert.deepEqual(runs.at(-1).reviewOf.buildRunIds, [runs[0].id, runs[2].id, ...(requested ? [runs[5].id] : [])]);
+      if (requested) {
+        assert.equal(app.store.get('local_settings', 'review-regressions:' + p.id).cases[0].caseId, 'recovery');
+        assert.deepEqual(calls[3].incremental.bindings, [{ index: 0, caseId: 'recovery' }]);
+        assert.match(calls[3].prompt, /Preserve draft/);
+        assert.deepEqual(
+          mission().report.allocations.map(a => a.stage),
+          ['build', 'build', 'review', 'correction', 're-review']
+        );
+      }
       assert.equal(app.store.get('tickets', item.id).status, 'review');
       assert.equal(await readFile(join(root, 'shop.py'), 'utf8'), 'cart = False\npayment = False\n');
     }
   );
+}
