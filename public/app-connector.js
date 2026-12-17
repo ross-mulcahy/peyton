@@ -25,6 +25,7 @@ export function saveAsBuild(ticket, data) {
 export function appConnectorMarkup(ticket, data) {
   const project = data.projects.find(project => project.id === ticket.projectId);
   if (ticket.status === 'done' || project?.signing?.bundle !== 'build/Peyton Mail.app') return '';
+  if (ticket.verificationRoute && ticket.appConnector?.status === 'passed') return '';
   if (ticket.appConnector)
     return String(
       html`<p role="status">${ticket.appConnector.status === 'passed' && ticket.appConnector.checkOnly ? 'The requested native app check passed. The stopped AI mission remains stopped.' : (messages[ticket.appConnector.status] ?? 'App check pending.')}</p>${ticket.appConnector.detail ? html`<p class="hint">${ticket.appConnector.detail}</p>` : ''}`
