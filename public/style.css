@@ -2277,6 +2277,25 @@
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
+.source-panel {
+  display: grid;
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+.source-panel .panel {
+  min-width: 0;
+  margin: 0;
+}
+.source-panel .panel > * + * {
+  margin-top: 0.7rem;
+}
+.source-panel code {
+  font-size: 0.9em;
+}
+.source-panel .field {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
 .home-blockers,
 .ticket-status-summary:has(.blocker-guide) {
   border-inline-start: 4px solid #b77929;

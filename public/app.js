@@ -3,6 +3,7 @@ import { createViewState, compactNavigation, deliveryReturn } from './view-state
 import { createHistory } from './history.js';
 import { projectEditor, authoritySummary } from './project-editor.js';
 import { previewAction } from './preview.js';
+import { createSourceUI } from './source-control.js';
 import { createHome } from './home.js';
 import { createWorkspaceViews } from './workspace-views.js';
 import { createLearningUI } from './learning.js';
@@ -75,6 +76,7 @@ const state = {
   lastRunSignature: ''
 };
 const modal = $('#modal');
+const sourceUI = createSourceUI({ state, api, openDialog, notify });
 const homeUI = createHome({ state, api, refresh, notify, openDialog, modal, renderApp });
 const viewState = createViewState($('#main'), modal);
 const deliveryNav = deliveryReturn(modal, state, homeUI);
@@ -729,6 +731,7 @@ document.addEventListener('click', async event => {
     if (action === 'back-delivery') return await deliveryNav.back();
     if (historyUI.handle(action)) return;
     if (await previewAction(button, event, api, notify)) return;
+    if (await sourceUI.handle(action, key)) return;
     if (await homeUI.handle(action, key)) return;
     if (action === 'autopilot-disarm' || action === 'autopilot-stop') {
       await api(`/api/projects/${key}/autopilot`, { action: action === 'autopilot-disarm' ? 'disarm' : 'stop' });
@@ -862,6 +865,7 @@ document.addEventListener('submit', async event => {
   if (button) button.disabled = true;
   if ($('#dialog-error')) $('#dialog-error').hidden = true;
   try {
+    if (await sourceUI.submit(form, values)) return;
     if (await homeUI.submit(form, values, dialog)) return;
     if (await screenshotUI.handleSubmit(form, values)) return;
     if (await ticketControls.handleSubmit(form, values, dialog)) return;
