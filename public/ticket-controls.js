@@ -245,7 +245,7 @@ export function createTicketControls({
     if (summary.verificationRoute) {
       const route = summary.verificationRoute;
       return String(
-        html`<h2>${route.title}</h2><p class="next-step-lead">${route.next}</p>${route.detail && html`<p>${route.detail}</p>`}<p class="hint">${route.checked === false ? 'Peyton can check the saved build and permissions in a local mission without another model call.' : route.checked ? 'Local verification finished. Live access remains separate.' : route.owner + ' acts next.'}${unblocks}</p>`
+        html`<h2>${route.title}</h2><p class="next-step-lead">${route.next}</p>${route.detail && html`<p>${route.detail}</p>`}<p class="hint">${route.signingReady ? 'Start a local mission for this ticket. Peyton will rebuild, sign and test a separate copy without account access.' : route.kind === 'signing-held' ? 'The signed check is incomplete.' : route.checked === false ? 'Peyton can check the saved build and permissions in a local mission without another model call.' : route.checked ? 'Local verification finished. Live access remains separate.' : route.owner + ' acts next.'}${unblocks}</p>`
       );
     }
     if (summary.guide) return String(blockerMarkup(summary.guide, summary.unblocks, summary));
