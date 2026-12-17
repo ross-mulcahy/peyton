@@ -353,3 +353,36 @@ test('an unavailable branch cannot cause unnecessary host work or a stale access
   ];
   assert.deepEqual(planEvidence(['ok'], tools), { steps: [tools[1]], missing: [] });
 });
+
+test('AU-44: repeat permits survive restart only after valid proof and stop at the reviewed limit', async t => {
+  const dir = await temp(t),
+    file = join(dir, 'permit'),
+    script = 'echo ' + JSON.stringify(JSON.stringify(audit())) + '\n';
+  await writeFile(join(dir, 'audit.sh'), script);
+  const load = async maxUses => {
+    const manifest = JSON.stringify({
+      root: dir,
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+      files: { 'audit.sh': sha(script) },
+      tools: [{ method: 'local', fact: 'audit', script: 'audit.sh', maxUses }]
+    });
+    await writeFile(file, manifest, { mode: 0o600 });
+    const read = async () => (await localVerifiers(file, sha(manifest)))[0];
+    return { grant: await read(), read };
+  };
+  for (const invalid of [0, 9, false, 1.5]) await assert.rejects(load(invalid));
+  const { grant, read } = await load(2),
+    signal = new AbortController().signal;
+  const validate = result => auditProof(result, ['logs', 'preferences']);
+  await grant.execute(signal, validate);
+  const next = await read();
+  assert(next.available());
+  await next.execute(signal, validate);
+  assert.equal((await read()).available(), false);
+  const failed = await load(3);
+  await failed.grant.execute(signal, result => auditProof(result, ['different']));
+  assert.equal((await failed.read()).available(), false);
+  const revoked = await load(4);
+  await writeFile(file, '{}');
+  await assert.rejects(revoked.grant.execute(signal, validate));
+});
