@@ -164,7 +164,7 @@ test('AU-52: project QA retains unobserved checks as gaps and does not approve a
   assert.ok(!app.store.all('local_settings').some(s => s.id === 'delivery:' + p.id));
 });
 
-async function candidateFixture(t, reviewer = null) {
+async function candidateFixture(t, reviewer = null, hold = null) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-l4-')));
   const path = join(dir, 'project'),
     dataDir = join(dir, 'workspace');
@@ -184,8 +184,9 @@ async function candidateFixture(t, reviewer = null) {
     connectionOptions: { env: {} },
     getModels: async () => [],
     verificationOptions: {
-      commandImpl: async (_, { root }) => {
+      commandImpl: async (_, { root, signal }) => {
         calls.push(await readFile(join(root, 'a'), 'utf8'));
+        if (hold) return hold(signal);
         if (reject && calls.at(-1) === 'candidate')
           return { passed: false, log: 'AssertionError: expected a compatible value', exitCode: 1 };
         return { passed: true, log: '1 test', exitCode: 0 };
@@ -773,4 +774,39 @@ test('AU-51 full local mission parks a live-only review and checks the independe
   assert(mission().waiting.some(w => w.ticketId === item.id && w.reason.includes('live check')));
   assert.equal(app.store.get('tickets', item.id).verified, undefined);
   assert(app.store.get('tickets', other.id).verified);
+});
+
+test('Stop interrupts integration inside maintenance without saving a late result', { timeout: 10000 }, async t => {
+  let started;
+  const ready = new Promise(r => {
+    started = r;
+  });
+  const { app, p, post, calls } = await candidateFixture(
+    t,
+    null,
+    signal =>
+      new Promise(resolve => {
+        started(signal);
+        signal.addEventListener('abort', () => resolve({ passed: false, exitCode: 1, log: '', error: 'stopped' }), {
+          once: true
+        });
+      })
+  );
+  const route = 'projects/' + p.id + '/autopilot';
+  await post(route, { action: 'start' });
+  const signal = await ready;
+  const busy = async () =>
+    (await (await fetch('http://127.0.0.1:' + app.server.address().port + '/api/state')).json()).maintenance;
+  assert.equal(await busy(), true);
+  const state = await post(route, { action: 'stop' });
+  assert.equal(state.stopKind, 'stopped');
+  assert.equal(signal.aborted, true);
+  for (let i = 0; i < 100 && (await busy()); i++) await new Promise(r => setTimeout(r, 15));
+  assert.equal(await busy(), false);
+  assert.equal(app.store.get('local_settings', 'autopilot:' + p.id).checks.at(-1).status, 'interrupted');
+  assert.equal(
+    app.store.all('local_settings').some(s => s.id === 'delivery:' + p.id),
+    false
+  );
+  assert.deepEqual(calls, ['candidate']);
 });

@@ -294,6 +294,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       }
       await api('/api/projects/' + dialog.key + '/autopilot', {
         action: 'start',
+        ...(values.continueFrom ? { continueFrom: values.continueFrom } : {}),
         ...(values.recoveryKey ? { recoveryKey: values.recoveryKey } : {}),
         ...(selection.length ? { selection } : {}),
         ...(values.trial ? JSON.parse(values.trial) : {}),

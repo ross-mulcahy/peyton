@@ -242,3 +242,29 @@ Home shows the checked snapshot, native check count, screenshots and a silent re
 | Priority | Current support | Next increment | How to judge it |
 | --- | --- | --- | --- |
 | P3 · Outcomes | Outcome tracking measures ticket flow. Project goals, ticket acceptance and build evidence are available separately. | Map original goals to criteria and combined-build evidence. Report met, partial, missing and unverified goals. Propose follow-up work for uncovered goals with links to the gaps. | A finished board cannot conceal an unmet goal or a stale test. |
+
+## L4 mission controls and evidence
+
+**Stop** records the owner's choice before cancelling the mission's active work. A check interrupted during integration cannot publish a later success or failure. Other projects and separately started work retain their own controls. A workspace backup or restore keeps its exclusive lock.
+
+**Continue the previous budget** keeps the original deadline, project and ticket limits, and worker restrictions. Select at most the original tickets. Waiting counts toward the deadline. Costs from omitted tickets and late usage reports still count. A new mission with that box cleared starts a fresh allowance. An L4 builder reserves room for independent review based on remaining capacity and recent reviews. Subscription counters arrive asynchronously, so the limit cannot guarantee an exact cutoff.
+
+### Matching checks to acceptance
+
+A project owner can add a field like this to a version 1 test profile with a named test command.
+
+```json
+{
+  "acceptanceChecks": [
+    { "criterion": "AC1. Show all visible list items", "checks": ["List regression"] }
+  ]
+}
+```
+
+Match the full trimmed acceptance line and use unique names of test commands in the same profile. Only passing tests with observed execution count for this mapping. For an eligible L4 ticket, complete host coverage and an independent approval of the tested edit can settle a following automated verification phase. Peyton compares the profile, ticket revision, source and target fingerprints again when reusing saved checks. A failed, stale or partial record keeps the remaining work visible. A previous observation from a different build cannot satisfy a new build requirement. Explicit confirmation and final acceptance remain with the owner.
+
+### Host operations
+
+A worker may include a structured `request` in a capability blocker. The allowed operations are `project_checks`, `native_smoke`, `signed_native` and `desktop_trace`. Each specifies a native build number as a string or `null`, named assertions, and `effects` set to `isolated_outputs`. Peyton selects the approved commands, working copy, credentials and signing authority. Requests cannot supply commands or paths. Older reports without a request retain the existing recovery path.
+
+When a blocked worker left a verifiable edit, successful host checks can go directly to independent review after any required regression checks. A rejection supplies the next repair with the failed assertion, location and suggested correction. Changed files require fresh checks.
