@@ -64,7 +64,15 @@ test('the verdict follows from findings, and feedback carries only blocking item
 
 async function fixture(
   t,
-  { reviews, deepseek = false, autonomy, isolation, decision = 'no_change', onBuild = () => null }
+  {
+    reviews,
+    deepseek = false,
+    autonomy,
+    isolation,
+    reviewerAvailable = true,
+    decision = 'no_change',
+    onBuild = () => null
+  }
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-review-')));
   await writeFile(join(root, 'app.js'), 'export const value = 1;\n');
@@ -132,7 +140,7 @@ async function fixture(
   const app = createApp({
     dataDir: root + '-data',
     connectionOptions: { env: {} },
-    checkCodex: async () => ({ available: true }),
+    checkCodex: async () => ({ available: !builds || reviewerAvailable }),
     workers: { codex: build, deepseek: build },
     verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: 'ok', error: '' }) }
   });
@@ -765,4 +773,29 @@ test('starting autopilot resumes entries that were paused only because the plan 
   await f.until(() => f.app.store.get('local_settings', `autopilot:${f.project.id}`).status !== 'running');
   assert.equal(f.app.store.get('tickets', f.ticket.id).status, 'review');
   assert.equal(f.app.store.get('queue', job.id).status, 'completed');
+});
+
+test('VF-12 explicit Codex selects the permitted independent subscription reviewer even with a paid connection', async t => {
+  const f = await fixture(t, { reviews: () => approve, deepseek: true, autonomy: 'L4', isolation: 'ticket' });
+  await f.post('/api/review/settings', { enabled: true, provider: 'codex', deepseekMaxUsdPerTicket: 1 });
+  const job = await f.queue();
+  assert.equal(job.status, 'completed', job.reason);
+  assert.equal(f.reviewers.length, 1);
+  assert.equal(f.reviewers[0].provider, 'codex');
+  assert.match(f.reviewers[0].prompt, /diff · app.js/);
+  assert.match(f.reviewers[0].prompt, /\+export const value = 2/);
+  assert.doesNotMatch(f.reviewers[0].prompt, /BUILDER-ONLY SUMMARY/);
+  const review = f.app.store.all('runs').find(r => r.type === 'review');
+  assert.equal(review.allowEdits, false);
+  assert.equal(review.billing, undefined);
+});
+
+test('VF-12 an unavailable explicit subscription reviewer never falls through to a paid connection', async t => {
+  const f = await fixture(t, { reviews: () => approve, deepseek: true, reviewerAvailable: false });
+  await f.post('/api/review/settings', { enabled: true, provider: 'codex', deepseekMaxUsdPerTicket: 1 });
+  const job = await f.queue();
+  assert.equal(job.status, 'paused');
+  assert.match(job.reason, /selected reviewer is unavailable/i);
+  assert.deepEqual(f.reviewers, []);
+  assert.equal(f.app.store.get('tickets', f.ticket.id).condition, 'review_pending');
 });
