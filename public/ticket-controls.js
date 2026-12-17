@@ -194,6 +194,16 @@ export function createTicketControls({
       )
       .at(-1);
     if (!run) return '';
+    const receipt = ticket.recoveryReceipt;
+    if (
+      receipt?.summary &&
+      receipt.revision === ticket.revision &&
+      !ticket.executionBlocker &&
+      ticket.phases.every(p => p.status === 'completed')
+    )
+      return String(
+        html`<h3>Automated verification complete</h3><p class="prewrap result-summary">${receipt.summary}</p><button class="text-button" type="button" data-action="run" data-id="${run.id}">View earlier report</button>`
+      );
     const result = run.result;
     return `<p><strong>${escape(runOutcome(run))}</strong> · This is a run result, not final ticket acceptance.</p><p class="hint">Evidence source: ${run.report ? 'automated verification report' : 'worker report; see the report for observed and simulated checks'}. ${run.revision !== ticket.revision ? 'This report belongs to an earlier ticket revision.' : 'The current ticket status is shown above.'}</p><p class="hint">${escape(run.phaseName)} · ${escape(new Date(run.endedAt || run.startedAt).toLocaleString())}</p><p class="prewrap result-summary">${escape(run.error || result?.summary || 'No structured output was returned.')}</p>${result?.deliverables?.length ? `<details><summary>Deliverables (${result.deliverables.length})</summary><ul>${result.deliverables.map(item => `<li class="prewrap">${escape(item)}</li>`).join('')}</ul></details>` : ''}${run.artifacts?.length ? `<p class="hint">${run.artifacts.length} saved files available in deliverable review.</p>` : ''}<div class="actions"><button class="button" type="button" data-action="review" data-id="${ticket.id}">Review deliverables</button><button class="text-button" type="button" data-action="run" data-id="${run.id}">View run details</button></div>`;
   }
@@ -587,7 +597,32 @@ export function createTicketControls({
     },
     true
   );
-  async function handleAction(action, key) {
+  async function handleAction(action, key, button = null) {
+    if (action === 'prepare-comparison' || action === 'show-comparison') {
+      const ticket = state.data.tickets.find(t => t.id === key && t.id === state.dialog.key);
+      if (!ticket || !button) return true;
+      const prepare = action === 'prepare-comparison';
+      const label = button.textContent;
+      button.disabled = true;
+      button.textContent = prepare ? 'Building, signing and testing both apps…' : 'Checking signature…';
+      try {
+        await api('/api/tickets/' + key + '/comparison', {
+          expectedUpdatedAt: ticket.updatedAt,
+          pairId: ticket.comparison?.id,
+          action: prepare ? 'prepare' : 'show',
+          index: Number(button.dataset.index)
+        });
+        if (prepare) {
+          await refresh();
+          if (state.dialog?.key === key) ticketDialog(key);
+          notify('Both signed builds are ready.');
+        }
+      } finally {
+        button.disabled = false;
+        button.textContent = label;
+      }
+      return true;
+    }
     if (await connectorUI.handleAction(action, key)) return true;
     if (action === 'run-project-tests') {
       const run = await api('/api/runs', { type: 'verification', ticketId: key });
@@ -652,6 +687,15 @@ export function createTicketControls({
           $('#note-form label[for="ticket-note"]').textContent = guide.pair
             ? 'Both build numbers and what happened on each'
             : 'Version, steps and actual result';
+          if (guide.comparison) {
+            const pair = guide.comparison;
+            note.value = pair.builds.map((b, i) => b.label + ' — ' + (pair.observation?.results[i] ?? '')).join('\n');
+            const field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = 'comparisonId';
+            field.value = pair.id;
+            $('#note-form').append(field);
+          }
           note.placeholder = guide.pair
             ? 'First build and prompt or result…\nSecond build and prompt or result…\nAnything still untested…'
             : 'What I tried…\nExpected…\nObserved…';

@@ -12,10 +12,14 @@ export function recoveryResult(result) {
   if (!result?.attempts?.length) return '';
   return html`<details class="mission-replan"><summary>${result.title} · ${result.resolved ? 'Technical evidence verified' : 'Recovery held'}</summary>
  <p>${result.reason}</p>
- <ul>${result.attempts.map(
-   a => html`<li>${a.fact} · ${a.status}
+ ${
+   result.phaseCompleted
+     ? html`<p class="prewrap">${result.summary}</p>`
+     : html`<ul>${result.attempts.map(
+         a => html`<li>${a.fact} · ${a.status}
  ${a.evidence?.builds?.map(b => html`<p>Build ${b.build} · <code>${b.cdhash}</code></p>`)}
  ${a.evidence?.probes?.map(p => html`<p>${p.id} · status ${p.code} · exit ${p.exit}</p>`)}
  ${a.evidence?.counts?.map(c => html`<p>${c.location} · ${c.files} files · ${c.candidates} flagged</p>`)}</li>`
- )}</ul></details>`;
+       )}</ul>`
+ }</details>`;
 }
