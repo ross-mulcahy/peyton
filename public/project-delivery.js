@@ -1,3 +1,4 @@
+import { qualityPanel } from './quality.js';
 import { html } from './html.js';
 import { nextStep } from './next-step.js';
 import { verifiedByPeyton } from './ui-state.js';
@@ -156,6 +157,7 @@ export function projectDelivery(project, data, date) {
       ${constraints && html`<p class="hint">${constraints}</p>`}
       <p>${reviews.length} in review · ${reviews.filter(verifiedByPeyton).length} verified · ${open.length - reviews.length} unfinished</p>
     </section>
+    ${qualityPanel(project, data, date, canCheck)}
     <section><h2>Project build</h2>
       <p>${receipt ? date(receipt.at) + ' · ' + receipt.message : 'No project-wide check recorded.'}</p>
       ${changed && html`<p>Project records changed after this check.</p>`}

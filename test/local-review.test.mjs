@@ -44,6 +44,13 @@ test('AU-40 limit unrelated host tools only on isolated local L4 work', () => {
   const project = { autonomy: 'L4', isolation: 'ticket', projectFolder: '/base', testProfile: { enabled: true } };
   const run = { type: 'execute', queueId: 'q', context: { project } };
   const opts = localWorkerOptions(run);
+  assert.deepEqual(
+    localWorkerOptions({
+      ...run,
+      context: { project: { ...project, localWorkers: true, testProfile: { native: {} } } }
+    }),
+    opts
+  );
   assert.ok(opts.includes('features.plugins=false'));
   assert.ok(opts.includes('tool_output_token_limit=2500'));
   assert.ok(!opts.includes('features.shell_tool=false'));

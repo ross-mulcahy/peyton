@@ -143,10 +143,16 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       openDialog(action, project.id, 'Review answer', String(groupDialog(g)), project.name);
       return true;
     }
-    if (['delivery', 'check-delivery', 'mission'].includes(action)) {
+    if (['delivery', 'check-delivery', 'check-quality', 'mission'].includes(action)) {
       const project = state.data.projects.find(p => p.id === key && p.workspace === state.workspace);
       if (!project) throw Error('Project no longer available.');
-      if (action === 'check-delivery') {
+      if (action === 'check-quality') {
+        notify('Testing a disposable project build against independent scenarios…');
+        await api('/api/projects/' + key + '/quality', {});
+        await refresh();
+        if (modal.open && state.dialog.kind === 'delivery' && state.dialog.key === key) await handle('delivery', key);
+        notify('Independent QA complete. Review findings and gaps.');
+      } else if (action === 'check-delivery') {
         notify('Checking a clean snapshot of the project…');
         try {
           await api('/api/projects/' + key + '/delivery', {});
@@ -278,6 +284,8 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         ...(values.trial ? JSON.parse(values.trial) : {}),
         maxMinutes: Number(values.maxMinutes),
         maxTokens: Number(values.maxTokens),
+        localWorkers: values.localWorkers === 'on',
+        subscriptionOnly: values.subscriptionOnly === 'on',
         localRepair: values.localRepair === 'on',
         modelRepair: values.modelRepair === 'on',
         heldDraft: values.heldMode ? values.draftKey : undefined,
