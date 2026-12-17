@@ -1,6 +1,6 @@
 import { plainReason } from './plain-reason.js';
 import { ownerFileRequest } from './owner-file.js';
-import { saveAsBuild } from './app-connector.js';
+import { saveAsBuild, localEvidenceBlock } from './app-connector.js';
 export function recentProjects(projects, workspace, opened = [], limit = 5) {
   const available = projects.filter(project => project.workspace === workspace);
   const ordered = [...new Set(opened)].map(id => available.find(project => project.id === id)).filter(Boolean);
@@ -105,6 +105,7 @@ export function primaryAction(ticket, data) {
     };
   if (
     !ticket.appConnector &&
+    !localEvidenceBlock(ticket) &&
     ticket.executionBlocker?.owner === 'peyton' &&
     ticket.appCheckAccess &&
     data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
@@ -126,6 +127,7 @@ export function primaryAction(ticket, data) {
         };
   if (
     !ticket.appConnector &&
+    !localEvidenceBlock(ticket) &&
     ticket.executionBlocker?.owner === 'peyton' &&
     data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
   )
@@ -309,6 +311,7 @@ export function ticketStatusSummary(ticket, data) {
   }
   if (
     !ticket.appConnector &&
+    !localEvidenceBlock(ticket) &&
     ticket.executionBlocker?.owner === 'peyton' &&
     ticket.appCheckAccess &&
     data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
@@ -332,6 +335,7 @@ export function ticketStatusSummary(ticket, data) {
         );
   if (
     !ticket.appConnector &&
+    !localEvidenceBlock(ticket) &&
     ticket.executionBlocker?.owner === 'peyton' &&
     data.projects?.find(p => p.id === ticket.projectId)?.signing?.bundle === 'build/Peyton Mail.app'
   )

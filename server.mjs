@@ -40,6 +40,7 @@ export function createApp(
     connectionOptions,
     cloudOptions,
     verificationOptions = {},
+    recoveryGrants = [],
     benchmarkOptions = {},
     context7Options = {},
     priceOptions = {},
@@ -54,6 +55,7 @@ export function createApp(
    *   connectionOptions?: object,
    *   cloudOptions?: object,
    *   verificationOptions?: object,
+   *   recoveryGrants?: object[],
    *   benchmarkOptions?: object,
    *   context7Options?: object,
    *   priceOptions?: { fetchImpl?: typeof fetch | null },
@@ -99,6 +101,7 @@ export function createApp(
     requestContext
   });
   // One-click owner file grants never reach Peyton's own source or data.
+  Object.assign(app, { recoveryGrants });
   app.ownerFileOptions = { ...ownerFileOptions, protectedFolders: [root, dataDir] };
   const { active, backups, hasActive, notifyUpdate } = app;
   Object.assign(app, createRunner(app));
@@ -179,7 +182,11 @@ export function createApp(
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let app;
   try {
-    app = createApp();
+    const recoveryGrants =
+      process.argv[2] === '--recovery-grant'
+        ? await (await import('./lib/recovery-host.mjs')).localVerifiers(process.argv[3], process.argv[4])
+        : [];
+    app = createApp({ recoveryGrants });
   } catch (error) {
     console.error(error.message);
     process.exit(1);
