@@ -268,3 +268,13 @@ Match the full trimmed acceptance line and use unique names of test commands in 
 A worker may include a structured `request` in a capability blocker. The allowed operations are `project_checks`, `native_smoke`, `signed_native` and `desktop_trace`. Each specifies a native build number as a string or `null`, named assertions, and `effects` set to `isolated_outputs`. Peyton selects the approved commands, working copy, credentials and signing authority. Requests cannot supply commands or paths. Older reports without a request retain the existing recovery path.
 
 When a blocked worker left a verifiable edit, successful host checks can go directly to independent review after any required regression checks. A rejection supplies the next repair with the failed assertion, location and suggested correction. Changed files require fresh checks.
+
+## Project recovery
+
+Open New mission and choose Reconcile project while the queue is idle. Peyton checkpoints source and active copies, retries previously connected private sync unless paused, and rebuilds the managed stable branch in a disposable folder. This step uses no model or mailbox. It stops on divergent history or changing inputs. Existing working copies remain in place. New independent work on a recovered project can start from the verified stable branch before final acceptance. The original workspace still owns uncommitted changes.
+
+Peyton runs the same local cases twice, adds a rotating variant and records missing observations separately. Related failures get a shared repair ticket. Earlier passing cases have to stay green. The ticket list retains original questions and manual stops. Reopening the report shows which technical holds have fresh evidence. Clearing one never spends a new budget or grants access.
+
+To run a local repair, select the single ready repair ticket, enable offline recovery and choose a fresh time and token budget. The mission uses local-only subscription workers and skips authenticated checks. A regular authorised mission still needs its own signed-in observations. A passing local build alone does not demonstrate account behaviour or accept a ticket.
+
+Existing workspaces need no migration. A numeric build/build-number counter activates project-wide reservations for new managed native builds. Skipped numbers are expected after failed attempts. Other profiles keep their version scheme and receive a separate candidate identifier.

@@ -158,6 +158,26 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       openDialog(action, project.id, 'Review answer', String(groupDialog(g)), project.name);
       return true;
     }
+    if (action === 'recover-project' || action === 'stop-recovery') {
+      const stop = action === 'stop-recovery';
+      if (!stop) {
+        notify('Checking Git copies and replaying local tests…');
+        const button = modal.querySelector('[data-action="recover-project"]');
+        if (button) {
+          button.dataset.action = 'stop-recovery';
+          button.textContent = 'Stop recovery';
+        }
+      }
+      try {
+        await api('/api/projects/' + key + '/recovery' + (stop ? '/stop' : ''), {});
+      } finally {
+        if (!stop) {
+          await refresh();
+          if (modal.open && state.dialog?.kind === 'mission' && state.dialog.key === key) await handle('mission', key);
+        }
+      }
+      return true;
+    }
     if (['delivery', 'check-delivery', 'check-quality', 'mission'].includes(action)) {
       const project = state.data.projects.find(p => p.id === key && p.workspace === state.workspace);
       if (!project) throw Error('Project no longer available.');
@@ -301,8 +321,9 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
         maxMinutes: Number(values.maxMinutes),
         ...(values.ticketTokens ? { ticketTokens: Number(values.ticketTokens) } : {}),
         maxTokens: Number(values.maxTokens),
-        localWorkers: values.localWorkers === 'on',
-        subscriptionOnly: values.subscriptionOnly === 'on',
+        offlineRecovery: values.offlineRecovery === 'on',
+        localWorkers: values.offlineRecovery === 'on' || values.localWorkers === 'on',
+        subscriptionOnly: values.offlineRecovery === 'on' || values.subscriptionOnly === 'on',
         localRepair: values.localRepair === 'on',
         modelRepair: values.modelRepair === 'on',
         heldDraft: values.heldMode ? values.draftKey : undefined,

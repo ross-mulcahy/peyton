@@ -92,7 +92,7 @@ export function createApp(
     getModels,
     connectionOptions,
     cloudOptions,
-    verificationOptions,
+    verificationOptions: { ...verificationOptions, buildStore: store },
     benchmarkOptions,
     context7Options,
     priceOptions,
@@ -157,6 +157,7 @@ export function createApp(
   });
   async function close() {
     app.closing = true;
+    app.projectRecovery?.controller.abort();
     app.routines.close();
     await app.preview.close();
     app.appChecks.manager.close();
