@@ -286,6 +286,7 @@ async function reconcileFixture(t, conflict = false, native = null) {
   const { all, put } = store;
   store.all = k => (k === 'projects' ? [p] : all(k));
   store.atomic = f => f();
+  store.runEvents = (id, { limit }) => store.get('runs', id).events.slice(-limit);
   store.appendRunEvent = (id, e) => store.get('runs', id).events.push(e);
   store.put = (table, row) => {
     if (table === 'queue') return Object.assign(job, row);
@@ -482,6 +483,7 @@ import { boundaryChecks } from '../lib/connector-boundary.mjs';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
+import { createProjectsRoutes } from '../lib/server/routes/projects.mjs';
 import { createAppCheckRoutes } from '../lib/server/routes/app-checks.mjs';
 import { appConnectorMarkup } from '../public/app-connector.js';
 
@@ -559,7 +561,9 @@ async function signedMission(t, fault = '', proof = false) {
               version: '1.0.0',
               checks: [
                 { name: fault === 'fixture' ? 'opens' : appConnectorCheck, passed: true },
-                ...(proof ? Object.values(boundaryChecks).map(name => ({ name, passed: true })) : [])
+                ...(proof === true || (typeof proof === 'function' && proof(number))
+                  ? Object.values(boundaryChecks).map(name => ({ name, passed: true }))
+                  : [])
               ]
             })
           );
@@ -755,8 +759,11 @@ test('L4 scoped access requires separate consent, a selected online mission and 
   };
   const done = Promise.withResolvers();
   app.queue.kick = () => done.resolve();
-  app.autopilot.start(p.id, {
-    plan: missionReadiness(app, p).plan,
+  const projects = createProjectsRoutes(app),
+    endpoint = '/api/projects/' + p.id + '/autopilot';
+  await projects('POST', endpoint, {
+    action: 'start',
+    plan: (await projects('GET', endpoint, {})).plan,
     selection: [{ ticketId: ticket.id, queueVersion: row().queueVersion }],
     maxMinutes: 1,
     maxTokens: 1000
@@ -771,4 +778,163 @@ test('L4 scoped access requires separate consent, a selected online mission and 
   assert.equal(row().status, 'held');
   assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
   assert.equal((await api('POST', path, { enabled: false, version: policy.version })).enabled, false);
+});
+
+async function correctionMission(t, fault = '') {
+  const f = await signedMission(t, '', n => n >= 4 && fault !== 'missing' && !(n === 5 && fault === 'signed'));
+  const { app, p, ticket, start, row, next } = f;
+  const calls = [];
+  app.providers = {
+    get: () => ({
+      run: async req => {
+        calls.push(req);
+        req.onEvent({ type: 'usage', usage: { input_tokens: 1000, output_tokens: 500 } });
+        if (req.run.type === 'review')
+          return {
+            summary: 'Correction checked',
+            verdict: 'approve',
+            findings: [],
+            criteria: [1, 2, 3, 4].map(n => ({
+              id: 'AC' + n,
+              status: fault === 'review' && n === 2 ? 'unclear' : 'met',
+              evidence: 'lib.py:1'
+            }))
+          };
+        if (['partial', 'exhausted', 'unsafe', 'stale'].includes(fault) && calls.length === 1) {
+          req.onEvent({ type: 'command_execution', text: "sed -n '1,2p' lib.py", status: 'completed', exitCode: 0 });
+          if (fault === 'partial' || fault === 'stale') {
+            await writeFile(join(req.directory, 'lib.py'), 'def check_connector(): pass');
+            req.onEvent({ type: 'file_change', status: 'completed' });
+          }
+          if (fault === 'unsafe') await writeFile(join(req.directory, 'build.sh'), 'unapproved');
+          req.onEvent({ type: 'usage', usage: { input_tokens: 100000, output_tokens: 1 }, limitReached: true });
+          throw Error('Stopped');
+        }
+        if (['partial', 'exhausted'].includes(fault)) {
+          const content = await readFile(join(req.directory, 'lib.py'), 'utf8');
+          assert.equal(content, fault === 'partial' ? 'def check_connector(): pass' : 'parent + child');
+          assert.match(req.prompt, /priorReads":1/);
+          assert.match(req.prompt, /previousRun/);
+          if (fault === 'exhausted') {
+            req.onEvent({ type: 'usage', usage: { input_tokens: 100000, output_tokens: 1 }, limitReached: true });
+            throw Error('Stopped');
+          }
+        }
+        if (fault === 'budget')
+          req.onEvent({ type: 'usage', usage: { input_tokens: req.run.tokenAllowance, output_tokens: 1 } });
+        if (fault !== 'noop') await writeFile(join(req.directory, 'lib.py'), 'parent + child + corrected');
+        return { outcome: 'completed', summary: 'Edited', questions: [], deliverables: [] };
+      }
+    })
+  };
+  assert.equal(row().correction.key, next.boundary.key);
+  const plan = missionReadiness(app, p).plan,
+    selection = [{ ticketId: ticket.id, queueVersion: row().queueVersion }];
+  assert.throws(() => app.autopilot.start(p.id, { plan, selection, maxTokens: 200000 }), /local testing/);
+  assert.throws(
+    () =>
+      app.autopilot.start(p.id, {
+        plan,
+        selection,
+        offlineRecovery: true,
+        localWorkers: true,
+        subscriptionOnly: true,
+        maxTokens: 95000
+      }),
+    /96,000/
+  );
+  const done = Promise.withResolvers();
+  app.queue.kick = () => done.resolve();
+  const projects = createProjectsRoutes(app),
+    endpoint = '/api/projects/' + p.id + '/autopilot';
+  const preview = await projects('GET', endpoint, {});
+  const body = {
+    action: 'start',
+    selection,
+    offlineRecovery: true,
+    subscriptionOnly: true,
+    localWorkers: true,
+    maxMinutes: 5,
+    maxTokens: 200000,
+    ticketTokens: 200000,
+    plan: preview.plan
+  };
+  await assert.rejects(projects('POST', endpoint, { ...body, plan: preview.plan.slice(0, -1) }), /plan changed/);
+  await projects('POST', endpoint, body);
+  await done.promise;
+  const result = app.autopilot.status(p.id);
+  const copy = app.store.get('local_settings', next.id);
+  const attempt = app.store.get('local_settings', 'verification-repair:' + next.boundary.key);
+  assert.equal(
+    attempt?.status,
+    fault ? 'held' : 'passed',
+    JSON.stringify([attempt?.reason, attempt?.stage, result.stopReason, result.checks])
+  );
+  if (['partial', 'exhausted', 'stale'].includes(fault)) {
+    assert.equal(calls.length, 1);
+    assert.deepEqual(copy.preparation, next.preparation);
+    assert.equal(row().status, 'ready', JSON.stringify(attempt));
+    assert.equal(row().correction.resume.runId, calls[0].run.id);
+    assert.equal(Boolean(row().correction.resume.draft), fault !== 'exhausted');
+    if (attempt.draft) {
+      const repo = await repository(app.dataDir, p.id);
+      assert.ok(!Object.values(await repo.refs()).includes(attempt.draft.sha));
+      const ref = 'refs/peyton-drafts/' + next.boundary.key;
+      assert.equal(await repo.git('rev-parse', ref), attempt.draft.sha);
+      if (fault === 'stale') await repo.git('update-ref', ref, next.checkpoint.sha, attempt.draft.sha);
+    }
+    await assert.rejects(projects('POST', endpoint, body), /plan changed/);
+    const resumed = Promise.withResolvers();
+    app.queue.kick = () => resumed.resolve();
+    start();
+    await resumed.promise;
+    assert.equal(row().status, 'held');
+    const latest = app.store.get('local_settings', attempt.id);
+    assert.equal(latest.resumedFrom, calls[0].run.id);
+    assert.equal(latest.status, fault === 'partial' ? 'passed' : 'held', JSON.stringify(latest));
+    assert.equal(calls.length, fault === 'stale' ? 1 : fault === 'partial' ? 3 : 2);
+    assert.equal(ticket.verified, undefined);
+    assert.equal(await readFile(join(p.path, 'lib.py'), 'utf8'), 'base');
+    return { ...f, attempt, copy, calls, result };
+  }
+  assert.equal(row().status, 'held');
+  assert.equal(result.offlineRecovery, true);
+  assert.equal(ticket.verified, undefined);
+  assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
+  assert.equal(await readFile(join(p.path, 'lib.py'), 'utf8'), 'base');
+  assert.equal(await readFile(join(ticket.workCopy.path, 'lib.py'), 'utf8'), 'base');
+  assert.throws(() => start());
+  assert.equal(calls.length, ['noop', 'missing', 'budget', 'unsafe'].includes(fault) ? 1 : 2);
+  if (fault) assert.deepEqual(copy.preparation, next.preparation);
+  return { ...f, attempt, copy, calls, result };
+}
+test('L4 corrects a held signed copy once, independently reviews the correction and rechecks the new signed app', async t => {
+  const { app, p, copy, next, calls, result } = await correctionMission(t);
+  assert.equal(result.status, 'finished');
+  assert.equal(result.report.tokens, 3000);
+  assert.equal(calls[0].run.allowEdits, true);
+  assert.match(calls[0].prompt, /App connector rejects an untrusted caller/);
+  assert.doesNotMatch(calls[0].prompt, /private.bin|app-check:g/);
+  assert.equal(calls[1].run.allowEdits, false);
+  assert.equal(calls[1].run.benchmarkTextOnly, true);
+  assert.equal(copy.verificationRoute.kind, 'permission');
+  assert.equal(copy.boundary.status, 'passed');
+  assert.equal(copy.preparation.bundle.build, '5');
+  assert.equal(copy.correction.parent, next.checkpoint.sha);
+  assert.notEqual(copy.checkpoint.sha, next.checkpoint.sha);
+  await candidateBundle(app, p.id, next.preparation.bundle.key);
+  await candidateBundle(app, p.id, copy.preparation.bundle.key);
+});
+for (const fault of ['noop', 'budget', 'missing', 'review', 'signed', 'unsafe'])
+  test('verification correction preserves the original and prevents another worker after ' + fault, async t => {
+    await correctionMission(t, fault);
+  });
+test('a budget stop preserves a private Git draft for one explicit, independently reviewed continuation', async t => {
+  await correctionMission(t, 'partial');
+});
+test('a budget stop before edits reuses source locations once and never loops', async t => {
+  await correctionMission(t, 'exhausted');
+});
+test('a replaced draft ref stops a continuation before dispatch', async t => {
+  await correctionMission(t, 'stale');
 });

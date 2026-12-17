@@ -311,6 +311,8 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
       );
       assert.deepEqual(calls[1].incremental.remaining, ['payment']);
       assert.match(calls[1].prompt, /Duplicate submission/);
+      assert.match(calls[1].prompt, /repairSource/);
+      assert.match(calls[1].prompt, /payment = False/);
       assert.match(calls[2].prompt, /\+cart = True/);
       assert.match(calls[2].prompt, /payment = True/);
       assert.deepEqual(runs.at(-1).reviewOf.buildRunIds, [runs[0].id, runs[2].id, ...(requested ? [runs[5].id] : [])]);
@@ -318,6 +320,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         assert.equal(app.store.get('local_settings', 'review-regressions:' + p.id).cases[0].caseId, 'recovery');
         assert.deepEqual(calls[3].incremental.bindings, [{ index: 0, caseId: 'recovery' }]);
         assert.match(calls[3].prompt, /Preserve draft/);
+        assert.match(calls[3].prompt, /repairSource/);
         assert.deepEqual(
           mission().report.allocations.map(a => a.stage),
           ['build', 'build', 'review', 'correction', 're-review']
