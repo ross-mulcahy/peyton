@@ -197,3 +197,220 @@ test('the saved app is bound to the reviewed inputs and checked before Finder re
   tickets[0].updatedAt = 'later';
   await assert.rejects(get, /inputs changed/);
 });
+import { verificationStamp } from '../lib/autonomy.mjs';
+import { createSourceControl } from '../lib/source-control.mjs';
+import { repository } from '../lib/source-repository.mjs';
+import { createAutopilot } from '../lib/autopilot.mjs';
+import { planSignature } from '../lib/queue.mjs';
+import { ticketBudgetReason } from '../lib/mission-budget.mjs';
+import { missionReadiness } from '../lib/mission-readiness.mjs';
+import { validateCopy } from '../lib/working-reconciliation.mjs';
+
+async function reconcileFixture(t, conflict = false) {
+  const { app, project: p, tickets, runs, seen } = await setup(t);
+  const { store, queue } = app;
+  p.folderAccess = { mode: 'read-write', path: p.path };
+  p.name = 'Reader';
+  app.sourceControl = createSourceControl(app);
+  for (const ticket of tickets) {
+    const run = store.get('runs', ticket.verified.buildRunId);
+    run.sourceCheckpoint = await app.sourceControl.checkpoint(p, ticket, 'After edit', run.id);
+    assert.ok(run.sourceCheckpoint?.sha);
+  }
+  const group = await checkGroup(app, p, tickets, AbortSignal.timeout(30000), null, true);
+  assert.equal(group.passed, true, group.message);
+  seen.length = 0;
+  const copy = await createWorkspace({ dataDir: app.dataDir, folder: p.path, projectId: p.id, ticketId: 'target' });
+  await writeFile(join(copy.path, conflict ? 'lib.py' : 'feature.py'), 'new feature');
+  await writeFile(join(copy.path, 'private.bin'), 'untracked');
+  const ticket = {
+    id: 'target',
+    workspace: p.workspace,
+    projectId: p.id,
+    revision: 1,
+    updatedAt: 'now',
+    title: 'Feature',
+    status: 'ready',
+    condition: 'cancelled',
+    questions: [],
+    dependencies: [],
+    provider: 'codex',
+    phases: [{ id: 'one', name: 'Build', status: 'pending' }],
+    workCopy: { ...copy, createdAt: '2020', status: 'active', folder: p.path }
+  };
+  tickets.push(ticket);
+  const checkpoint = await app.sourceControl.checkpoint(p, ticket, 'After edit', 'earlier');
+  const job = {
+    id: 'job',
+    projectId: p.id,
+    ticketId: ticket.id,
+    mode: 'continue',
+    status: 'paused',
+    budgetHeld: true,
+    waitingOn: 'external',
+    activeRunId: 'worker',
+    accessMode: 'inherit',
+    updatedAt: 'now',
+    signature: planSignature(ticket, p)
+  };
+  const worker = {
+    id: 'worker',
+    ticketId: ticket.id,
+    phaseId: 'one',
+    queueId: 'job',
+    projectId: p.id,
+    revision: 1,
+    allowEdits: true,
+    type: 'execute',
+    provider: 'codex',
+    status: 'cancelled',
+    error: ticketBudgetReason,
+    tokenAllowance: 150000,
+    activityLedger: { files: [] },
+    sourceCheckpoint: { ...checkpoint, changed: false },
+    context: { project: { path: copy.path, localWorkers: true } }
+  };
+  runs.push(worker);
+  const done = Promise.withResolvers();
+  const { all, put } = store;
+  store.all = k => (k === 'projects' ? [p] : all(k));
+  store.atomic = f => f();
+  store.appendRunEvent = (id, e) => store.get('runs', id).events.push(e);
+  store.put = (table, row) => {
+    if (table === 'queue') return Object.assign(job, row);
+    if (table === 'runs') {
+      const existing = runs.find(r => r.id === row.id);
+      if (existing) return Object.assign(existing, row);
+      runs.push(row);
+      return row;
+    }
+    return put(table, row);
+  };
+  queue.list = () => [job];
+  queue.kick = () => done.resolve();
+  queue.current = k => (k === ticket.id ? job : null);
+  app.active = new Map();
+  app.allowedProviders = () => ['codex'];
+  app.autopilot = createAutopilot({ app, store, queue, notify: () => {} });
+  t.after(() => app.autopilot.close());
+  const ready = () => missionReadiness(app, p);
+  const row = () => ready().rows.find(r => r.ticketId === ticket.id);
+  const start = (reviewCopy = false) =>
+    app.autopilot.start(p.id, {
+      plan: ready().plan,
+      selection: [{ ticketId: ticket.id, queueVersion: job.updatedAt }],
+      localWorkers: true,
+      offlineRecovery: true,
+      subscriptionOnly: true,
+      maxMinutes: 5,
+      maxTokens: 200000,
+      ticketTokens: 200000,
+      reviewCopy
+    });
+  const finish = async () => {
+    await done.promise;
+    return app.autopilot.status(p.id);
+  };
+  return { app, p, seen, start, finish, ticket, job, worker, row, group };
+}
+test('L4 merges only managed files, replays a verified chain and budgets one tool-free review', async t => {
+  const { app, p, seen, start, finish, ticket, job, row } = await reconcileFixture(t);
+  const calls = [];
+  app.providers = {
+    get: () => ({
+      run: async req => {
+        calls.push(req);
+        req.onEvent({ type: 'usage', usage: { input_tokens: 1234, output_tokens: 55 } });
+        return {
+          verdict: 'approve',
+          summary: 'Needs a live check',
+          criteria: [{ id: 'AC1', status: 'unclear', evidence: 'Live check missing' }],
+          findings: []
+        };
+      }
+    })
+  };
+  assert.ok(row().reconciliation);
+  const state = start(true);
+  assert.equal(state.buildInbox, null);
+  const result = await finish();
+  assert.equal(result.status, 'finished', result.stopReason);
+  assert.equal(result.report.tokens, 1289);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].run.allowEdits, false);
+  assert.equal(calls[0].run.benchmarkTextOnly, true);
+  assert.match(calls[0].prompt, /new feature/);
+  assert.doesNotMatch(calls[0].prompt, /private.bin/);
+  assert.deepEqual(seen, ['parent + child']);
+  assert.equal(job.status, 'paused');
+  assert.match(job.reason, /Evidence still needed/);
+  assert.equal(ticket.verified, undefined);
+  const earlier = { ticketId: ticket.id, revision: 1, status: 'succeeded' };
+  assert.equal(
+    verificationStamp(ticket, [
+      { ...earlier, type: 'execute', activityLedger: { files: ['file'] } },
+      { ...earlier, type: 'verification', report: { passed: true } },
+      app.store.all('runs').at(-1)
+    ]),
+    null
+  );
+  assert.equal(row().status, 'held');
+  assert.equal(await readFile(join(ticket.workCopy.path, 'lib.py'), 'utf8'), 'base');
+  const receipt = app.store.get('local_settings', 'working-copy:target');
+  await validateCopy(app, receipt);
+  const repo = await repository(app.dataDir, p.id);
+  assert.equal(await repo.git('show', receipt.checkpoint.sha + ':lib.py'), 'parent + child');
+  assert.equal(await repo.git('show', receipt.checkpoint.sha + ':feature.py'), 'new feature');
+  assert.equal(await repo.git('show', 'main:lib.py'), 'base');
+  await writeFile(join(ticket.workCopy.path, 'feature.py'), 'changed');
+  await assert.rejects(validateCopy(app, receipt), /changed/);
+});
+test('reconciliation preserves owner holds and stops on conflicting edits before a model or test call', async t => {
+  const { app, seen, start, finish, job, row, worker, ticket } = await reconcileFixture(t, true);
+  for (const [obj, key, value] of [
+    [job, 'manualPause', true],
+    [job, 'budgetHeld', false],
+    [worker.activityLedger, 'files', ['edit']],
+    [ticket, 'liveConfirmation', {}],
+    [worker.sourceCheckpoint, 'changed', true]
+  ]) {
+    const old = obj[key];
+    obj[key] = value;
+    assert.equal(row().reconciliation, undefined);
+    obj[key] = old;
+  }
+  assert.ok(row().reconciliation);
+  start();
+  const result = await finish();
+  assert.equal(result.status, 'stopped');
+  assert.match(result.stopReason, /overlap/);
+  assert.deepEqual(seen, []);
+  assert.equal(app.store.get('local_settings', 'working-copy:target'), undefined);
+});
+test('a stale Git tip never supplies an automatic merge', async t => {
+  const { app, p, seen, start, finish } = await reconcileFixture(t);
+  const repo = await repository(app.dataDir, p.id);
+  await repo.git('update-ref', 'refs/heads/peyton/PT-target', 'main');
+  start();
+  const result = await finish();
+  assert.equal(result.status, 'stopped');
+  assert.match(result.stopReason, /changed/);
+  assert.deepEqual(seen, []);
+});
+test('stopping a reconciliation interrupts review without dispatching a retry or promoting the copy', async t => {
+  const { app, p, start, finish, job } = await reconcileFixture(t);
+  app.providers = {
+    get: () => ({
+      run: async ({ signal }) => {
+        app.autopilot.stop(p.id);
+        signal.throwIfAborted();
+      }
+    })
+  };
+  start(true);
+  const result = await finish();
+  assert.equal(result.ownerStopped, true, result.stopReason);
+  assert.equal(job.status, 'paused');
+  assert.equal(app.store.all('runs').at(-1).status, 'cancelled');
+  assert.equal(app.store.get('local_settings', 'working-copy:target').passed, true);
+});

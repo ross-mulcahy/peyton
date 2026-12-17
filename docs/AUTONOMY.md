@@ -304,3 +304,9 @@ To retest an existing verified recovery ticket, select it alone in New mission a
 ### Running a single ticket with local checks
 
 Select one ready ticket in New mission and choose Test one selected ticket locally. This option requires L4 integration, a separate working copy, local checks and a fresh budget. It also works for an ordinary follow-up to a reviewed ticket. The project keeps its signed-in testing preference. For this mission, Peyton withholds external worker permissions and skips authenticated account checks. Implementation and review still use the subscription. Existing private source sync is unchanged. Local results cannot satisfy live acceptance criteria. No migration is required.
+
+### Reconciling an older working copy
+
+When a local build runs out of budget without editing files, Peyton looks for a newer reviewed candidate. Start that ticket alone in New mission. If it is the only runnable ticket, a fresh L4 mission can also run this check automatically. Peyton reconstructs the exact common Git base, combines managed files in a temporary directory, runs the local profile and repeats independent checks. It holds ambiguous histories, unresolved conflicts, changed inputs and missing test coverage.
+
+Passing checks save a separate Git branch ending in `-reconciled` and preserve the original ticket folder and stable branches. The evidence panel can reveal a retained native build. No previous signed-in check transfers to this copy. To include one independent subscription review, select local testing and the review option. The reviewer gets the ticket, checked diff and check results without tools. Its limit is the smaller of the remaining mission budget and 10 minutes or 200,000 reported tokens. Reopening the same result cannot spend another review. The ticket stays paused for any remaining corrections, live evidence and acceptance.
