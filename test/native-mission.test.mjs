@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { runVerification, evidenceFingerprint, passingChecks } from '../lib/verification.mjs';
+import { freshCandidate } from '../lib/native-candidate.mjs';
 import { workflowState } from '../lib/ai-efficiency.mjs';
 import { requestedFrames, workerEvidence, reusableImages } from '../lib/native-evidence.mjs';
 import { containedFailure } from '../lib/failure-scope.mjs';
@@ -67,6 +68,26 @@ test('AU-21/22 new candidate uses unchanged worker targets once, with bounded ve
     activityLedger: { files: ['source'] }
   };
   blocker.fingerprint = workflowState(ticket, project, await evidenceFingerprint(project));
+  const fingerprint = await evidenceFingerprint(project);
+  const local = { ...project, permissions: [], localWorkers: true };
+  const host = { ...project, permissions: [{ id: 'host' }] };
+  const scopedTicket = {
+    ...ticket,
+    executionBlocker: { ...blocker, fingerprint: workflowState(ticket, local, fingerprint) }
+  };
+  const matches = (scope, current = host, evidence = fingerprint) =>
+    freshCandidate({
+      project: current,
+      ticket: scopedTicket,
+      queueId: 'job',
+      fingerprint: evidence,
+      worker: { ...worker, context: { project: scope, ticket } }
+    });
+  assert.equal(matches(local), true);
+  assert.equal(matches({ ...local, localWorkers: false }), false);
+  assert.equal(matches({ ...local, permissions: host.permissions }), false);
+  assert.equal(matches(local, host, 'changed'), false);
+  assert.equal(matches(local, { ...host, context: 'changed' }), false);
   const run = { ...worker, id: randomUUID(), type: 'verification', capabilityRecovery: { previousBlocker: blocker } };
   let calls = 0;
   const verify = (queueId, previousCheck = null, build = '57') =>

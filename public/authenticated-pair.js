@@ -1,6 +1,9 @@
 import { html } from './html.js';
 
 const labels = {
+  unsupported: 'Mail runtime changed. Review the new runtime before signed-in testing.',
+  preflight: 'The offline signed test did not pass.',
+  interrupted: 'The signed-in test was interrupted.',
   rendered:
     'No Keychain prompt. Rendered two real HTML emails at 360 and 900 pixels, checked for overflow and missing labels, then reopened the first.',
   insufficient: 'Fewer than two HTML emails in the sample. Content verification is incomplete.',
@@ -54,8 +57,8 @@ export function inboxControls(project, data, mission) {
   if (!policy) return '';
   return html`<section class="notice"><strong>Read-only Gmail testing · ${policy.enabled ? 'Automatic in L4' : policy.stale ? 'Permission expired' : 'Off'}</strong>
  ${mission?.checkingInbox && html`<p role="status">Checking two signed builds against the saved Gmail account…</p>`}
- ${mission?.inboxChecks?.map(c => html`<p>${c.passed ? (c.status === 'reused' ? 'Reused verified result' : c.contentChecked ? 'Two real HTML emails per build · two widths · label and return checks passed' : 'Inbox loaded and refreshed without a prompt') : 'Comparison incomplete'}${c.builds.length ? ' · Builds ' + c.builds.join(' and ') : ''} <button type="button" class="text-button" data-action="ticket" data-id="${c.ticketId}">View ticket</button></p>`)}
- <p class="hint">Only registered signed Mail copies can preview up to six Inbox messages per build. They render two real HTML emails at two widths, check layout and text labels and return to the first message. No mail content is saved in results. Workers receive no account access from this setting. Successful results can be reused for 24 hours.</p>
+ ${mission?.inboxChecks?.map(c => html`<p>${c.passed ? (c.status === 'reused' ? 'Reused verified result' : c.contentChecked ? 'Two real HTML emails per build · two widths · label and return checks passed' : 'Inbox loaded and refreshed without a prompt') : (labels[c.status] ?? 'Comparison incomplete')}${c.builds.length ? (c.perBuild ? ' · Build ' : ' · Builds ') + c.builds.join(' and ') : ''} ${c.ticketId && html`<button type="button" class="text-button" data-action="ticket" data-id="${c.ticketId}">View ticket</button>`}</p>`)}
+ <p class="hint">Only registered signed Mail copies can preview up to six Inbox messages per build. They render two real HTML emails at two widths, check layout and text labels and return to the first message. No mail content is saved in results. Workers receive no account access from this setting. Registered runtimes test each fresh L4 build in a signed diagnostic copy. Ticket-only comparisons can reuse a pass for 24 hours.</p>
  ${
    policy.enabled || policy.stale
      ? html`<button type="button" class="button" data-action="disable-inbox" data-id="${project.id}">Turn off automatic checks</button>`
