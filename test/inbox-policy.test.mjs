@@ -113,8 +113,8 @@ test('only active, in-budget L4 tickets can use the standing permission and revo
 test('a fresh pair is reusable only for the same standing permission and failed or uncertain results hold', () => {
   const now = Date.now(),
     builds = [
-      { build: '20', state: 'refreshed', cdhash: 'a' },
-      { build: '21', state: 'refreshed', cdhash: 'b' }
+      { build: '20', state: 'rendered', cdhash: 'a' },
+      { build: '21', state: 'rendered', cdhash: 'b' }
     ];
   const record = {
     id: 'authenticated-pair:r',
