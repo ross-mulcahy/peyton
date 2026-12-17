@@ -2277,6 +2277,36 @@
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
+.home-blockers,
+.ticket-status-summary:has(.blocker-guide) {
+  border-inline-start: 4px solid #b77929;
+  overflow-wrap: anywhere;
+}
+.home-blockers .home-row {
+  border-color: var(--line);
+  padding-block-end: 0;
+}
+.home-blockers details,
+.blocker-guide > * + * {
+  margin-block-start: 0.65rem;
+}
+.home-blockers h3,
+.blocker-guide h3 {
+  font-size: 1rem;
+  margin-block: 0.3rem;
+}
+.blocker-guide h3 {
+  border-top: 1px solid var(--line);
+  padding-block-start: 0.75rem;
+  margin-block-start: 0.85rem;
+}
+.blocker-guide ol {
+  margin: 0;
+  padding-inline-start: 1.4rem;
+}
+.blocker-guide li + li {
+  margin-block-start: 0.35rem;
+}
 .briefing {
   background: var(--sidebar);
   color: white;

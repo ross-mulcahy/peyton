@@ -1,3 +1,4 @@
+import { homeBlockers } from './blocker-guidance.js';
 import { evidencePanel } from './evidence-panel.js';
 import {
   resolutionSummary,
@@ -34,6 +35,10 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     if (!localStorage.getItem(marker())) localStorage.setItem(marker(), since);
     const { data, workspace } = state;
     const { progress, decisions: rawDecisions, reviews, events, runs, byId } = delivery(data, workspace, since);
+    const visibleProgress = progress.map(row => ({
+      ...row,
+      blocked: row.blocked.filter(({ ticket }) => !recordingsReady(data, ticket))
+    }));
     const decisions = homeDecisions(rawDecisions, data, workspace);
     const projectName = id => progress.find(p => p.project.id === id)?.project.name;
     const activity = event =>
@@ -53,7 +58,6 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       queued,
       needs
     }) => {
-      blocked = blocked.filter(({ ticket }) => !recordingsReady(data, ticket));
       const first = dependencyActions(
         [...byId.values()].filter(t => t.projectId === project.id),
         project
@@ -90,6 +94,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       <div class="actions">${action('delivery', project.id, 'Delivery review')}${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
     };
     return html`<div class="delivery-home">${pageHeading('Home', 'Since ' + date(since), action('caught-up', workspace, 'Mark caught up'))}
+      ${homeBlockers(visibleProgress)}
       <section class="briefing"><h2>While you were away</h2>
       <div class="home-metrics">${[
         [events.length, events.length === 1 ? 'Milestone' : 'Milestones'],
@@ -127,7 +132,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       )}</section></div>
       <div class="toolbar"><h2>Project progress</h2>${action('new-project', '', 'New project')}</div>
 
-      <div class="home-columns">${progress.map(card)}</div>
+      <div class="home-columns">${visibleProgress.map(card)}</div>
       <p class="hint">Space API spend including estimates and reservations · $${(data.aiUsage?.[workspace]?.total?.apiUsd ?? 0).toFixed(2)} all time</p></div>`;
   }
   async function handle(action, key) {

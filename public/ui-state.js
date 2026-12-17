@@ -1,3 +1,4 @@
+import { awaitingObservation } from './blocker-guidance.js';
 import { plainReason } from './plain-reason.js';
 import { ownerFileRequest } from './owner-file.js';
 import { saveAsBuild, localEvidenceBlock } from './app-connector.js';
@@ -371,12 +372,17 @@ export function ticketStatusSummary(ticket, data) {
     );
   }
   if (ticket.condition === 'blocked' && ticket.executionBlocker) {
+    Object.assign(result, { technicalHold: true });
     result.detail = ticket.executionBlocker.reason + ' ' + ticket.executionBlocker.nextAction;
+    return set('Blocked — phase pending', 'Peyton', 'Peyton is stopped. ' + ticket.executionBlocker.reason, 'blocked');
+  }
+  if (awaitingObservation(ticket, job)) {
+    Object.assign(result, { observationPending: true });
     return set(
-      'Blocked — phase pending',
-      'Peyton',
-      'This phase is stopped by a technical blocker. Nothing is running on this ticket. Peyton owns the technical next step; no answer is requested from you. See Progress & details for the saved reason and proposed resolution.',
-      'blocked'
+      'Waiting for your live check',
+      'You',
+      'Local checks passed. Record your observation on the ticket before continuing.',
+      'paused'
     );
   }
   if (dependencies.length)
