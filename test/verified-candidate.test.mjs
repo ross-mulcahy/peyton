@@ -478,7 +478,14 @@ test('a saved evidence-only review gets a single offline check with no second mo
   assert.equal(app.store.get('local_settings', copy.id).verification.reviewRunId, old.id);
 });
 
-async function signedMission(t, fault = '') {
+import { boundaryChecks } from '../lib/connector-boundary.mjs';
+import { PassThrough } from 'node:stream';
+import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
+import { createAppCheckRoutes } from '../lib/server/routes/app-checks.mjs';
+import { appConnectorMarkup } from '../public/app-connector.js';
+
+async function signedMission(t, fault = '', proof = false) {
   const calls = [];
   let number = 0;
   const { app, p, start, finish, ticket, row } = await reconcileFixture(t, false, (app, p, id) => {
@@ -533,7 +540,7 @@ async function signedMission(t, fault = '') {
           join(root, bundle, 'Contents/Info.plist'),
           '<plist><dict><key>CFBundleVersion</key><string>' +
             number +
-            '</string><key>CFBundleShortVersionString</key><string>1</string><key>CFBundleIdentifier</key><string>local.peyton.mail</string><key>PeytonAppConnectorVersion</key><string>1</string></dict></plist>'
+            '</string><key>CFBundleShortVersionString</key><string>1.0.0</string><key>CFBundleIdentifier</key><string>local.peyton.mail</string><key>PeytonAppConnectorVersion</key><string>1</string></dict></plist>'
         );
       }
       if (native) {
@@ -549,7 +556,11 @@ async function signedMission(t, fault = '') {
               format: 'peyton-native-smoke',
               passed: true,
               build: String(number),
-              checks: [{ name: fault === 'fixture' ? 'opens' : appConnectorCheck, passed: true }]
+              version: '1.0.0',
+              checks: [
+                { name: fault === 'fixture' ? 'opens' : appConnectorCheck, passed: true },
+                ...(proof ? Object.values(boundaryChecks).map(name => ({ name, passed: true })) : [])
+              ]
             })
           );
       }
@@ -623,17 +634,35 @@ async function signedMission(t, fault = '') {
   assert.equal(ticket.status, 'ready');
   assert.equal(app.store.all('runs').at(-1).id, old.id);
   assert.equal(calls.filter(c => c === '--force').length, ['coverage', 'source', 'stop'].includes(fault) ? 0 : 1);
-  return { app, p, ticket, result, next, row };
+  return { app, p, ticket, result, next, row, start };
 }
 test('L4 signs a separately rebuilt Git copy once, preserves the original and keeps spent live evidence held', async t => {
-  const { app, p, ticket, result, next, row } = await signedMission(t);
+  const { app, p, ticket, result, next, row, start } = await signedMission(t);
   assert.equal(result.status, 'finished', result.stopReason);
   assert.equal(result.report.tokens, 0);
   assert.equal(result.checks[0].status, 'held');
-  assert.equal(next.verificationRoute.kind, 'permission');
+  assert.equal(next.verificationRoute.kind, 'boundary-held');
+  assert.equal(next.boundary.fixture, true);
+  assert.equal(next.boundary.host, 8);
+  assert.deepEqual(next.boundary.missing, ['caller', 'destination', 'replay', 'account']);
   assert.equal(next.preparation.bundle.build, '3');
   assert.equal(next.preparation.connectorFixture, true);
-  assert.match(row().reason, /Signed Build 3/);
+  assert.match(row().reason, /Build 3 needs permission evidence/);
+  // Upgrade path for a signed receipt retained before boundary checks existed.
+  const prior = { ...next };
+  delete prior.boundary;
+  app.store.put('local_settings', prior);
+  assert.equal(row().boundaryOnly, true);
+  const done = Promise.withResolvers();
+  app.queue.kick = () => done.resolve();
+  start();
+  await done.promise;
+  assert.equal(row().status, 'held');
+  const replay = app.store.get('local_settings', next.id);
+  assert.deepEqual(replay.preparation, next.preparation);
+  assert.equal(replay.boundary.key, next.boundary.key);
+  assert.equal(replay.boundary.fixture, true);
+  assert.throws(() => start());
   const key = next.preparation.bundle.key;
   const signed = await candidateBundle(app, p.id, key);
   assert.notEqual(signed, await candidateBundle(app, p.id, next.bundle.key));
@@ -658,3 +687,88 @@ for (const fault of ['coverage', 'source', 'stop', 'fixture', 'identity', 'tampe
   test('L4 signed preparation stops on ' + fault, async t => {
     await signedMission(t, fault);
   });
+
+test('L4 scoped access requires separate consent, a selected online mission and a fresh account-bound receipt', async t => {
+  const { app, p, ticket, next, row, start } = await signedMission(t, '', true);
+  assert.equal(next.boundary.status, 'passed');
+  assert.equal(next.verificationRoute.kind, 'permission');
+  const api = createAppCheckRoutes(app),
+    path = '/api/tickets/' + ticket.id + '/app-connector/testing';
+  const preview = await api('GET', path);
+  assert.equal(preview.enabled, false);
+  const markup = policy =>
+    appConnectorMarkup(
+      { ...ticket, verificationRoute: next.verificationRoute, testingPermission: policy },
+      { projects: [p] }
+    );
+  assert.match(markup(preview), /Review signed-in testing/);
+  const consent = { enabled: true, approve: true, preview: preview.preview, version: preview.version };
+  await assert.rejects(api('POST', path, { ...consent, approve: false }), /approve/);
+  const policy = await api('POST', path, consent);
+  assert.match(markup(policy), /Revoke testing access/);
+  assert.equal(policy.remaining, 3);
+  assert.equal(row().testingVersion, policy.version);
+  assert.throws(() => start(), /Local-only/);
+  let launches = 0,
+    sent = 0;
+  app.scopedTestTransport = {
+    verify: async () => {},
+    spawnImpl: (_file, args) => {
+      launches++;
+      assert.ok(args.includes('--scoped-testing'));
+      const input = new PassThrough(),
+        output = new PassThrough(),
+        child = Object.assign(new EventEmitter(), { stdio: [null, null, null, input, output] });
+      const emit = frame => output.write(JSON.stringify(frame) + '\n');
+      queueMicrotask(() => {
+        emit({
+          type: 'hello',
+          protocol: 'peyton-app-check-v1',
+          bundleId: 'local.peyton.mail',
+          build: '3',
+          version: '1.0.0',
+          mode: 'live',
+          accountBinding: 'b'.repeat(64)
+        });
+        emit({ type: 'state', state: 'ready' });
+      });
+      input.on('data', async data => {
+        sent++;
+        const req = JSON.parse(data);
+        assert.equal(req.accountBinding, 'b'.repeat(64));
+        assert.equal(app.store.get('local_settings', 'testing-use:' + req.id).status, 'attempted');
+        const bytes = Buffer.from('fixture');
+        await writeFile(join(req.directory, req.name), bytes, { flag: 'wx' });
+        emit({
+          type: 'result',
+          id: req.id,
+          code: 'passed',
+          bytes: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+          readPreserved: true,
+          labelsPreserved: true,
+          starsPreserved: true
+        });
+      });
+      return child;
+    }
+  };
+  const done = Promise.withResolvers();
+  app.queue.kick = () => done.resolve();
+  app.autopilot.start(p.id, {
+    plan: missionReadiness(app, p).plan,
+    selection: [{ ticketId: ticket.id, queueVersion: row().queueVersion }],
+    maxMinutes: 1,
+    maxTokens: 1000
+  });
+  await done.promise;
+  const result = app.autopilot.status(p.id);
+  assert.equal(result.status, 'finished', result.stopReason);
+  assert.equal(launches, 1);
+  assert.equal(sent, 1);
+  assert.equal(result.checks[0].status, 'held');
+  assert.match(row().reason, /passed the signed-in attachment check/);
+  assert.equal(row().status, 'held');
+  assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
+  assert.equal((await api('POST', path, { enabled: false, version: policy.version })).enabled, false);
+});
