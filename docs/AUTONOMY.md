@@ -278,3 +278,9 @@ Peyton runs the same local cases twice, adds a rotating variant and records miss
 To run a local repair, select the single ready repair ticket, enable offline recovery and choose a fresh time and token budget. The mission uses local-only subscription workers and skips authenticated checks. A regular authorised mission still needs its own signed-in observations. A passing local build alone does not demonstrate account behaviour or accept a ticket.
 
 Existing workspaces need no migration. A numeric build/build-number counter activates project-wide reservations for new managed native builds. Skipped numbers are expected after failed attempts. Other profiles keep their version scheme and receive a separate candidate identifier.
+
+### Resuming a partial repair
+
+In New mission, select one ready recovery ticket and choose offline recovery. When a smaller set of failures is reproducible on the same Git copy, the worker receives the remaining assertions, the changed files and the number of cases to protect. The full suite still runs after each edit. A separate reviewer sees the cumulative Git diff, including interrupted edits. Missing or unstable evidence, a new regression or stalled progress holds the retry.
+
+Incremental edits can use at most 60% of the smaller remaining ticket or mission balance. Peyton leaves at least 48,000 tokens each for useful repair and review turns. It factors in the upper quartile of the last ten successful project reviews while retaining a viable edit allowance. Higher ticket-specific review costs remain protected. Local tests consume no model tokens. Reported tokens include cached input, uncached input and output. Provider reporting can lag, so the local monitor also stops early based on recent usage. A fresh mission requires a new budget. Prior runs remain in history.
