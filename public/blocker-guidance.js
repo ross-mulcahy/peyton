@@ -98,7 +98,7 @@ export function blockerMarkup(guide, count, progress) {
   ${
     !recovered &&
     (transition
-      ? html`<p><strong>How to unblock Peyton</strong> · Ask whoever runs Peyton on this Mac to enable a one-time signed build comparison${audit ? ' and read-only audit' : ''} for PT-${guide.ticketId.slice(0, 5).toUpperCase()}. ${level !== 'L4' && html`This project uses ${level}. `}With L4 enabled, open <strong>New mission</strong> and choose <strong>Investigate the highest-impact blocker only</strong> if it names this ticket.</p>`
+      ? html`<p><strong>How to unblock Peyton</strong> · Ask whoever runs Peyton on this Mac to enable a reviewed signed build comparison${audit ? ' and read-only audit' : ''} for PT-${guide.ticketId.slice(0, 5).toUpperCase()}. ${level !== 'L4' && html`This project uses ${level}. `}Once enabled, a full L4 mission checks this automatically. Other tickets can continue while this waits.</p>`
       : guide.next && html`<p class="prewrap"><strong>Peyton’s next step</strong> · ${guide.next}</p>`)
   }
   ${
