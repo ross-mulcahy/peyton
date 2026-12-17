@@ -48,7 +48,7 @@ test('AU-45 Home ranks outstanding holds by open direct and indirect dependants 
   const page = briefing(data);
   assert.match(page, /Blocking progress · 2/);
   assert.match(page, /PT-ABCDE · Notebook · 2 tickets depend on this/);
-  assert.match(page, /data-action="ticket" data-id="abcde123">See manual steps/);
+  assert.match(page, /data-action="ticket" data-id="abcde123">Prepare builds/);
   assert.ok(page.indexOf('Save preferences') < page.indexOf('<details>'));
   assert.ok(page.indexOf('Lower impact') > page.indexOf('<details>'));
   assert.doesNotMatch(page, /deleted|foreign|finished/);
@@ -57,16 +57,31 @@ test('AU-45 Home ranks outstanding holds by open direct and indirect dependants 
 test('AU-45 separates technical recovery from live observation and escapes the saved text', () => {
   const current = guide(ticket);
   const page = String(blockerMarkup(current, 1));
-  assert.match(page, /Blocked on Peyton · 1 ticket depends/);
-  assert.match(page, /one-time signed build comparison and read-only audit/);
-  assert.match(page, /project uses L3/);
+  assert.match(page, /Peyton prepares the builds · 1 ticket depends/);
+  assert.match(page, /automated signed build comparison and read-only audit/);
+  assert.doesNotMatch(page, /Get two consecutive|Ask whoever|request separate copies/);
   assert.match(page, /In live use.*&lt;settings&gt;/);
   assert.match(page, /separate folders/);
   assert.match(page, /cannot clear the technical hold/);
   assert.doesNotMatch(page, /Cover normal paths|<settings>|<script>/);
   assert.match(page, /&lt;script&gt;/);
   const buttons = String(blockerActions(current));
-  assert.match(buttons, /record-observation/);
+  assert.match(buttons, /prepare-comparison/);
+  assert.doesNotMatch(buttons, /record-observation/);
+  const ready = guide({
+    ...ticket,
+    comparison: {
+      id: 'pair',
+      builds: [
+        { build: '31', label: '1.0 · Build 31' },
+        { build: '32', label: '1.0 · Build 32' }
+      ]
+    }
+  });
+  const instructions = String(blockerMarkup(ready, 1));
+  assert.match(instructions, /Show Build 31 in Finder/);
+  assert.match(instructions, /Show Build 32 in Finder/);
+  assert.match(String(blockerActions(ready)), /record-observation/);
   assert.doesNotMatch(buttons, /Ready|manual-phase|accept/);
   const simple = String(
     blockerMarkup(
@@ -91,13 +106,47 @@ test('AU-45 a matching recovery handoff still surfaces the owner check without c
   const held = { ...ticket, condition: '', executionBlocker: undefined, recoveryReceipt: receipt };
   const job = { ticketId: ticket.id, status: 'paused', waitingOn: 'owner' };
   const data = { ...state, tickets: [held], queue: [job] };
-  assert.match(briefing(data), /Local checks passed/);
+  assert.match(briefing(data), /Peyton can prepare both signed apps/);
   const markup = String(blockerMarkup(guide(held, data), 0));
-  assert.match(markup, /Your live check is pending/);
+  assert.match(markup, /Peyton prepares the builds/);
   assert.match(markup, /In live use/);
   assert.doesNotMatch(markup, /How to unblock Peyton/);
   for (const change of [{ revision: 3 }, { phases: [{ id: 'different' }] }, { recoveryReceipt: null }])
     assert.equal(guide({ ...held, ...change }, data), null);
   assert.equal(guide(held, { ...data, queue: [{ ...job, manualPause: true }] }), null);
   assert.equal(guide(held, state), null);
+});
+test('AU-54 an owner report removes the repeat ask while the independent blocker stays visible', () => {
+  const comparison = {
+    id: 'pair',
+    builds: [
+      { build: '41', label: '1.0 · Build 41' },
+      { build: '42', label: '1.0 · Build 42' }
+    ],
+    observation: { results: ['ok', 'failed <script>'] }
+  };
+  const item = { ...ticket, comparison };
+  const data = { ...state, tickets: [item] };
+  const shown = guide(item, data);
+  const markup = String(blockerMarkup(shown, 0));
+  assert.match(markup, /Observation saved for builds 41 and 42/);
+  assert.match(markup, /failed &lt;script&gt;/);
+  assert.match(markup, /read-only audit/);
+  assert.doesNotMatch(markup, /Quit the first|Choose <strong>Record observation|<script>/);
+  assert.doesNotMatch(String(blockerActions(shown)), /record-observation|prepare-comparison/);
+  assert.match(briefing(data), /No repeat test needed/);
+  const held = {
+    ...item,
+    condition: '',
+    executionBlocker: undefined,
+    recoveryReceipt: { revision: 2, runId: 'v', missionId: 'm', phaseId: 'phase', previousBlocker: blocker }
+  };
+  const summary = ticketStatusSummary(held, {
+    ...data,
+    tickets: [held],
+    queue: [{ ticketId: ticket.id, status: 'paused', waitingOn: 'owner' }]
+  });
+  assert.equal(summary.owner, 'Peyton');
+  assert.equal(summary.observationRecorded, true);
+  assert.ok(!summary.observationPending);
 });

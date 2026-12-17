@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
 import { createWorkspace } from '../lib/ticket-workspace.mjs';
-import { planSignature } from '../lib/queue.mjs';
-import { recoveryAllowed, outcomeScope } from '../lib/mission-budget.mjs';
+import { containedFailure } from '../lib/failure-scope.mjs';
+import { planUnchanged, planSignature } from '../lib/queue.mjs';
+import { observationOnly } from '../lib/code-review.mjs';
+import { recoveryAllowed, outcomeScope, retryBudgetHold } from '../lib/mission-budget.mjs';
 import { repairableTicket } from '../lib/outcome-autopilot.mjs';
 import { suspendRestoredAuthority } from '../lib/backups.mjs';
 import { dependencyActions, autonomyMetrics, projectDelivery } from '../public/project-delivery.js';
@@ -152,7 +154,17 @@ test('DL-07: intervention measurement distinguishes missing data, rejected claim
   assert.doesNotMatch(html, /<unsafe>/);
 });
 
-test('DL-08: L4 checks candidate and project independently once, never applies or accepts files', async t => {
+test('AU-52: project QA retains unobserved checks as gaps and does not approve any tickets', async t => {
+  const { app, post, p } = await candidateFixture(t);
+  const before = app.store.all('tickets');
+  const report = await post('projects/' + p.id + '/quality', {});
+  assert.ok(report.rows.length >= 4 && report.rows.every(r => r.status === 'missing'));
+  assert.deepEqual(app.store.all('tickets'), before);
+  assert.ok(app.store.get('local_settings', 'quality:' + p.id).enabled);
+  assert.ok(!app.store.all('local_settings').some(s => s.id === 'delivery:' + p.id));
+});
+
+async function candidateFixture(t, reviewer = null) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-l4-')));
   const path = join(dir, 'project'),
     dataDir = join(dir, 'workspace');
@@ -163,11 +175,12 @@ test('DL-08: L4 checks candidate and project independently once, never applies o
   const app = createApp({
     dataDir,
     workers: {
-      codex: async () => {
+      codex: async ({ run }) => {
+        if (reviewer && run.type === 'review') return reviewer(run);
         throw Error('Synthetic stop');
       }
     },
-    checkCodex: async () => ({ available: false }),
+    checkCodex: async () => ({ available: !!reviewer }),
     connectionOptions: { env: {} },
     getModels: async () => [],
     verificationOptions: {
@@ -198,7 +211,7 @@ test('DL-08: L4 checks candidate and project independently once, never applies o
   };
   const p = await post('projects', {
     name: 'Isolated',
-    workspace: 'work',
+    workspace: reviewer ? 'personal' : 'work',
     path,
     isolation: 'ticket',
     integration: true,
@@ -215,6 +228,22 @@ test('DL-08: L4 checks candidate and project independently once, never applies o
     phases: item.phases.map(p => ({ ...p, status: 'completed' })),
     workCopy: { ...copy, status: 'active', folder: path }
   });
+  return {
+    app,
+    post,
+    p,
+    path,
+    item,
+    copy,
+    calls,
+    failChecks: () => {
+      reject = true;
+    }
+  };
+}
+
+test('DL-08: L4 checks candidate and project independently once, never applies or accepts files', async t => {
+  const { app, post, p, path, item, copy, calls, failChecks } = await candidateFixture(t);
   await post('projects/' + p.id + '/autopilot', { action: 'start' });
   const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
   for (let i = 0; i < 300 && mission().status === 'running'; i++) await new Promise(r => setTimeout(r, 15));
@@ -246,7 +275,7 @@ test('DL-08: L4 checks candidate and project independently once, never applies o
     context: { project: { ...p, path: copy.path, projectFolder: path }, ticket: review },
     result: { outcome: 'completed' }
   });
-  reject = true;
+  failChecks();
   await post('projects/' + p.id + '/autopilot', { action: 'start' });
   for (let i = 0; i < 300 && !mission().repairs.length && mission().status === 'running'; i++)
     await new Promise(r => setTimeout(r, 15));
@@ -532,4 +561,216 @@ test('AU-31 scoped L4 compares, repairs once and tests exactly the selected draf
   assert.equal(draft.fingerprint, group.fingerprint);
   assert.equal((await fetch(url + '0'.repeat(64))).status, 404);
   assert.equal(app.store.all('tickets').filter(t => t.status === 'review').length, 3);
+});
+
+test('AU-49: signing integration in an older queue does not change requirements or permit shared failures', () => {
+  const p = { ...project, integration: true };
+  for (const signature of [
+    planSignature(ticket, project),
+    planSignature(ticket, { ...p, integration: false }, { priorIntegration: true }),
+    planSignature(ticket, p, { priorIntegration: true })
+  ]) {
+    assert(planUnchanged({ ...job, signature }, ticket, p));
+    assert(!planUnchanged({ ...job, signature }, { ...ticket, requirements: 'different' }, p));
+    assert(!planUnchanged({ ...job, signature }, ticket, { ...p, folderAccess: null }));
+  }
+  const blocked = { ...ticket, executionBlocker: { runId: 'old', owner: 'peyton', revision: 1, phaseId: 'b' } };
+  const refusal = {
+    ...run,
+    type: 'verification',
+    recoveryOf: 'old',
+    failureKind: undefined,
+    report: {
+      passed: false,
+      checks: [
+        {
+          kind: 'setup',
+          passed: false,
+          error: 'Cannot reproduce the exact requested build from current checked files. No rebuild was attempted.'
+        }
+      ]
+    }
+  };
+  assert(containedFailure(refusal, blocked, p));
+  assert(!containedFailure(refusal, blocked, { ...p, isolation: 'shared' }));
+  assert(!containedFailure({ ...refusal, context: {} }, blocked, p));
+  assert(!containedFailure({ ...refusal, revision: 2 }, blocked, p));
+  refusal.report.checks[0].error = 'No permission';
+  assert(!containedFailure(refusal, blocked, p));
+});
+
+for (const approve of [true, false])
+  test('AU-50: full mission backfills checks and missing review, approval ' + approve, async t => {
+    const reviews = [];
+    const { app, p, item, post, path, copy } = await candidateFixture(t, r => {
+      reviews.push(r);
+      return {
+        verdict: approve ? 'approve' : 'changes_requested',
+        summary: 'Reviewed',
+        criteria: approve ? [] : [{ id: 'one', status: 'not_met', evidence: 'Missing test' }],
+        findings: []
+      };
+    });
+    const current = app.store.get('tickets', item.id);
+    current.phases = [
+      { id: 'build', name: 'Build', status: 'completed', evidence: 'Saved' },
+      { id: 'test', name: 'Automated verification', status: 'completed', evidence: 'Old' }
+    ];
+    app.store.put('tickets', current);
+    const completed = {
+      ...job,
+      id: 'earlier',
+      ticketId: item.id,
+      projectId: p.id,
+      status: 'completed',
+      waitingOn: null,
+      signature: planSignature(current, p)
+    };
+    app.store.put('queue', completed);
+    app.store.put('runs', {
+      ...run,
+      id: 'change',
+      ticketId: item.id,
+      projectId: p.id,
+      phaseId: 'build',
+      provider: 'codex',
+      queueId: completed.id,
+      status: 'succeeded',
+      failureKind: null,
+      claimCheck: { passed: true },
+      context: { project: { ...p, path: copy.path, projectFolder: path }, ticket: current },
+      result: { outcome: 'blocked', evidence: { filesChanged: ['a'] } }
+    });
+    const route = 'projects/' + p.id + '/autopilot';
+    const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
+    const wait = async () => {
+      for (let i = 0; i < 500 && mission().status === 'running'; i++) await new Promise(r => setTimeout(r, 15));
+    };
+    await post(route, { action: 'start', localWorkers: true, subscriptionOnly: true, maxTokens: 50000 });
+    await wait();
+    const result = app.store.get('tickets', item.id);
+    assert.equal(mission().reviewRoutes.length, 1, JSON.stringify(mission().checks));
+    assert.equal(reviews.length, 1, mission().stopReason);
+    assert.equal(reviews[0].allowEdits, false);
+    assert.equal(reviews[0].context.project.localWorkers, true);
+    assert.deepEqual(reviews[0].context.project.permissions, []);
+    assert.equal(mission().limits.subscriptionOnly, true);
+    assert.equal(await readFile(join(path, 'a'), 'utf8'), 'original');
+    if (approve) {
+      assert.equal(result.status, 'review');
+      assert.equal(result.verified?.buildRunId, 'change');
+      assert.equal(result.verified?.reviewRunId, reviews[0].id);
+      assert.equal(mission().checks.filter(c => c.ticketId === item.id && c.status === 'passed').length, 2);
+    } else {
+      assert.equal(result.verified, undefined);
+      assert.equal(result.phases[1].status, 'pending');
+      assert.equal(result.phases[1].evidence, '');
+    }
+  });
+
+test('AU-51 park only outstanding live observations and keep mixed code findings actionable', () => {
+  const item = { acceptance: 'Real service check with owner sign-in.' };
+  const finding = {
+    severity: 'blocker',
+    breaks: 'AC3',
+    issue: 'The required live service check is outstanding.',
+    fix: 'Record the live check with the owner.'
+  };
+  const review = { verdict: 'changes_requested', criteria: [{ id: 'AC3', status: 'not_met' }], findings: [finding] };
+  assert(observationOnly(item, review));
+  assert(!observationOnly({}, review));
+  assert(!observationOnly(item, { ...review, findings: [finding, { ...finding, fix: 'Implement the live check.' }] }));
+  assert(!observationOnly(item, { ...review, criteria: [...review.criteria, { id: 'AC4', status: 'not_met' }] }));
+});
+
+test('AU-51 retry estimates count prior calls, preserve remaining checks and respect revision and phase', () => {
+  const mission = { ...state, status: 'running', limits: { maxTokens: 5000 } };
+  const calls = [
+    { ...run, type: 'review', usage: { inputTokens: 1100, outputTokens: 20 } },
+    { ...run, usage: { inputTokens: 3000, outputTokens: 80 } }
+  ];
+  assert.match(retryBudgetHold(mission, calls, ticket, 'b', 'execute'), /3,080.*800/);
+  assert.equal(retryBudgetHold(mission, calls, ticket, 'b', 'verification'), '');
+  assert.equal(retryBudgetHold(mission, calls, ticket, 'c', 'execute'), '');
+  assert.equal(retryBudgetHold(mission, calls, { ...ticket, revision: 2 }, 'b', 'execute'), '');
+  assert.equal(retryBudgetHold({ ...mission, limits: { maxTokens: 8000 } }, calls, ticket, 'b', 'execute'), '');
+});
+
+test('AU-51 full local mission parks a live-only review and checks the independent candidate', async t => {
+  const reviews = [];
+  const { app, p, item, post, path, copy } = await candidateFixture(t, r => {
+    reviews.push(r.ticketId);
+    const live = r.ticketId === item.id;
+    return {
+      verdict: live ? 'changes_requested' : 'approve',
+      summary: 'Reviewed',
+      criteria: live ? [{ id: 'AC3', status: 'not_met', evidence: 'Pending' }] : [],
+      findings: live
+        ? [
+            {
+              severity: 'blocker',
+              breaks: 'AC3',
+              issue: 'The live service check is missing.',
+              fix: 'Record the live check with the owner.',
+              file: 'a',
+              line: 1
+            }
+          ]
+        : []
+    };
+  });
+  const other = app.store.newTicket(p, { title: 'Second' });
+  const dataDir = join(path, '..', 'workspace');
+  const second = await createWorkspace({ folder: path, dataDir, projectId: p.id, ticketId: other.id });
+  await writeFile(join(second.path, 'a'), 'another change');
+  for (const [t, workspace] of [
+    [item, copy],
+    [other, second]
+  ]) {
+    const current = {
+      ...t,
+      status: 'review',
+      acceptance: 'Real service check with owner sign-in.',
+      workCopy: { ...workspace, status: 'active', folder: path },
+      phases: [{ id: 'build', name: 'Build', status: 'completed', evidence: 'Saved' }]
+    };
+    app.store.put('tickets', current);
+    const completed = {
+      ...job,
+      id: 'earlier-' + t.id,
+      ticketId: t.id,
+      projectId: p.id,
+      status: 'completed',
+      waitingOn: null,
+      signature: planSignature(current, p)
+    };
+    app.store.put('queue', completed);
+    app.store.put('runs', {
+      ...run,
+      id: 'change-' + t.id,
+      ticketId: t.id,
+      projectId: p.id,
+      phaseId: 'build',
+      provider: 'codex',
+      queueId: completed.id,
+      status: 'succeeded',
+      failureKind: null,
+      claimCheck: { passed: true },
+      context: { project: { ...p, path: workspace.path, projectFolder: path }, ticket: current },
+      result: { outcome: 'blocked', evidence: { filesChanged: ['a'] } }
+    });
+  }
+  const m = await post('projects/' + p.id + '/autopilot', {
+    action: 'start',
+    localWorkers: true,
+    subscriptionOnly: true
+  });
+  const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
+  for (let i = 0; i < 800 && mission().status === 'running'; i++) await new Promise(r => setTimeout(r, 15));
+  assert.deepEqual(reviews, [item.id, other.id], mission().stopReason);
+  assert(!app.store.all('runs').some(r => r.type === 'execute' && r.startedAt >= m.startedAt));
+  assert.equal(mission().stopKind, 'waiting');
+  assert(mission().waiting.some(w => w.ticketId === item.id && w.reason.includes('live check')));
+  assert.equal(app.store.get('tickets', item.id).verified, undefined);
+  assert(app.store.get('tickets', other.id).verified);
 });

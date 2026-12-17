@@ -1504,5 +1504,71 @@
     "build": 251,
     "builtAt": "2026-12-17T02:41:36.070Z",
     "sourceSha256": "05503792105d1849d7303e0a6bbc0bcce42ec9e24ab37944eac3c39eefe90ba4"
+  },
+  {
+    "version": "0.71.0",
+    "build": 252,
+    "builtAt": "2026-12-17T03:01:28.262Z",
+    "sourceSha256": "af7fa38136bd9a91382f0ca72d60bba8947f863821383ccd96fb5e6b6096c47d"
+  },
+  {
+    "version": "0.71.0",
+    "build": 253,
+    "builtAt": "2026-12-17T03:02:42.937Z",
+    "sourceSha256": "87a34415b4f2694a5dc2f43e9d86ef62cd68de8c5a09b056aa535c2b3e0747e1"
+  },
+  {
+    "version": "0.71.0",
+    "build": 254,
+    "builtAt": "2026-12-17T03:04:04.597Z",
+    "sourceSha256": "b4877cfb1e8d1448bef48d282eda07899defb642af4374eb8140f6e13669f9f8"
+  },
+  {
+    "version": "0.71.0",
+    "build": 255,
+    "builtAt": "2026-12-17T03:14:01.587Z",
+    "sourceSha256": "b92cb60119206a35e2823367b1d0ece6b7a33e8447ca647ca81702356d0e9be7"
+  },
+  {
+    "version": "0.72.0",
+    "build": 256,
+    "builtAt": "2026-12-17T03:32:10.274Z",
+    "sourceSha256": "5944870371c3efb1c646e837691cc4f33d7cd4b20cbff136f182958c7b36ec9a"
+  },
+  {
+    "version": "0.72.0",
+    "build": 257,
+    "builtAt": "2026-12-17T03:36:19.334Z",
+    "sourceSha256": "be54d280f49670760f1bbd236c0cba3e73e2d7d207c350a6a52d6aa9826fb754"
+  },
+  {
+    "version": "0.72.0",
+    "build": 258,
+    "builtAt": "2026-12-17T03:37:37.541Z",
+    "sourceSha256": "9220e3d54bfc1341e953f11b8d6596b14d6af893f2e61a7a83558fd2915f2af7"
+  },
+  {
+    "version": "0.73.0",
+    "build": 259,
+    "builtAt": "2026-12-17T15:02:54.435Z",
+    "sourceSha256": "b40ead24e6b0622e2ac2ec39ae823f7eed652e303f5822facd8c80f000050cee"
+  },
+  {
+    "version": "0.73.1",
+    "build": 260,
+    "builtAt": "2026-12-17T15:20:48.352Z",
+    "sourceSha256": "aafcf6f7abc3e4c7218b1a5b60411292a2ae3c75449b564ae12b7ee4a94ffae2"
+  },
+  {
+    "version": "0.74.0",
+    "build": 261,
+    "builtAt": "2026-12-17T15:31:10.651Z",
+    "sourceSha256": "d0af835fc6357d83edb86609e3ccb44a3fafd3b85e7449f117d222f75fa4c7ac"
+  },
+  {
+    "version": "0.74.0",
+    "build": 262,
+    "builtAt": "2026-12-17T15:32:07.718Z",
+    "sourceSha256": "4291acfd6fe6e2b58d501c93ff81cb64389ea7dad5ea58dacd58f6cced9d56e3"
   }
 ]

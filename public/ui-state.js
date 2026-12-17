@@ -377,6 +377,15 @@ export function ticketStatusSummary(ticket, data) {
     return set('Blocked — phase pending', 'Peyton', 'Peyton is stopped. ' + ticket.executionBlocker.reason, 'blocked');
   }
   if (awaitingObservation(ticket, job)) {
+    if (ticket.comparison?.observation) {
+      Object.assign(result, { observationRecorded: true });
+      return set(
+        'Observation saved',
+        'Peyton',
+        'Peyton has both results for assessment. No repeat test needed.',
+        'paused'
+      );
+    }
     Object.assign(result, { observationPending: true });
     return set(
       'Waiting for your live check',
