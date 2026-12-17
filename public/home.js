@@ -136,6 +136,21 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       <p class="hint">Space API spend including estimates and reservations · $${(data.aiUsage?.[workspace]?.total?.apiUsd ?? 0).toFixed(2)} all time</p></div>`;
   }
   async function handle(action, key) {
+    if (action === 'enable-inbox' || action === 'disable-inbox') {
+      const project = state.data.projects.find(p => p.id === key && p.workspace === state.workspace);
+      const policy = state.data.inboxPolicies?.find(p => p.projectId === key);
+      if (!project || !policy) throw Error('Refresh this project.');
+      const enabled = action === 'enable-inbox';
+      await api('/api/projects/' + key + '/inbox-policy', {
+        expectedUpdatedAt: project.updatedAt,
+        version: policy.version,
+        enabled,
+        approve: enabled
+      });
+      await refresh();
+      notify(enabled ? 'Automatic read-only checks enabled for L4 missions.' : 'Automatic Gmail checks disabled.');
+      return true;
+    }
     if (action === 'group-answer') {
       const g = state.data.decisionGroups.find(g => g.version === key);
       const project = state.data.projects.find(p => p.id === g?.projectId && p.workspace === state.workspace);

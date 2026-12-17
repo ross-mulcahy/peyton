@@ -39,3 +39,17 @@ export function testAuthenticatedPair(ticket, api) {
     approval: ticket.authenticatedPair.approval
   });
 }
+
+export function inboxControls(project, data, mission) {
+  const policy = data.inboxPolicies?.find(p => p.projectId === project.id);
+  if (!policy) return '';
+  return html`<section class="notice"><strong>Read-only Gmail testing · ${policy.enabled ? 'Automatic in L4' : policy.stale ? 'Permission expired' : 'Off'}</strong>
+ ${mission?.checkingInbox && html`<p role="status">Checking two signed builds against the saved Gmail account…</p>`}
+ ${mission?.inboxChecks?.map(c => html`<p>${c.passed ? (c.status === 'reused' ? 'Reused verified result' : 'Inbox loaded and refreshed without a prompt') : 'Comparison incomplete'}${c.builds.length ? ' · Builds ' + c.builds.join(' and ') : ''} <button type="button" class="text-button" data-action="ticket" data-id="${c.ticketId}">View ticket</button></p>`)}
+ <p class="hint">Only registered signed Mail copies can load and refresh the Inbox. Workers receive no account access from this setting. Successful results can be reused for 24 hours.</p>
+ ${
+   policy.enabled || policy.stale
+     ? html`<button type="button" class="button" data-action="disable-inbox" data-id="${project.id}">Turn off automatic checks</button>`
+     : html`<button type="button" class="button" data-action="enable-inbox" data-id="${project.id}" ${mission?.status === 'running' ? 'disabled' : ''}>Allow automatic read-only checks in L4</button>`
+ }</section>`;
+}
