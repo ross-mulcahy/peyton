@@ -163,6 +163,16 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         workers: {
           codex: async ({ run, directory, prompt, onEvent, shouldRedirect, signal }) => {
             calls.push({ type: run.type, prompt, incremental: run.incremental, patchOnly: run.patchOnly });
+            if (steps && !adaptive && calls.length === 5) {
+              assert.equal(run.unit.id, 'AC3');
+              onEvent({
+                type: 'usage',
+                usage: { input_tokens: 139000, cached_input_tokens: 77000, output_tokens: 1000 },
+                limitReached: true
+              });
+              assert.ok(signal.aborted);
+              throw Error('Run cancelled.');
+            }
             if (steps && !adaptive && calls.length <= 2) {
               for (let i = 0; i < calls.length; i++)
                 onEvent({
@@ -475,8 +485,13 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         );
         assert.match(calls[3].prompt, /AC2 of 3/);
         assert.match(calls[4].prompt, /AC3 of 3/);
-        assert.match(calls[5].prompt, /AC1, AC2, AC3/);
-        assert.equal(mission().report.tokens, 10500 + (calls.length - 2) * 1308);
+        assert.equal(calls[5].patchOnly, true);
+        const resumed = history.find(r => r.unit?.id === 'AC3');
+        assert.equal(resumed.exploration.remaining, 60000);
+        assert.equal(resumed.unitBudget.recovered, 40000);
+        assert.equal(resumed.usage.inputTokens, 140000);
+        assert.match(calls[6].prompt, /AC1, AC2, AC3/);
+        assert.equal(mission().report.tokens, 10500 + 140000 + (calls.length - 3) * 1308);
         assert.ok(app.store.get('tickets', item.id).verified, trace);
         assert.equal(app.store.get('tickets', item.id).status, 'review');
         assert.equal(await readFile(join(root, 'shop.py'), 'utf8'), 'cart = False\npayment = False\n');
