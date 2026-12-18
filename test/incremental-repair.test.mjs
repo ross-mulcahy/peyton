@@ -159,7 +159,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         checkCodex: async () => ({ available: true }),
         workers: {
           codex: async ({ run, directory, prompt, onEvent, shouldRedirect, signal }) => {
-            calls.push({ type: run.type, prompt, incremental: run.incremental });
+            calls.push({ type: run.type, prompt, incremental: run.incremental, patchOnly: run.patchOnly });
             if (steps && calls.length <= 2) {
               for (let i = 0; i < calls.length; i++)
                 onEvent({
@@ -372,7 +372,13 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         assert.equal(build.exploration?.remaining, 149500, mission().stopReason);
         assert.equal(build.usage.inputTokens, 11000);
         assert.equal(build.usage.outputTokens, 808);
-        assert.match(calls[2].prompt, /one narrow lookup/);
+        assert.match(calls[1].prompt, /one narrow lookup/);
+        assert.equal(calls[2].patchOnly, true);
+        assert.match(calls[2].prompt, /Patch-only recovery/);
+        assert.match(calls[2].prompt, /cart = False/);
+        assert.ok(build.exploration.focus.reads.some(r => r.path === 'shop.py'));
+        assert.equal(build.exploration.patchOnly, true);
+        assert.ok(history.some(r => r.error?.includes('Source exploration stopped') && r.sourceCheckpoint?.changed));
         const trace = JSON.stringify(
           history.map(r => [r.type, r.status, r.unit?.index, r.unitProgress?.passed, r.error?.slice(0, 200)])
         );
