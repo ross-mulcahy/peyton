@@ -225,3 +225,65 @@ test(
     await assert.rejects(replay(), /reproduced/);
   }
 );
+
+test('AU-123/124 link read-only guidance around a grouped failure and lend only unused implementation funds', () => {
+  const { fix, history, last, allocate } = fixture();
+  const detail = last.report.checks[0].failure;
+  detail.failures = 3;
+  detail.locations.push('test_board.py:10');
+  assert.equal(allocate().allowance, 0);
+  fix.diagnosis = {
+    reproduced: true,
+    sha: fix.unit.sha,
+    line: 7,
+    experiment: 'repeat',
+    comparison: 'same-assertion',
+    comparisonLine: 7
+  };
+  const guide = {
+    ...last,
+    type: 'guidance',
+    allowEdits: false,
+    fileAccess: { mode: 'read-only' },
+    status: 'succeeded'
+  };
+  history.splice(3, 0, { ...guide, id: 'g1' });
+  history.push({ ...guide, id: 'g2' });
+  const b = allocate();
+  assert.equal(b.failure.count, 1);
+  assert.equal(b.failure.production.assertions, 3);
+  assert.equal(b.allowance, 240000);
+  assert.equal(b.reviewReserve, 100000);
+  assert.equal(allocate(47000).allowance, 0);
+  history[2].startedAt = '2026-01-02';
+  history[2].usage = { inputTokens: 175000, outputTokens: 1000 };
+  history[3].startedAt = '2026-01-03';
+  history[3].usage = { inputTokens: 23000, outputTokens: 1000 };
+  const { unit } = fix;
+  const mission = {
+    startedAt: '2026-01-01',
+    level: 'L4',
+    status: 'running',
+    offlineRecovery: true,
+    ticketIds: ['t'],
+    limits: { subscriptionOnly: true, localWorkers: true, maxTokens: 500000, ticketTokens: 500000 }
+  };
+  const allocation = unitAllocation(
+    mission,
+    history,
+    't',
+    { ...unit, parentId: fix.id, sha: fix.sourceCheckpoint.sha },
+    400000
+  );
+  assert.equal(allocation.allowance, 200000);
+  assert.equal(allocation.correctionSpent, 176000);
+  assert.equal(allocation.remaining, 300000);
+  history[3].allowEdits = true;
+  assert.equal(allocate().failure, undefined);
+  history[3].allowEdits = false;
+  detail.tests.push('test_another');
+  assert.equal(allocate().allowance, 0);
+  detail.tests.pop();
+  fix.diagnosis.sha = 'wrong';
+  assert.equal(allocate().allowance, 0);
+});

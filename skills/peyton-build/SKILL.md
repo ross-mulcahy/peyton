@@ -16,3 +16,5 @@ Stop with needs_input for a genuine owner choice or missing grant, and with bloc
 For a local web project, add a bounded `peyton.test-profile.json` with source and target fingerprints, autoVerify, desktop and mobile viewports, and named checks for the agreed user flows. Use role, label or test-ID locators, keyboard paths, expected failure states and synthetic data only. Static previews run from a project-relative webRoot; simulated API responses say nothing about the production backend. Deploying or collecting real signups needs scope and a grant.
 
 When a requirement describes startup or another application flow, trace the real entry point through its callers. Verify the user-visible ordering with a regression test. A helper that only tests invoke leaves the flow incomplete.
+
+When the host confirms a production regression and freezes coverage, leave the frozen test unchanged. Use the traced application code to repair the defect. Keep failures that persist in the control separate from failures that disappear. In a patch-only assignment, report the edit and leave execution to the host.
