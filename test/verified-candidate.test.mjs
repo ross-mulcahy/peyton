@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
-import { createWorkspace } from '../lib/ticket-workspace.mjs';
+import { createWorkspace, workspacePaths, workspaceChanges } from '../lib/ticket-workspace.mjs';
 import { collectSource } from '../lib/source-repository.mjs';
 import { candidateMembers, retainCandidate } from '../lib/verified-candidate.mjs';
 import { checkGroup, candidateBundle } from '../lib/integration-group.mjs';
@@ -198,7 +198,7 @@ test('the saved app is bound to the reviewed inputs and checked before Finder re
   tickets[0].updatedAt = 'later';
   await assert.rejects(get, /inputs changed/);
 });
-import { verificationStamp } from '../lib/autonomy.mjs';
+import { verificationStamp, dispatchBlockers, verifiedForDependents } from '../lib/autonomy.mjs';
 import { createSourceControl } from '../lib/source-control.mjs';
 import { repository } from '../lib/source-repository.mjs';
 import { createAutopilot } from '../lib/autopilot.mjs';
@@ -210,13 +210,14 @@ import { validateCopy } from '../lib/working-reconciliation.mjs';
 import { connectorPermission, connectorPolicy, appConnectorCheck } from '../lib/app-connector.mjs';
 import { verifyCopyRoute } from '../lib/working-reconciliation.mjs';
 import { signingPlan } from '../lib/signed-candidate.mjs';
-async function reconcileFixture(t, conflict = false, native = null, withTest = false) {
+async function reconcileFixture(t, conflict = false, native = null, withTest = false, verification = false) {
   const target = native ? '11111111-1111-4111-8111-111111111111' : 'target';
   const { app, project: p, tickets, runs, seen } = await setup(t, withTest);
   const { store, queue } = app;
   p.folderAccess = { mode: 'read-write', path: p.path };
   p.name = 'Reader';
   if (native) native(app, p, target);
+  if (verification) p.testProfile.autoVerify = true;
   app.sourceControl = createSourceControl(app);
   for (const ticket of tickets) {
     const run = store.get('runs', ticket.verified.buildRunId);
@@ -250,8 +251,16 @@ async function reconcileFixture(t, conflict = false, native = null, withTest = f
     phases: [{ id: 'one', name: 'Build', status: 'pending' }],
     workCopy: { ...copy, createdAt: '2020', status: 'active', folder: p.path }
   };
+  if (verification) {
+    ticket.phases.push({ id: 'two', name: 'Automated verification', status: 'pending' });
+  }
   tickets.push(ticket);
   const checkpoint = await app.sourceControl.checkpoint(p, ticket, 'After edit', 'earlier');
+  const { manifest } = workspacePaths(app.dataDir, p.id, ticket.id, p.path);
+  await writeFile(
+    manifest,
+    JSON.stringify({ ...JSON.parse(await readFile(manifest, 'utf8')), createdAt: ticket.workCopy.createdAt })
+  );
   const job = {
     id: 'job',
     projectId: p.id,
@@ -290,6 +299,7 @@ async function reconcileFixture(t, conflict = false, native = null, withTest = f
   store.runEvents = (id, { limit }) => store.get('runs', id).events.slice(-limit);
   store.appendRunEvent = (id, e) => store.get('runs', id).events.push(e);
   store.put = (table, row) => {
+    if (table === 'tickets') return Object.assign(ticket, row);
     if (table === 'queue') return Object.assign(job, row);
     if (table === 'runs') {
       const existing = runs.find(r => r.id === row.id);
@@ -301,7 +311,7 @@ async function reconcileFixture(t, conflict = false, native = null, withTest = f
   };
   queue.list = () => [job];
   queue.kick = () => done.resolve();
-  queue.current = k => (k === ticket.id ? job : null);
+  queue.current = k => (k === ticket.id && job.status !== 'completed' ? job : null);
   app.active = new Map();
   app.allowedProviders = () => ['codex'];
   app.autopilot = createAutopilot({ app, store, queue, notify: () => {} });
@@ -488,7 +498,7 @@ import { createProjectsRoutes } from '../lib/server/routes/projects.mjs';
 import { createAppCheckRoutes } from '../lib/server/routes/app-checks.mjs';
 import { appConnectorMarkup } from '../public/app-connector.js';
 
-async function signedMission(t, fault = '', proof = false, withTest = false) {
+async function signedMission(t, fault = '', proof = false, withTest = false, verification = false) {
   const calls = [];
   let number = 0;
   const { app, p, start, finish, ticket, row } = await reconcileFixture(
@@ -595,7 +605,8 @@ async function signedMission(t, fault = '', proof = false, withTest = false) {
         };
       };
     },
-    withTest
+    withTest,
+    verification
   );
   start();
   const initial = await finish();
@@ -703,8 +714,16 @@ test('L4 scoped access requires separate consent, a selected online mission and 
   scopedMission(t, false));
 test('L4 recovers one confirmed pre-dispatch failure with fresh consent and full account binding', async t =>
   scopedMission(t, true));
-async function scopedMission(t, retry) {
-  const { app, p, ticket, next, row, start } = await signedMission(t, '', true);
+import { prepareWorkspace } from '../lib/ticket-folder.mjs';
+import { blockers } from '../lib/planning.mjs';
+import { evidencePlan } from '../lib/evidence-reconciliation.mjs';
+test('L4 advances the reviewed tree immediately when signed evidence completes the last gate', async t =>
+  scopedMission(t, false, 'immediate'));
+test('L4 reconciles saved evidence offline after revocation and isolates original private files', async t =>
+  scopedMission(t, true, 'offline'));
+test('L4 preserves the original and the queue if installation fails', async t => scopedMission(t, false, 'rollback'));
+async function scopedMission(t, retry, mode = '') {
+  const { app, p, ticket, next, row, start } = await signedMission(t, '', true, false, !!mode);
   assert.equal(next.boundary.status, 'passed');
   assert.equal(next.verificationRoute.kind, 'permission');
   const api = createAppCheckRoutes(app),
@@ -724,6 +743,11 @@ async function scopedMission(t, retry) {
   assert.equal(policy.remaining, 3);
   assert.equal(row().testingVersion, policy.version);
   assert.throws(() => start(), /Local-only/);
+  const approve = () => {
+    const r = app.store.get('runs', next.reviewRunId);
+    r.review = { verdict: 'approve', findings: [], criteria: [{ id: 'AC1', status: 'met', evidence: 'feature.py:1' }] };
+  };
+  if (mode === 'immediate') approve();
   let launches = 0,
     sent = 0;
   app.scopedTestTransport = {
@@ -808,14 +832,101 @@ async function scopedMission(t, retry) {
   const result = await launch();
   assert.equal(launches, retry ? 2 : 1);
   assert.equal(sent, 1);
-  assert.equal(result.checks[0].status, 'held');
-  assert.match(row().reason, /passed the signed-in attachment check/);
-  assert.equal(row().status, 'held');
+  if (mode !== 'immediate') {
+    assert.equal(result.checks[0].status, 'held');
+    assert.match(row().reason, /passed the signed-in attachment check/);
+    assert.equal(row().status, 'held');
+  }
   assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
   const revoked = await api('POST', path, { enabled: false, version: policy.version });
   assert.equal(revoked.enabled, false);
   assert.equal(revoked.attempted, 'passed');
   assert.equal(revoked.canRetry, false);
+  if (!mode) return;
+  const { store } = app,
+    all = store.all('tickets');
+  const dep = {
+    id: 'dependent',
+    projectId: p.id,
+    dependencies: [ticket.id],
+    status: 'inbox',
+    phases: [{ id: 'd', name: 'Build', status: 'pending' }],
+    questions: []
+  };
+  const copy = () => store.get('local_settings', 'working-copy:' + ticket.id);
+  if (mode !== 'immediate') {
+    approve();
+    assert.ok(row().evidence);
+    const record = copy();
+    const evidence = (c = record, a = ticket) => evidencePlan(store, p, a, c);
+    assert.ok(evidence());
+    assert.ok(!evidence({ ...record, source: 'different' }));
+    assert.ok(!evidence(record, { ...ticket, questions: [{ answer: '' }] }));
+    assert.ok(!evidence(record, { ...ticket, phases: [...ticket.phases, { name: 'Manual', status: 'pending' }] }));
+    const op = store.get('local_settings', evidence().operation);
+    for (const change of [
+      { account: null },
+      { appHash: 'other' },
+      { build: '4' },
+      { status: 'attempted' },
+      { boundary: 'changed' }
+    ]) {
+      store.put('local_settings', { ...op, ...change });
+      assert.ok(!evidence());
+    }
+    store.put('local_settings', op);
+    assert.deepEqual(
+      dispatchBlockers(dep, all, p).map(a => a.id),
+      [ticket.id]
+    );
+    all.push(dep);
+    const done = Promise.withResolvers();
+    app.queue.kick = () => done.resolve();
+    if (mode === 'rollback') {
+      const put = store.put;
+
+      store.put = (table, row) => {
+        if (row.evidenceReconciliation) throw Error('Storage unavailable');
+        return put(table, row);
+      };
+    }
+    start();
+    await done.promise;
+    const final = app.autopilot.status(p.id);
+    if (mode === 'rollback') {
+      assert.equal(final.status, 'stopped');
+      assert.ok(row().evidence);
+      assert.equal(ticket.status, 'ready');
+      assert.equal(await readFile(join(ticket.workCopy.path, 'private.bin'), 'utf8'), 'untracked');
+      await validateCopy(app, copy());
+      return;
+    }
+    assert.equal(final.status, 'finished', final.stopReason);
+    assert.deepEqual(final.checks[0].impact, { cleared: [dep.id], unlocked: [dep.id] });
+  }
+  assert.equal(sent, 1);
+  assert.equal(row().status, 'review');
+  assert.equal(ticket.phases.length, 2);
+  assert.ok(verifiedForDependents(ticket));
+  assert.deepEqual(dispatchBlockers(dep, all, p), []);
+  assert.ok(blockers(dep, all).some(a => a.id === ticket.id));
+  assert.equal(await readFile(join(ticket.workCopy.path, 'lib.py'), 'utf8'), 'parent + child');
+  assert.equal(await readFile(join(p.path, 'lib.py'), 'utf8'), 'base');
+  assert.equal(await readFile(join(copy().adopted.backup, 'private.bin'), 'utf8'), 'untracked');
+  assert.deepEqual(
+    (await workspaceChanges({ dataDir: app.dataDir, projectId: p.id, ticketId: ticket.id, folder: p.path })).map(
+      a => a.path
+    ),
+    ['feature.py']
+  );
+  await candidateBundle(app, p.id, next.preparation.bundle.key);
+  const dependent = await prepareWorkspace({ dataDir: app.dataDir, project: p, ticket: dep, tickets: all, app });
+  assert.equal(await readFile(join(dependent.path, 'lib.py'), 'utf8'), 'parent + child');
+  assert.equal(await readFile(join(dependent.path, 'feature.py'), 'utf8'), 'new feature');
+  await assert.rejects(readFile(join(dependent.path, 'private.bin')), { code: 'ENOENT' });
+  assert.match(markup(revoked), /passed the account check/);
+  await writeFile(join(ticket.workCopy.path, 'feature.py'), 'changed');
+  await assert.rejects(candidateBundle(app, p.id, next.preparation.bundle.key), /changed/);
 }
 
 function fixtureReplies(env, build) {

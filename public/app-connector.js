@@ -38,6 +38,10 @@ export function appConnectorMarkup(ticket, data) {
     return String(
       html`<button class="button" type="button" data-action="testing-preview" data-id="${ticket.id}">Review signed-in testing access</button>`
     );
+  if (ticket.status === 'review' && ticket.verified?.evidenceKey)
+    return String(
+      html`<p role="status">Signed Build ${ticket.verified.build} passed the account check. Peyton verified the reviewed copy for dependent work. Final acceptance is yours.</p>`
+    );
   if (ticket.verificationRoute && ticket.appConnector?.status === 'passed') return '';
   if (ticket.appConnector)
     return String(
