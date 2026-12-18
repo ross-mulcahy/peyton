@@ -123,14 +123,17 @@ test('incremental dispatch fails closed on unstable, stale, repeated or regressi
   }
 });
 
-for (const scenario of ['partial', 'interrupted', 'review', 'ordinary']) {
-  const ordinary = scenario === 'ordinary',
+for (const scenario of ['partial', 'interrupted', 'review', 'ordinary', 'steps']) {
+  const steps = scenario === 'steps',
+    ordinary = steps || scenario === 'ordinary',
     interrupted = scenario === 'interrupted',
     requested = scenario === 'review';
   test(
-    ordinary
-      ? 'ordinary isolated L4 ticket uses local checks without authenticated access'
-      : 'incremental checkout and full review after ' +
+    steps
+      ? 'resume an unchanged budget hold, redirect repeated exploration once and account for both sessions'
+      : ordinary
+        ? 'ordinary isolated L4 ticket uses local checks without authenticated access'
+        : 'incremental checkout and full review after ' +
           (requested ? 'a review rejection' : interrupted ? 'an interrupted mission' : 'a partial fix'),
     { skip: process.platform !== 'darwin' },
     async t => {
@@ -155,8 +158,27 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         getModels: async () => [],
         checkCodex: async () => ({ available: true }),
         workers: {
-          codex: async ({ run, directory, prompt, onEvent }) => {
+          codex: async ({ run, directory, prompt, onEvent, shouldRedirect, signal }) => {
             calls.push({ type: run.type, prompt, incremental: run.incremental });
+            if (steps && calls.length <= 2) {
+              for (let i = 0; i < calls.length; i++)
+                onEvent({
+                  type: 'command_execution',
+                  itemId: String(i),
+                  text: "sed -n '1,150p' shop.py",
+                  status: 'completed',
+                  exitCode: 0
+                });
+              if (calls.length === 2) assert.ok(shouldRedirect());
+              onEvent({
+                type: 'usage',
+                usage: { input_tokens: 10000, cached_input_tokens: 8100, output_tokens: 500 },
+                limitReached: calls.length === 1,
+                redirect: calls.length === 2
+              });
+              assert.ok(signal.aborted);
+              throw Error('Run cancelled.');
+            }
             onEvent({
               type: 'usage',
               usage: { input_tokens: calls.length === 1 ? (requested ? 100000 : 346000) : 1000, output_tokens: 308 },
@@ -182,7 +204,11 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
               return {
                 verdict: 'approve',
                 summary: 'Confirmed both fixes',
-                criteria: [{ id: 'AC1', status: 'met', evidence: 'Regression' }],
+                criteria: (steps ? ['AC1', 'AC2', 'AC3'] : ['AC1']).map(id => ({
+                  id,
+                  status: 'met',
+                  evidence: 'Regression'
+                })),
                 findings: []
               };
             if (run.allowEdits)
@@ -249,8 +275,9 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         projectId: p.id,
         title: 'Repair cart and payment',
         requirements: 'Calculate total and deduplicate payments',
-        acceptance:
-          'The independent regression checks must pass on the corrected candidate. Preserve all earlier passing checks. No external actions.',
+        acceptance: steps
+          ? '1) Correct totals 2) Pay once 3) Keep receipt'
+          : 'The independent regression checks must pass on the corrected candidate. Preserve all earlier passing checks. No external actions.',
         phases: ['Build', 'Automated verification'],
         provider: 'codex'
       });
@@ -272,6 +299,36 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
       });
       const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
       for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
+      if (steps) {
+        const next = await (await fetch(url + route)).json();
+        const row = next.rows.find(r => r.ticketId === item.id);
+        assert.equal(calls.length, 1, mission().stopReason);
+        assert.ok(row.investigation, row.reason + ' ' + mission().stopReason);
+        assert.equal(row.status, 'held');
+        const selection = [{ ticketId: item.id, queueVersion: row.queueVersion, resumeHeld: true }];
+        await assert.rejects(
+          post(route, { action: 'start', plan: next.plan, selection, ...limits }),
+          /local implementation/
+        );
+        await post(route, { action: 'start', plan: next.plan, selection, offlineRecovery: true, ...limits });
+        for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
+        const history = app.store.where('runs', 'ticketId', item.id);
+        const build = history[1];
+        assert.equal(
+          build.buildSteps?.from,
+          history[0].id,
+          JSON.stringify(history.map(r => [r.type, r.status, r.error]))
+        );
+        assert.equal(build.exploration?.remaining, 389500, mission().stopReason);
+        assert.equal(build.usage.inputTokens, 11000);
+        assert.equal(build.usage.outputTokens, 808);
+        assert.match(calls[2].prompt, /one narrow lookup/);
+        assert.match(calls[3].prompt, /AC1, AC2, AC3/);
+        assert.equal(mission().report.tokens, 10500 + 3 * 1308);
+        assert.equal(app.store.get('tickets', item.id).status, 'review');
+        assert.equal(await readFile(join(root, 'shop.py'), 'utf8'), 'cart = False\npayment = False\n');
+        return;
+      }
       if (interrupted) {
         const next = await (await fetch(url + route)).json(),
           row = next.rows.find(r => r.ticketId === item.id);

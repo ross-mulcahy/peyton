@@ -141,6 +141,7 @@ export function createRunRecord({ waitingFor, providerName, date }) {
       ${run.report && verificationReport(run)}
       ${riskProbeMarkup(run)}
       ${run.testIntegrity?.findings?.length > 0 && html`<details open><summary>Test integrity · ${run.testIntegrity.passed ? 'Review warnings' : 'Failed'}</summary><ul>${run.testIntegrity.findings.map(f => html`<li>${f.path}: ${f.text}</li>`)}</ul><p class="hint">${run.testIntegrity.limitations}</p></details>`}
+      ${run.buildSteps && html`<details><summary>${run.buildSteps.ids.length} implementation steps · ${run.buildSteps.commands} initial lookups</summary><p>${run.buildSteps.from ? 'Peyton reused the investigation at this Git checkpoint.' : 'Peyton indexed the current working copy.'} The forecast counts cached input once per turn. All reported tokens count towards the limit.</p><ol>${run.buildSteps.checks.map(step => html`<li>${step.id} · ${step.method}</li>`)}</ol>${run.exploration && html`<p>${run.exploration.reason}. Peyton redirected the worker with ${run.exploration.remaining.toLocaleString()} implementation tokens left.</p>`}</details>`}
       ${run.toolEfficiency && html`<details><summary>Tool output measurements</summary><p>${run.toolEfficiency.completed} completed tools · ${run.toolEfficiency.outputBytes} measured output bytes · ${run.toolEfficiency.largeOutputs} outputs over 32 KB. Output bodies are not retained for these measurements.</p></details>`}
       ${result && resultSummary(result)}
       ${run.routing && routing(run)}
