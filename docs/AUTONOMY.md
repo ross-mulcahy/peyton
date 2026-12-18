@@ -372,3 +372,17 @@ When the first local build passes and independent review requests specific chang
 The original mission clock and token limits still apply. The editor needs at least 96,000 remaining tokens for implementation and review together. If the previous mission ended or allowed verification only, select the ticket alone with a fresh offline budget. A verification-only mission never launches an editor.
 
 Peyton checks the edit against both the rejected checkpoint and the original source. It rebuilds and reruns the local checks. A fresh read-only reviewer receives the cumulative diff and previous blockers. A second rejection, unchanged implementation, unapproved file or missing evidence stops the correction. Signing and a local retest still require a passing review. Account access and ticket acceptance remain separate.
+
+### Recovering a failed local check
+
+During a selected offline L4 correction, Peyton can respond once to a failed build, test or connector handshake. It retains the failing step, exit code, detected test names, source locations, counts and failure category where available. It keeps raw command output out of the follow-up worker context. The ticket shows the failure details when the correction is held.
+
+The editor starts from the exact failed Git copy. For an older hold that recorded only a step name, Peyton first replays the saved implementation in a separate directory. A missing or changed checkpoint, a failure that does not reproduce, a manual stop or a timeout cannot start a repair. An isolated fixture correction may change just tests, provided the cumulative change includes the implementation and passes integrity and coverage checks. A second failure stays on hold.
+
+One local response and one review response can run in either order. They share the original clock and tokens, with capacity reserved for a fresh independent review. A verification-only mission always stops before another edit. Insufficient budget leaves an eligible checkpoint available for a new selection.
+
+### Offline connector compatibility
+
+The service supplies the workspace through `PEYTON_TEST_ROOT` for one-shot and scoped launches. The app must authenticate the caller before trusting that input. Its working directory may be the retained bundle.
+
+For new connector corrections, the sandboxed native smoke test receives `PEYTON_CONNECTOR_FIXTURES`, a JSON array containing a one-shot execute frame and a scoped execute frame with a synthetic account binding. The fixture workspace is distinct from the process working directory. Exercise the production decoder and permission checks with synthetic inputs. Include a `connectorCompatibility` array in the smoke report with the request ID, a passing result and the app’s fixture hello frame for each mode. The host checks both replies with its normal decoder and fresh request IDs. Only the scoped hello includes the binding. The same check applies to the signed smoke and retained copy. These fixtures never open an authenticated session or authorize ticket acceptance.
