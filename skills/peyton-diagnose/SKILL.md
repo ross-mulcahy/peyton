@@ -8,3 +8,5 @@ Start from the actual failure: the error, the failing stage, the current source 
 Form a testable cause and reproduce it within current project access, using new evidence rather than repeating an earlier mock or question. When the fix is within this phase, apply it to the cause, not just the example input, and verify it with the project checks. Otherwise return the precise gap, who owns it and the next action.
 
 Keep earlier failed runs and evidence as they are. State what the reproduction proves and what remains unverified. Stay within scope, the current provider and every approval or live-confirmation gate.
+
+When the same test reaches a later assertion, identify the previous passing boundary and the first newly failing operation. Compare setup, write and read arguments with a working caller. A broken fixture can hide a second implementation defect. Keep all assertions and verify the real path after any isolated experiment.
