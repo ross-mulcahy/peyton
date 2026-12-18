@@ -410,3 +410,11 @@ When a signed check passes, L4 compares it with the current independent approval
 Peyton keeps the old ticket folder in a private sibling directory and records its location in the local working copy receipt. The active ticket folder contains the reviewed Git files. Its comparison starts at the reviewed prerequisite, keeping private output and the prerequisite's changes out of the ticket diff. If the handoff fails, Peyton restores the previous folder, base and Git reference.
 
 The ticket moves to **Review**. Dependent work can use the verified copy once its other prerequisites pass. The evidence panel distinguishes a cleared dependency from all prerequisites being met. Other permissions, review decisions and mission limits still apply. The owner accepts the reviewed prerequisites and ticket separately. Stable source stays unchanged until acceptance.
+
+### Reusing earlier verification
+
+A worker may reach its allowance after Peyton already checked the build and reviewed its changes. L4 can close the redundant automated verification phase when that worker left the reviewed Git checkpoint untouched. Peyton checks the Git diff, local source and output fingerprints, test results, current plan and independent review again. It preserves any historical recovery report with its original build references.
+
+A project-wide mission respects a manual pause. To resume only the evidence check, open **New mission**, select **Resume for saved checks only** for that ticket alone and enable local testing. The queue entry closes only on success. No app launches, model calls, mailbox requests or ticket acceptance are part of this check.
+
+The ticket can move to review and support dependent work while a final owner observation remains open. A reported comparison applies to the two builds originally identified by the owner. It cannot certify a newer build or prove which system dialogs appeared. The ticket links to the passing checks and independent review.

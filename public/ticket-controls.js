@@ -195,6 +195,19 @@ export function createTicketControls({
       )
       .at(-1);
     if (!run) return '';
+    const completion = ticket.completion;
+    if (
+      ticket.status === 'review' &&
+      completion?.revision === ticket.revision &&
+      completion.reconciliation?.checkpoint &&
+      ticket.verified?.checksRunId === completion.checksRunId
+    ) {
+      const evidence = completion.reconciliation;
+      const observation = evidence.history?.observation;
+      return String(
+        html`<h3>Automated verification complete</h3><p>${evidence.build ? 'Build ' + evidence.build : 'The reviewed copy'} passed local checks. Peyton confirmed the reviewed files are unchanged.</p>${observation && html`<p>You reported success on Builds ${observation.builds.join(' and ')}. That observation applies to those builds.</p>`}${evidence.followUp && html`<p>Before acceptance, check ${evidence.followUp} against your recorded observation. Peyton left that decision to you.</p>`}<button class="text-button" type="button" data-action="run" data-id="${completion.checksRunId}">View passing checks</button><button class="text-button" type="button" data-action="run" data-id="${completion.reviewRunId}">View independent review</button>`
+      );
+    }
     const receipt = ticket.recoveryReceipt;
     if (
       receipt?.summary &&
