@@ -822,12 +822,36 @@ async function correctionMission(t, fault = '') {
   );
   const { app, p, ticket, start, row, next } = f;
   const calls = [];
-  const checkRepair = ['failed-after-review', 'failed-twice', 'failed-legacy', 'failed-handshake'].includes(fault);
+  const improving = fault === 'improving';
+  const checkRepair = [
+    'improving',
+    'failed-after-review',
+    'failed-twice',
+    'failed-legacy',
+    'failed-handshake'
+  ].includes(fault);
   if (checkRepair) {
     const command = app.verificationOptions.commandImpl;
     app.verificationOptions.commandImpl = async (argv, options) => {
       const source = await readFile(join(options.root, 'lib.py'), 'utf8').catch(() => '');
       const eligible = source.includes(fault === 'failed-after-review' ? 'guards' : 'corrected');
+      if (improving && eligible && argv[0] === 'test') {
+        const remaining = 3 - (source.match(/retested/g)?.length ?? 0);
+        if (remaining > 0)
+          return {
+            passed: false,
+            exitCode: 1,
+            error: '',
+            log:
+              ['test_folder', 'test_file', 'test_directory']
+                .slice(0, remaining)
+                .map(n => 'FAIL: ' + n + ' (suite)')
+                .join('\n') +
+              '\nAssertionError: NSCocoaErrorDomain Code=513\nRan 4 tests in 0.1s\nFAILED (failures=' +
+              remaining +
+              ')'
+          };
+      }
       if (
         eligible &&
         fault !== 'failed-handshake' &&
@@ -1073,7 +1097,7 @@ async function correctionMission(t, fault = '') {
     const last = app.store.get('local_settings', attempt.id);
     assert.equal(
       calls.filter(r => r.run.failedCheck).length,
-      1,
+      improving ? 3 : 1,
       JSON.stringify([last.reason, last.stage, result.checks])
     );
     assert.equal(row().status, 'held');
@@ -1082,7 +1106,21 @@ async function correctionMission(t, fault = '') {
       fault === 'failed-twice' ? 'held' : 'passed',
       JSON.stringify([last.reason, last.stage, result.checks])
     );
+    if (improving) {
+      assert.deepEqual(
+        last.failureHistory.map(f => f.failures),
+        [3, 2, 1]
+      );
+      assert.equal(last.steps.length, 3);
+      assert.equal(result.report.tokens, 7500);
+      const repo = await repository(app.dataDir, p.id);
+      for (const [i, step] of last.steps.entries()) {
+        const nextSha = last.steps[i + 1]?.sha ?? last.checkpoint.sha;
+        assert.ok((await repo.git('show', '-s', '--format=%P', nextSha)).split(' ').includes(step.sha));
+      }
+    }
     if (fault === 'failed-twice') {
+      assert.match(last.reason, /previous failure returned/);
       assert.equal(calls.length, 2);
       assert.match(last.reason, /test_folder/);
       assert.equal(copy.preparation.bundle.build, '3');
@@ -1233,7 +1271,7 @@ async function correctionMission(t, fault = '') {
   if (fault && !['legacy', 'yield'].includes(fault)) assert.deepEqual(copy.preparation, next.preparation);
   return { ...f, attempt, copy, calls, result };
 }
-for (const fault of ['failed-after-review', 'failed-twice', 'failed-legacy', 'failed-handshake'])
+for (const fault of ['improving', 'failed-after-review', 'failed-twice', 'failed-legacy', 'failed-handshake'])
   test('local check repair · ' + fault, async t => {
     await correctionMission(t, fault);
   });
