@@ -14,3 +14,5 @@ Build the change the ticket asks for, from its current revision, acceptance crit
 Stop with needs_input for a genuine owner choice or missing grant, and with blocked for an unavailable capability. Final acceptance belongs to the owner.
 
 For a local web project, add a bounded `peyton.test-profile.json` with source and target fingerprints, autoVerify, desktop and mobile viewports, and named checks for the agreed user flows. Use role, label or test-ID locators, keyboard paths, expected failure states and synthetic data only. Static previews run from a project-relative webRoot; simulated API responses say nothing about the production backend. Deploying or collecting real signups needs scope and a grant.
+
+When a requirement describes startup or another application flow, trace the real entry point through its callers. Verify the user-visible ordering with a regression test. A helper that only tests invoke leaves the flow incomplete.
