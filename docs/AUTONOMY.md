@@ -435,7 +435,11 @@ On a single-ticket mission with automatic local checks enabled, Peyton gives a f
 
 Repeated reads remain subject to limits after an edit. When a worker stops with a safe change, Peyton can save it and run local checks. A step needs a changed checkpoint, passing checks and either a changed test with an increase in observed tests or passing checks explicitly mapped to that item. Counts from previously verified steps must hold. The next worker receives the updated checkpoint. Changed requirements, missing evidence or a different checkout stop automatic continuation.
 
-Each later item reserves 48,000 reported tokens. Independent review retains a separate reserve of up to 100,000. A step can use up to 40% of the implementation budget, subject to a 48,000 minimum and the remaining reserves. Corrections and redirects share the step allowance. When the remaining budget cannot support the next worker, Peyton holds the draft. After the last step, an independent reviewer assesses the complete change against all acceptance items. Step counts describe local progress only.
+Each later item reserves 48,000 reported tokens. Independent review retains a separate reserve of up to 100,000. A step can use up to 40% of the implementation budget, subject to a 48,000 minimum and the remaining reserves. Redirects share the step allowance.
+
+In a single-ticket offline L4 mission, one repairable compiler or test failure on a changed, locally checked Git checkpoint can unlock a correction of 32,000 to 96,000 tokens. Peyton can borrow up to half of each later reservation. It charges actual usage including cached input and leaves independent review funds untouched. Another correction requires fewer failures without a drop in observed tests, or compilation succeeding and exposing a specific test failure. A source-only correction can use a regression test added earlier in the same step. Once checks pass, later steps can share the remaining implementation balance. The run record shows the allocation and borrowing.
+
+An explicit offline resume can pick up a step held for budget when the queue, plan, working copy, project settings and failure evidence still match. When the remaining budget cannot support the next worker, Peyton holds the draft. After the last step, an independent reviewer assesses the complete change against all acceptance items. Step counts describe local progress only.
 
 ### When a worker keeps reading
 

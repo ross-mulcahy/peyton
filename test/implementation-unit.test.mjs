@@ -6,7 +6,15 @@ import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { createWorkspace } from '../lib/ticket-workspace.mjs';
 import { isolateCompilerCaches } from '../lib/compiler-cache.mjs';
 import { nextUnit, measureUnit, unitPrompt } from '../lib/implementation-unit.mjs';
-import { unitAllowance, missionTokens } from '../lib/mission-budget.mjs';
+import {
+  unitAllowance,
+  missionTokens,
+  unitAllocation,
+  heldUnitRepair,
+  unitBudgetHold,
+  outcomeScope,
+  unitRepairProgress
+} from '../lib/mission-budget.mjs';
 import { discoveryLimit } from '../lib/build-steps.mjs';
 
 const project = {
@@ -197,4 +205,102 @@ test('only an unused preflight refusal can rebind an obsolete investigation to t
   assert.equal(chained(refused).sha, sha);
   assert.equal(chained({ ...refused, usage: { outputTokens: 20 } }), undefined);
   assert.equal(chained({ ...refused, unit: { ...refused.unit, sha: 'stale' } }), undefined);
+});
+
+function failedAttempt() {
+  const ids = { queueId: 'q', missionId: mission.runId };
+  const worker = {
+    ...structuredClone(build),
+    ...ids,
+    status: 'succeeded',
+    allowEdits: true,
+    usage: { inputTokens: 127000, cachedInputTokens: 100000, outputTokens: 319 }
+  };
+  const failure = { kind: 'test', repairable: true, tests: ['test_total'], failures: 1, errors: 0 };
+  const verification = {
+    ...check,
+    ...ids,
+    status: 'failed',
+    unitProgress: null,
+    postBuild: { buildRunId: build.id, checkpoint: { runId: build.id, sha, phaseId: phase.id } },
+    report: { passed: false, checks: [{ ...report(72).checks[0], passed: false, exitCode: 1, failure }] }
+  };
+  return [worker, verification];
+}
+test('adaptive corrections can borrow only from future implementation work and cannot spend review capacity', () => {
+  const history = failedAttempt();
+  const next = nextUnit(mission, project, ticket, phase, history);
+  const allocate = (available, options = mission) => unitAllocation(options, history, ticket.id, next, available);
+  const budget = allocate(272681);
+  assert.equal(budget.stepSpent, 127319);
+  assert.equal(budget.original, 32681);
+  assert.equal(budget.reviewReserve, 100000);
+  assert.equal(budget.allowance, 96000);
+  assert.equal(budget.borrowed, 63319);
+  assert.equal(allocate(32000).allowance, 32000);
+  assert.equal(allocate(31999).allowance, 0);
+  assert.equal(allocate(400000, { ...mission, startedAt: '2027' }).borrowed, 0);
+  assert.equal(allocate(272681, { ...mission, offlineRecovery: false }).allowance, 0);
+  assert.equal(allocate(272681, { ...mission, ticketIds: ['a', 'b'] }).allowance, 0);
+  history[0].usage.inputTokens = 367681;
+  assert.equal(unitAllowance(mission, history, ticket.id, { ...next, total: 1 }, 100000), 32000);
+  history[0].usage.inputTokens++;
+  assert.equal(unitAllowance(mission, history, ticket.id, { ...next, total: 1 }, 100000), 0);
+});
+test('adaptive resume needs a matching failed host check, unchanged scope and a budget hold', () => {
+  const history = failedAttempt(),
+    next = nextUnit(mission, project, ticket, phase, history);
+  const prior = { ...mission, scope: outcomeScope(project), status: 'stopped' };
+  const held = { ...ticket, condition: 'checks_failed', status: 'ready' };
+  const job = { id: 'q', missionId: 'm', reason: unitBudgetHold };
+  const resume = (extra = {}, item = held, settings = project) =>
+    heldUnitRepair(history, { ...job, ...extra }, item, phase, settings, prior);
+  assert.equal(resume().runId, check.id);
+  assert.equal(resume({ manualPause: true }), undefined);
+  assert.equal(resume({ reason: 'user stopped' }), undefined);
+  assert.equal(resume({}, { ...held, acceptance: 'changed' }), undefined);
+  assert.equal(resume({}, held, { ...project, path: '/elsewhere' }), undefined);
+  for (const change of [
+    ([, r]) => (r.postBuild.checkpoint.sha = 'b'.repeat(40)),
+    ([, r]) => (r.queueId = 'x'),
+    ([, r]) => (r.report.checks[0].failure.repairable = false),
+    ([, r]) => (r.report.checks[0].tests.count = 0),
+    ([r]) => (r.sourceCheckpoint.changed = false),
+    ([r]) => (r.testIntegrity = { passed: false })
+  ]) {
+    history.splice(0, 2, ...failedAttempt());
+    change(history);
+    assert.equal(resume(), undefined);
+    assert.equal(unitAllowance(mission, history, ticket.id, next, 272681), 0);
+  }
+});
+test('adaptive retries need fewer failures or compilation progress and preserve observed tests', () => {
+  const history = failedAttempt(),
+    [worker, failed] = history;
+  const next = nextUnit(mission, project, ticket, phase, history);
+  const allocate = () => unitAllocation(mission, history, ticket.id, next, 272681);
+  worker.unitBudget = allocate();
+  assert.equal(allocate().allowance, 0);
+  assert.ok(allocate().stalled);
+  assert.equal(unitRepairProgress(history, failed, mission), false);
+  worker.unitBudget.failure.count = 2;
+  assert.equal(allocate().allowance, 96000);
+  assert.ok(unitRepairProgress(history, failed, mission));
+  assert.equal(unitRepairProgress(history, failed, { ...mission, status: 'stopped' }), false);
+  assert.equal(measureUnit(worker, report(71), ['test_stock.py']), undefined);
+  assert.ok(measureUnit(worker, report(72), ['test_stock.py']));
+  failed.report.checks[0].tests.count = 71;
+  assert.equal(allocate().allowance, 0);
+  worker.unitBudget.failure = { kind: 'build', name: 'Compile', count: 1, observed: 0 };
+  assert.equal(allocate().allowance, 0);
+  failed.report.checks.unshift({ kind: 'build', name: 'Compile', passed: true });
+  assert.equal(allocate().allowance, 96000);
+});
+test('adaptive sharing releases a later step only for a verified advance', () => {
+  const [worker] = failedAttempt();
+  worker.usage.inputTokens = 199681;
+  const history = [worker, check];
+  const next = nextUnit(mission, project, ticket, phase, history);
+  assert.equal(unitAllowance(mission, history, ticket.id, next, 200000), 48000);
+  assert.equal(unitAllowance(mission, [worker], ticket.id, next, 200000), 0);
 });

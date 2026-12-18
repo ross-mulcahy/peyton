@@ -123,18 +123,21 @@ test('incremental dispatch fails closed on unstable, stale, repeated or regressi
   }
 });
 
-for (const scenario of ['partial', 'interrupted', 'review', 'ordinary', 'steps']) {
-  const steps = scenario === 'steps',
+for (const scenario of ['partial', 'interrupted', 'review', 'ordinary', 'steps', 'adaptive']) {
+  const adaptive = scenario === 'adaptive',
+    steps = adaptive || scenario === 'steps',
     ordinary = steps || scenario === 'ordinary',
     interrupted = scenario === 'interrupted',
     requested = scenario === 'review';
   test(
-    steps
-      ? 'resume an unchanged budget hold, redirect repeated exploration once and account for both sessions'
-      : ordinary
-        ? 'ordinary isolated L4 ticket uses local checks without authenticated access'
-        : 'incremental checkout and full review after ' +
-          (requested ? 'a review rejection' : interrupted ? 'an interrupted mission' : 'a partial fix'),
+    adaptive
+      ? 'adaptive correction preserves the new regression and reaches full independent review'
+      : steps
+        ? 'resume an unchanged budget hold, redirect repeated exploration once and account for both sessions'
+        : ordinary
+          ? 'ordinary isolated L4 ticket uses local checks without authenticated access'
+          : 'incremental checkout and full review after ' +
+            (requested ? 'a review rejection' : interrupted ? 'an interrupted mission' : 'a partial fix'),
     { skip: process.platform !== 'darwin' },
     async t => {
       const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-incremental-');
@@ -160,7 +163,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         workers: {
           codex: async ({ run, directory, prompt, onEvent, shouldRedirect, signal }) => {
             calls.push({ type: run.type, prompt, incremental: run.incremental, patchOnly: run.patchOnly });
-            if (steps && calls.length <= 2) {
+            if (steps && !adaptive && calls.length <= 2) {
               for (let i = 0; i < calls.length; i++)
                 onEvent({
                   type: 'command_execution',
@@ -181,7 +184,13 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
             }
             onEvent({
               type: 'usage',
-              usage: { input_tokens: calls.length === 1 ? (requested ? 100000 : 346000) : 1000, output_tokens: 308 },
+              usage: adaptive
+                ? {
+                    input_tokens: calls.length === 1 ? 127000 : 15000,
+                    cached_input_tokens: calls.length === 1 ? 100000 : 0,
+                    output_tokens: 319
+                  }
+                : { input_tokens: calls.length === 1 ? (requested ? 100000 : 346000) : 1000, output_tokens: 308 },
               text: 'synthetic usage'
             });
             if (requested && calls.length === 3)
@@ -204,7 +213,12 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
               return {
                 verdict: 'approve',
                 summary: 'Confirmed both fixes',
-                criteria: (steps ? ['AC1', 'AC2', 'AC3'] : ['AC1']).map(id => ({
+                criteria: (adaptive
+                  ? ['AC1', 'AC2', 'AC3', 'AC4', 'AC5', 'AC6']
+                  : steps
+                    ? ['AC1', 'AC2', 'AC3']
+                    : ['AC1']
+                ).map(id => ({
                   id,
                   status: 'met',
                   evidence: 'Regression'
@@ -213,11 +227,12 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
               };
             if (steps && run.unit) {
               const index = run.unit.index;
-              await writeFile(
-                join(directory, 'test_step' + index + '.py'),
-                'def test_example(): assert ' + index + ' >= 0\n'
-              );
-              if (index === 1) {
+              if (!adaptive || calls.length !== 2)
+                await writeFile(
+                  join(directory, 'test_step' + index + '.py'),
+                  'def test_example(): assert ' + index + ' >= 0\n'
+                );
+              if (!adaptive && index === 1) {
                 onEvent({ type: 'file_change', changes: [{ path: 'test_step1.py' }], status: 'completed' });
                 for (const itemId of ['a', 'b'])
                   onEvent({
@@ -236,9 +251,11 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
             if (run.allowEdits)
               await writeFile(
                 join(directory, 'shop.py'),
-                !ordinary && calls.length === 1
-                  ? 'cart = True\npayment = False\n'
-                  : 'cart = True\npayment = True\n' + (calls.length === 4 ? 'kept = True\n' : '')
+                adaptive
+                  ? 'cart = True\npayment = True\nstep = ' + calls.length + '\n'
+                  : !ordinary && calls.length === 1
+                    ? 'cart = True\npayment = False\n'
+                    : 'cart = True\npayment = True\n' + (calls.length === 4 ? 'kept = True\n' : '')
               );
             if (interrupted && calls.length === 1) {
               onEvent({ type: 'file_change', changes: [{ path: 'shop.py' }], status: 'completed' });
@@ -260,12 +277,24 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
           }
         },
         verificationOptions: {
-          commandImpl: async () => ({
-            passed: true,
-            exitCode: 0,
-            log: steps ? 'Ran ' + calls.length + ' tests in 0.1s' : '1 passed',
-            error: ''
-          })
+          commandImpl: async () =>
+            adaptive && calls.length === 1
+              ? {
+                  passed: false,
+                  exitCode: 1,
+                  log: 'FAIL: test_total (Totals)\nAssertionError: total\nRan 72 tests in 0.1s\nFAILED (failures=1)\n',
+                  error: 'Exited with code 1'
+                }
+              : {
+                  passed: true,
+                  exitCode: 0,
+                  log: adaptive
+                    ? 'Ran ' + (70 + calls.length) + ' tests in 0.1s'
+                    : steps
+                      ? 'Ran ' + calls.length + ' tests in 0.1s'
+                      : '1 passed',
+                  error: ''
+                }
         }
       });
       cleanup.defer(() => app.close());
@@ -304,9 +333,11 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         projectId: p.id,
         title: 'Repair cart and payment',
         requirements: 'Calculate total and deduplicate payments',
-        acceptance: steps
-          ? '1) Correct totals 2) Pay once 3) Keep receipt'
-          : 'The independent regression checks must pass on the corrected candidate. Preserve all earlier passing checks. No external actions.',
+        acceptance: adaptive
+          ? '1) Correct totals 2) Pay once 3) Keep receipt 4) Store cart 5) Clear cart 6) Refund payment'
+          : steps
+            ? '1) Correct totals 2) Pay once 3) Keep receipt'
+            : 'The independent regression checks must pass on the corrected candidate. Preserve all earlier passing checks. No external actions.',
         phases: ['Build', 'Automated verification'],
         provider: 'codex'
       });
@@ -316,7 +347,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
           qaDefect: { caseIds: ['cart', 'payment'] },
           recoveryGroup: { seed: qaHash('replay-v1:' + p.id), members: [], protectedCases: [] }
         });
-      if (steps)
+      if (steps && !adaptive)
         app.store.put('runs', {
           id: 'earlier-check',
           type: 'verification',
@@ -328,7 +359,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
           startedAt: '2026-01-01T00:00:00Z',
           result: { outcome: 'blocked', summary: 'Compiler cache mismatch', deliverables: [], questions: [] }
         });
-      if (steps)
+      if (steps && !adaptive)
         app.store.put('local_settings', {
           id: 'autopilot:' + p.id,
           projectId: p.id,
@@ -347,6 +378,39 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
       });
       const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
       for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
+      if (adaptive) {
+        const history = app.store.where('runs', 'ticketId', item.id);
+        const trace = JSON.stringify([
+          mission().stopReason,
+          history.map(r => [
+            r.type,
+            r.status,
+            r.unit?.index,
+            r.unitProgress?.passed,
+            r.error?.slice(0, 120),
+            r.report?.checks?.[0]?.failure
+          ])
+        ]);
+        const workers = history.filter(r => r.unit);
+        assert.equal(workers[1]?.tokenAllowance, 96000, trace);
+        assert.equal(workers[1].unitBudget.borrowed, 63319);
+        assert.deepEqual(
+          workers.map(r => r.unit.index),
+          [0, 0, 1, 2, 3, 4, 5],
+          trace
+        );
+        assert.deepEqual(
+          history.filter(r => r.unitProgress).map(r => r.unitProgress.passed.length),
+          [1, 2, 3, 4, 5, 6],
+          trace
+        );
+        const review = history.find(r => r.type === 'review');
+        assert.equal(review?.reviewOf?.buildRunIds.length, 7, trace);
+        assert.equal(review?.review?.verdict, 'approve', trace);
+        assert.equal(missionTokens(mission(), history), 127319 + (calls.length - 1) * 15319);
+        assert.equal(await readFile(join(root, 'shop.py'), 'utf8'), 'cart = False\npayment = False\n');
+        return;
+      }
       if (steps) {
         assert.equal(mission().investigation, null);
         const next = await (await fetch(url + route)).json();
