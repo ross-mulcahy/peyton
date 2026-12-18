@@ -11,13 +11,14 @@ import { createOutcomeChecks } from '../lib/outcome-autopilot.mjs';
 import { outcomeScope } from '../lib/mission-budget.mjs';
 import { evidencePanel } from '../public/evidence-panel.js';
 
-async function setup(t) {
+async function setup(t, withTest = false) {
   const { dir } = await temporaryWorkspace(t, 'peyton-candidate-');
   const path = join(dir, 'project'),
     dataDir = join(dir, 'data');
   await mkdir(path);
   await mkdir(dataDir, { recursive: true });
   await writeFile(join(path, 'lib.py'), 'base');
+  if (withTest) await writeFile(join(path, 'test_contract.swift'), 'check(true)');
   const project = {
     id: 'p',
     workspace: 'personal',
@@ -29,7 +30,7 @@ async function setup(t) {
     testProfile: {
       version: 1,
       enabled: true,
-      sources: ['lib.py'],
+      sources: withTest ? ['lib.py', 'test_contract.swift'] : ['lib.py'],
       targets: ['lib.py'],
       commands: [{ kind: 'test', name: 'Tests', argv: ['test'] }]
     }
@@ -209,9 +210,9 @@ import { validateCopy } from '../lib/working-reconciliation.mjs';
 import { connectorPermission, connectorPolicy, appConnectorCheck } from '../lib/app-connector.mjs';
 import { verifyCopyRoute } from '../lib/working-reconciliation.mjs';
 import { signingPlan } from '../lib/signed-candidate.mjs';
-async function reconcileFixture(t, conflict = false, native = null) {
+async function reconcileFixture(t, conflict = false, native = null, withTest = false) {
   const target = native ? '11111111-1111-4111-8111-111111111111' : 'target';
-  const { app, project: p, tickets, runs, seen } = await setup(t);
+  const { app, project: p, tickets, runs, seen } = await setup(t, withTest);
   const { store, queue } = app;
   p.folderAccess = { mode: 'read-write', path: p.path };
   p.name = 'Reader';
@@ -487,109 +488,114 @@ import { createProjectsRoutes } from '../lib/server/routes/projects.mjs';
 import { createAppCheckRoutes } from '../lib/server/routes/app-checks.mjs';
 import { appConnectorMarkup } from '../public/app-connector.js';
 
-async function signedMission(t, fault = '', proof = false) {
+async function signedMission(t, fault = '', proof = false, withTest = false) {
   const calls = [];
   let number = 0;
-  const { app, p, start, finish, ticket, row } = await reconcileFixture(t, false, (app, p, id) => {
-    const bundle = 'build/Peyton Mail.app',
-      executable = bundle + '/Contents/MacOS/PeytonMail';
-    const identitySha1 = 'A'.repeat(40),
-      identityName = 'Apple Development: Test Owner (TEAM123456)';
-    p.signing = {
-      status: 'approved',
-      approvedBy: 'owner',
-      projectPath: p.path,
-      identitySha1,
-      identityName,
-      bundle,
-      entitlements: '',
-      entitlementsSha256: ''
-    };
-    p.permissions = [
-      {
-        id: 'g',
-        projectId: p.id,
-        projectPath: p.path,
+  const { app, p, start, finish, ticket, row } = await reconcileFixture(
+    t,
+    false,
+    (app, p, id) => {
+      const bundle = 'build/Peyton Mail.app',
+        executable = bundle + '/Contents/MacOS/PeytonMail';
+      const identitySha1 = 'A'.repeat(40),
+        identityName = 'Apple Development: Test Owner (TEAM123456)';
+      p.signing = {
         status: 'approved',
         approvedBy: 'owner',
-        ...connectorPermission,
-        appConnector: connectorPolicy(p, id)
-      }
-    ];
-    app.store.put('local_settings', { id: 'app-check:g', operationId: 'prior' });
-    p.testProfile.native = { executable };
-    p.testProfile.targets = [executable];
-    p.testProfile.commands.unshift({ kind: 'build', name: 'Build', argv: ['build'] });
-    app.verificationOptions.signingExec = async (file, args) => {
-      if (file === '/usr/bin/security')
-        return { code: 0, output: '  1) ' + identitySha1 + ' "' + identityName + '"\n     1 valid identities found' };
-      calls.push(args[0]);
-      if (args[0] === '--force') {
-        assert.equal(args[2], identitySha1);
-        await writeFile(join(args.at(-1), 'Contents/signed'), 'signed');
-      }
-      return {
-        code: fault === 'identity' && args.includes('-R') ? 1 : 0,
-        output: 'CDHash=abc123\nAuthority=' + identityName + '\n'
+        projectPath: p.path,
+        identitySha1,
+        identityName,
+        bundle,
+        entitlements: '',
+        entitlementsSha256: ''
       };
-    };
-    app.verificationOptions.commandImpl = async ([cmd, flag], { root, output, native }) => {
-      if (cmd === 'build') {
-        number++;
-        await mkdir(join(root, bundle, 'Contents/MacOS'), { recursive: true });
-        await writeFile(join(root, executable), 'demo');
-        await writeFile(
-          join(root, bundle, 'Contents/Info.plist'),
-          '<plist><dict><key>CFBundleVersion</key><string>' +
-            number +
-            '</string><key>CFBundleShortVersionString</key><string>1.0.0</string><key>CFBundleIdentifier</key><string>local.peyton.mail</string><key>PeytonAppConnectorVersion</key><string>1</string></dict></plist>'
-        );
-      }
-      if (native) {
-        assert.equal(flag, '--smoke-test');
-        if (number === 3) {
-          assert.equal(await readFile(join(cmd, '../../signed'), 'utf8'), 'signed');
-          if (fault === 'tamper') await writeFile(cmd, 'changed');
+      p.permissions = [
+        {
+          id: 'g',
+          projectId: p.id,
+          projectPath: p.path,
+          status: 'approved',
+          approvedBy: 'owner',
+          ...connectorPermission,
+          appConnector: connectorPolicy(p, id)
         }
-        if (fault !== 'stale' || number !== 3)
-          await writeFile(
-            join(output, 'report.json'),
-            JSON.stringify({
-              format: 'peyton-native-smoke',
-              passed: true,
-              build: String(number),
-              version: '1.0.0',
-              checks: [
-                { name: fault === 'fixture' ? 'opens' : appConnectorCheck, passed: true },
-                ...(proof === true || (typeof proof === 'function' && proof(number))
-                  ? Object.values(boundaryChecks).map(name => ({ name, passed: true }))
-                  : [])
-              ]
-            })
-          );
-      }
-      if (number === 3 && cmd === 'test') {
-        if (fault === 'stale')
-          await writeFile(
-            join(output, 'report.json'),
-            JSON.stringify({
-              format: 'peyton-native-smoke',
-              passed: true,
-              build: String(number),
-              checks: [{ name: appConnectorCheck, passed: true }]
-            })
-          );
-        if (fault === 'source') await writeFile(join(root, 'feature.py'), 'changed');
-        if (fault === 'stop') app.active.values().next().value.abort();
-      }
-      return {
-        passed: true,
-        exitCode: 0,
-        log: number === 3 && fault === 'coverage' ? '1 passed' : '4 passed',
-        error: ''
+      ];
+      app.store.put('local_settings', { id: 'app-check:g', operationId: 'prior' });
+      p.testProfile.native = { executable };
+      p.testProfile.targets = [executable];
+      p.testProfile.commands.unshift({ kind: 'build', name: 'Build', argv: ['build'] });
+      app.verificationOptions.signingExec = async (file, args) => {
+        if (file === '/usr/bin/security')
+          return { code: 0, output: '  1) ' + identitySha1 + ' "' + identityName + '"\n     1 valid identities found' };
+        calls.push(args[0]);
+        if (args[0] === '--force') {
+          assert.equal(args[2], identitySha1);
+          await writeFile(join(args.at(-1), 'Contents/signed'), 'signed');
+        }
+        return {
+          code: fault === 'identity' && args.includes('-R') ? 1 : 0,
+          output: 'CDHash=abc123\nAuthority=' + identityName + '\n'
+        };
       };
-    };
-  });
+      app.verificationOptions.commandImpl = async ([cmd, flag], { root, output, native }) => {
+        if (cmd === 'build') {
+          number++;
+          await mkdir(join(root, bundle, 'Contents/MacOS'), { recursive: true });
+          await writeFile(join(root, executable), 'demo');
+          await writeFile(
+            join(root, bundle, 'Contents/Info.plist'),
+            '<plist><dict><key>CFBundleVersion</key><string>' +
+              number +
+              '</string><key>CFBundleShortVersionString</key><string>1.0.0</string><key>CFBundleIdentifier</key><string>local.peyton.mail</string><key>PeytonAppConnectorVersion</key><string>1</string></dict></plist>'
+          );
+        }
+        if (native) {
+          assert.equal(flag, '--smoke-test');
+          if (number === 3) {
+            assert.equal(await readFile(join(cmd, '../../signed'), 'utf8'), 'signed');
+            if (fault === 'tamper') await writeFile(cmd, 'changed');
+          }
+          if (fault !== 'stale' || number !== 3)
+            await writeFile(
+              join(output, 'report.json'),
+              JSON.stringify({
+                format: 'peyton-native-smoke',
+                passed: true,
+                build: String(number),
+                version: '1.0.0',
+                checks: [
+                  { name: fault === 'fixture' ? 'opens' : appConnectorCheck, passed: true },
+                  ...(proof === true || (typeof proof === 'function' && proof(number))
+                    ? Object.values(boundaryChecks).map(name => ({ name, passed: true }))
+                    : [])
+                ]
+              })
+            );
+        }
+        if (number === 3 && cmd === 'test') {
+          if (fault === 'stale')
+            await writeFile(
+              join(output, 'report.json'),
+              JSON.stringify({
+                format: 'peyton-native-smoke',
+                passed: true,
+                build: String(number),
+                checks: [{ name: appConnectorCheck, passed: true }]
+              })
+            );
+          if (fault === 'source') await writeFile(join(root, 'feature.py'), 'changed');
+          if (fault === 'stop') app.active.values().next().value.abort();
+        }
+        return {
+          passed: true,
+          exitCode: 0,
+          log: number === 3 && fault === 'coverage' ? '1 passed' : '4 passed',
+          error: ''
+        };
+      };
+    },
+    withTest
+  );
   start();
   const initial = await finish();
   assert.equal(initial.status, 'finished', initial.stopReason);
@@ -717,7 +723,8 @@ test('L4 scoped access requires separate consent, a selected online mission and 
     sent = 0;
   app.scopedTestTransport = {
     verify: async () => {},
-    spawnImpl: (_file, args) => {
+    spawnImpl: (_file, args, options) => {
+      assert.equal(options.env.PEYTON_TEST_ROOT, ticket.workCopy.path);
       launches++;
       assert.ok(args.includes('--scoped-testing'));
       const input = new PassThrough(),
@@ -781,7 +788,12 @@ test('L4 scoped access requires separate consent, a selected online mission and 
 });
 
 async function correctionMission(t, fault = '') {
-  const f = await signedMission(t, '', n => n >= 4 && fault !== 'missing' && !(n === 5 && fault === 'signed'));
+  const f = await signedMission(
+    t,
+    '',
+    n => n >= 4 && fault !== 'missing' && !(n === 5 && fault === 'signed'),
+    fault === 'test-first'
+  );
   const { app, p, ticket, start, row, next } = f;
   const calls = [];
   app.providers = {
@@ -800,11 +812,32 @@ async function correctionMission(t, fault = '') {
               evidence: 'lib.py:1'
             }))
           };
-        if (['partial', 'exhausted', 'unsafe', 'stale'].includes(fault) && calls.length === 1) {
+        if (fault === 'redirect') {
+          if (calls.length === 1) {
+            for (let i = 0; i < 3; i++)
+              req.onEvent({
+                type: 'command_execution',
+                itemId: String(i),
+                text: 'cat lib.py',
+                status: 'completed',
+                exitCode: 0
+              });
+            assert.equal(req.run.repairLimit, 1);
+            req.onEvent({ type: 'usage', usage: { input_tokens: 30000, output_tokens: 500 }, limitReached: true });
+            throw Error('Yielded');
+          }
+          assert.match(req.prompt, /host runs checks/);
+          assert.equal(req.run.allocation.available, 169500);
+        }
+        if (['partial', 'exhausted', 'unsafe', 'stale', 'test-first'].includes(fault) && calls.length === 1) {
           req.onEvent({ type: 'command_execution', text: "sed -n '1,2p' lib.py", status: 'completed', exitCode: 0 });
           if (fault === 'partial' || fault === 'stale') {
             await writeFile(join(req.directory, 'lib.py'), 'def check_connector(): pass');
             req.onEvent({ type: 'file_change', status: 'completed' });
+          }
+          if (fault === 'test-first') {
+            await writeFile(join(req.directory, 'test_contract.swift'), 'check(true)\ncheck(boundary())');
+            req.onEvent({ type: 'command_execution', text: 'edit tests', status: 'completed', exitCode: 0 });
           }
           if (fault === 'unsafe') await writeFile(join(req.directory, 'build.sh'), 'unapproved');
           req.onEvent({ type: 'usage', usage: { input_tokens: 100000, output_tokens: 1 }, limitReached: true });
@@ -820,6 +853,10 @@ async function correctionMission(t, fault = '') {
             throw Error('Stopped');
           }
         }
+        if (fault === 'test-first') {
+          assert.match(await readFile(join(req.directory, 'test_contract.swift'), 'utf8'), /check\(boundary/);
+          assert.equal(req.run.allocation.stage, 'tests');
+        }
         if (fault === 'budget')
           req.onEvent({ type: 'usage', usage: { input_tokens: req.run.tokenAllowance, output_tokens: 1 } });
         if (fault !== 'noop') await writeFile(join(req.directory, 'lib.py'), 'parent + child + corrected');
@@ -827,6 +864,47 @@ async function correctionMission(t, fault = '') {
       }
     })
   };
+  if (fault === 'legacy') {
+    const id = 'verification-repair:' + next.boundary.key;
+    const run = {
+      id: 'legacy',
+      type: 'execute',
+      projectId: p.id,
+      ticketId: ticket.id,
+      revision: ticket.revision,
+      verificationRepair: next.boundary.key,
+      missionId: 'former',
+      status: 'cancelled',
+      events: [],
+      usage: { inputTokens: 150000, outputTokens: 1000 }
+    };
+    app.store.put('runs', run);
+    app.store.put('local_settings', {
+      id,
+      projectId: p.id,
+      ticketId: ticket.id,
+      runId: run.id,
+      missionId: 'former',
+      stage: 'implementation',
+      status: 'held',
+      resumedFrom: 'first',
+      unsafe: true
+    });
+    assert.equal(row().status, 'held');
+    for (let i = 0; i < 3; i++)
+      app.store.appendRunEvent(run.id, {
+        type: 'command_execution',
+        status: 'completed',
+        exitCode: 0,
+        text: 'cat lib.py'
+      });
+    app.store.appendRunEvent(run.id, {
+      type: 'usage',
+      limitReached: true,
+      usage: { input_tokens: 150000, output_tokens: 1000 }
+    });
+    assert.equal(row().correction.resume.clean, true);
+  }
   assert.equal(row().correction.key, next.boundary.key);
   const plan = missionReadiness(app, p).plan,
     selection = [{ ticketId: ticket.id, queueVersion: row().queueVersion }];
@@ -867,10 +945,18 @@ async function correctionMission(t, fault = '') {
   const attempt = app.store.get('local_settings', 'verification-repair:' + next.boundary.key);
   assert.equal(
     attempt?.status,
-    fault ? 'held' : 'passed',
+    fault && !['redirect', 'legacy'].includes(fault) ? 'held' : 'passed',
     JSON.stringify([attempt?.reason, attempt?.stage, result.stopReason, result.checks])
   );
-  if (['partial', 'exhausted', 'stale'].includes(fault)) {
+  if (fault === 'redirect') {
+    assert.equal(calls.length, 3);
+    assert.equal(result.report.tokens, 33500);
+    assert.equal(attempt.redirectedFrom, calls[0].run.id);
+    assert.equal(row().status, 'held');
+    return { ...f, attempt, copy, calls, result };
+  }
+  if (['partial', 'exhausted', 'stale', 'test-first'].includes(fault)) {
+    if (fault === 'test-first') assert.equal(attempt.draft?.testsOnly, true);
     assert.equal(calls.length, 1);
     assert.deepEqual(copy.preparation, next.preparation);
     assert.equal(row().status, 'ready', JSON.stringify(attempt));
@@ -891,8 +977,8 @@ async function correctionMission(t, fault = '') {
     assert.equal(row().status, 'held');
     const latest = app.store.get('local_settings', attempt.id);
     assert.equal(latest.resumedFrom, calls[0].run.id);
-    assert.equal(latest.status, fault === 'partial' ? 'passed' : 'held', JSON.stringify(latest));
-    assert.equal(calls.length, fault === 'stale' ? 1 : fault === 'partial' ? 3 : 2);
+    assert.equal(latest.status, ['partial', 'test-first'].includes(fault) ? 'passed' : 'held', JSON.stringify(latest));
+    assert.equal(calls.length, fault === 'stale' ? 1 : ['partial', 'test-first'].includes(fault) ? 3 : 2);
     assert.equal(ticket.verified, undefined);
     assert.equal(await readFile(join(p.path, 'lib.py'), 'utf8'), 'base');
     return { ...f, attempt, copy, calls, result };
@@ -905,7 +991,7 @@ async function correctionMission(t, fault = '') {
   assert.equal(await readFile(join(ticket.workCopy.path, 'lib.py'), 'utf8'), 'base');
   assert.throws(() => start());
   assert.equal(calls.length, ['noop', 'missing', 'budget', 'unsafe'].includes(fault) ? 1 : 2);
-  if (fault) assert.deepEqual(copy.preparation, next.preparation);
+  if (fault && fault !== 'legacy') assert.deepEqual(copy.preparation, next.preparation);
   return { ...f, attempt, copy, calls, result };
 }
 test('L4 corrects a held signed copy once, independently reviews the correction and rechecks the new signed app', async t => {
@@ -937,4 +1023,16 @@ test('a budget stop before edits reuses source locations once and never loops', 
 });
 test('a replaced draft ref stops a continuation before dispatch', async t => {
   await correctionMission(t, 'stale');
+});
+test('a test-first checkpoint survives interruption and requires a separately reviewed implementation', async t => {
+  await correctionMission(t, 'test-first');
+});
+test('repeated reads yield to one directed implementation turn under the original budget', async t => {
+  await correctionMission(t, 'redirect');
+});
+test('a discarded legacy attempt needs evidence of a budgeted read loop and restarts only on clean source', async t => {
+  const { attempt, calls, copy } = await correctionMission(t, 'legacy');
+  assert.equal(attempt.directed, true);
+  assert.match(calls[0].prompt, /host runs checks/);
+  assert.equal(copy.boundary.status, 'passed');
 });
