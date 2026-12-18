@@ -791,7 +791,7 @@ async function correctionMission(t, fault = '') {
   const f = await signedMission(
     t,
     '',
-    n => n >= 4 && fault !== 'missing' && !(n === 5 && fault === 'signed'),
+    n => n >= 4 && !['missing', 'yield-missing'].includes(fault) && !(n === 5 && fault === 'signed'),
     fault === 'test-first'
   );
   const { app, p, ticket, start, row, next } = f;
@@ -829,9 +829,14 @@ async function correctionMission(t, fault = '') {
           assert.match(req.prompt, /host runs checks/);
           assert.equal(req.run.allocation.available, 169500);
         }
-        if (['partial', 'exhausted', 'unsafe', 'stale', 'test-first'].includes(fault) && calls.length === 1) {
+        if (
+          ['partial', 'exhausted', 'unsafe', 'stale', 'test-first', 'yield', 'yield-missing', 'stop', 'total'].includes(
+            fault
+          ) &&
+          calls.length === 1
+        ) {
           req.onEvent({ type: 'command_execution', text: "sed -n '1,2p' lib.py", status: 'completed', exitCode: 0 });
-          if (fault === 'partial' || fault === 'stale') {
+          if (['partial', 'stale', 'yield', 'yield-missing', 'stop', 'total'].includes(fault)) {
             await writeFile(join(req.directory, 'lib.py'), 'def check_connector(): pass');
             req.onEvent({ type: 'file_change', status: 'completed' });
           }
@@ -840,25 +845,27 @@ async function correctionMission(t, fault = '') {
             req.onEvent({ type: 'command_execution', text: 'edit tests', status: 'completed', exitCode: 0 });
           }
           if (fault === 'unsafe') await writeFile(join(req.directory, 'build.sh'), 'unapproved');
-          req.onEvent({ type: 'usage', usage: { input_tokens: 100000, output_tokens: 1 }, limitReached: true });
+          const used = ['partial', 'stale'].includes(fault) ? 160000 : fault === 'total' ? 200000 : 100000;
+          req.onEvent({ type: 'usage', usage: { input_tokens: used, output_tokens: 1 }, limitReached: true });
+          if (fault === 'stop') app.active.values().next().value.abort();
           throw Error('Stopped');
         }
-        if (['partial', 'exhausted'].includes(fault)) {
+        if (fault === 'exhausted') {
           const content = await readFile(join(req.directory, 'lib.py'), 'utf8');
-          assert.equal(content, fault === 'partial' ? 'def check_connector(): pass' : 'parent + child');
+          assert.equal(content, 'parent + child');
           assert.match(req.prompt, /priorReads":1/);
           assert.match(req.prompt, /previousRun/);
-          if (fault === 'exhausted') {
-            req.onEvent({ type: 'usage', usage: { input_tokens: 100000, output_tokens: 1 }, limitReached: true });
-            throw Error('Stopped');
-          }
+          req.onEvent({ type: 'usage', usage: { input_tokens: 100000, output_tokens: 1 }, limitReached: true });
+          throw Error('Stopped');
         }
         if (fault === 'test-first') {
           assert.match(await readFile(join(req.directory, 'test_contract.swift'), 'utf8'), /check\(boundary/);
           assert.equal(req.run.allocation.stage, 'tests');
         }
-        if (fault === 'budget')
+        if (fault === 'budget') {
           req.onEvent({ type: 'usage', usage: { input_tokens: req.run.tokenAllowance, output_tokens: 1 } });
+          req.signal.throwIfAborted();
+        }
         if (fault !== 'noop') await writeFile(join(req.directory, 'lib.py'), 'parent + child + corrected');
         return { outcome: 'completed', summary: 'Edited', questions: [], deliverables: [] };
       }
@@ -945,9 +952,22 @@ async function correctionMission(t, fault = '') {
   const attempt = app.store.get('local_settings', 'verification-repair:' + next.boundary.key);
   assert.equal(
     attempt?.status,
-    fault && !['redirect', 'legacy'].includes(fault) ? 'held' : 'passed',
+    fault && !['redirect', 'legacy', 'yield'].includes(fault) ? 'held' : 'passed',
     JSON.stringify([attempt?.reason, attempt?.stage, result.stopReason, result.checks])
   );
+  if (['stop', 'total', 'yield-missing'].includes(fault)) {
+    assert.equal(calls.length, 1);
+    assert.deepEqual(copy.preparation, next.preparation);
+    assert.equal(attempt.reviewRunId, undefined);
+    if (fault === 'yield-missing') {
+      assert.equal(attempt.proof.status, 'held');
+      assert.equal(row().status, 'held');
+    } else {
+      assert.equal(attempt.checkpoint, undefined);
+      if (fault === 'stop') assert.equal(row().status, 'held');
+    }
+    return { ...f, attempt, copy, calls, result };
+  }
   if (fault === 'redirect') {
     assert.equal(calls.length, 3);
     assert.equal(result.report.tokens, 33500);
@@ -962,6 +982,12 @@ async function correctionMission(t, fault = '') {
     assert.equal(row().status, 'ready', JSON.stringify(attempt));
     assert.equal(row().correction.resume.runId, calls[0].run.id);
     assert.equal(Boolean(row().correction.resume.draft), fault !== 'exhausted');
+    if (fault === 'partial') {
+      // Older versions could lose the handoff even on a resumed worker.
+      app.store.put('local_settings', { ...attempt, resumedFrom: 'earlier' });
+      assert.equal(row().correction.resume.verifyOnly, true);
+      assert.match(row().reason, /No implementation worker/);
+    }
     if (attempt.draft) {
       const repo = await repository(app.dataDir, p.id);
       assert.ok(!Object.values(await repo.refs()).includes(attempt.draft.sha));
@@ -978,7 +1004,12 @@ async function correctionMission(t, fault = '') {
     const latest = app.store.get('local_settings', attempt.id);
     assert.equal(latest.resumedFrom, calls[0].run.id);
     assert.equal(latest.status, ['partial', 'test-first'].includes(fault) ? 'passed' : 'held', JSON.stringify(latest));
-    assert.equal(calls.length, fault === 'stale' ? 1 : ['partial', 'test-first'].includes(fault) ? 3 : 2);
+    assert.equal(calls.length, fault === 'stale' ? 1 : fault === 'test-first' ? 3 : 2);
+    if (fault === 'partial') {
+      assert.equal(calls[1].run.type, 'review');
+      assert.equal(latest.verifiedDraft, attempt.draft.sha);
+      assert.equal(app.autopilot.status(p.id).report.tokens, 1500);
+    }
     assert.equal(ticket.verified, undefined);
     assert.equal(await readFile(join(p.path, 'lib.py'), 'utf8'), 'base');
     return { ...f, attempt, copy, calls, result };
@@ -991,7 +1022,7 @@ async function correctionMission(t, fault = '') {
   assert.equal(await readFile(join(ticket.workCopy.path, 'lib.py'), 'utf8'), 'base');
   assert.throws(() => start());
   assert.equal(calls.length, ['noop', 'missing', 'budget', 'unsafe'].includes(fault) ? 1 : 2);
-  if (fault && fault !== 'legacy') assert.deepEqual(copy.preparation, next.preparation);
+  if (fault && !['legacy', 'yield'].includes(fault)) assert.deepEqual(copy.preparation, next.preparation);
   return { ...f, attempt, copy, calls, result };
 }
 test('L4 corrects a held signed copy once, independently reviews the correction and rechecks the new signed app', async t => {
@@ -1015,7 +1046,23 @@ for (const fault of ['noop', 'budget', 'missing', 'review', 'signed', 'unsafe'])
   test('verification correction preserves the original and prevents another worker after ' + fault, async t => {
     await correctionMission(t, fault);
   });
-test('a budget stop preserves a private Git draft for one explicit, independently reviewed continuation', async t => {
+test('a worker yield verifies the private checkpoint and uses the review reserve in the same mission', async t => {
+  const { calls, attempt, result, copy, app } = await correctionMission(t, 'yield');
+  assert.equal(result.status, 'finished');
+  assert.equal(result.report.tokens, 101501);
+  assert.equal(app.store.get('runs', calls[0].run.id).status, 'cancelled');
+  assert.equal(calls[1].run.type, 'review');
+  assert.equal(calls[1].run.tokenAllowance, 99999);
+  assert.equal(calls[1].run.allowEdits, false);
+  assert.equal(attempt.verifiedDraft, attempt.draft.sha);
+  assert.equal(copy.source, attempt.draft.source);
+  assert.equal(copy.boundary.status, 'passed');
+});
+for (const fault of ['stop', 'total', 'yield-missing'])
+  test('a worker yield never reviews after ' + fault, async t => {
+    await correctionMission(t, fault);
+  });
+test('a saved implementation gets one verification-only continuation without redispatching the editor', async t => {
   await correctionMission(t, 'partial');
 });
 test('a budget stop before edits reuses source locations once and never loops', async t => {
