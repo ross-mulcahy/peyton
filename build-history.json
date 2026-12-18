@@ -1918,5 +1918,23 @@
     "build": 320,
     "builtAt": "2026-12-18T11:32:17.694Z",
     "sourceSha256": "6f1b615eecabe9c353ecf70823c273da7878d48d6ddd71ff255fe6aa0b53dfc5"
+  },
+  {
+    "version": "0.96.0",
+    "build": 321,
+    "builtAt": "2026-12-18T12:04:44.747Z",
+    "sourceSha256": "1c2f0df83a54e750a19b871620d65db99891bb0d3fe447b86696bd0133cad2b7"
+  },
+  {
+    "version": "0.96.0",
+    "build": 322,
+    "builtAt": "2026-12-18T12:05:18.586Z",
+    "sourceSha256": "f43d27ac77f75989a486d2a03b52cb2915379e4ac72d8f70b9dc1b545d84c5b7"
+  },
+  {
+    "version": "0.96.0",
+    "build": 323,
+    "builtAt": "2026-12-18T12:06:17.283Z",
+    "sourceSha256": "024401358d4dd36ff9b7aa2d79e36fa8b67b6cd6441b5d0c4dc7c1add299f7a2"
   }
 ]
