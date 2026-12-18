@@ -460,3 +460,13 @@ If project tests pass but a required independent check repeatedly fails, Peyton 
 Peyton requires one reviewed copy that covers all failed cases. If several copies qualify, one must depend on every other matching fix. Peyton checks the Git heads, source fingerprints and review records, combines the copies in a temporary directory, then runs the project and independent checks there. Only compatible changes can proceed. For Python imports this includes simple additive top-level imports with unambiguous names.
 
 A successful update creates a two-parent checkpoint on the isolated ticket branch. The previous working copy stays available for recovery, and acceptance requires the reviewed prerequisite. Peyton repeats normal verification on the installed draft before advancing the step. The original step must already have its own test coverage. The update runs once per failed checkpoint under the current time and token limits. The shared project, other tickets and account permissions stay unchanged.
+
+### Checking several criteria on one build
+
+After an isolated implementation step, Peyton checks the same build for evidence covering subsequent items in order. A mapped check must report executed tests. A native smoke criterion can match a named passing assertion. For a smoke criterion requiring a working mode and no cache or database file, Peyton also checks the sandbox output, including its temporary home, for filenames containing cache or common database suffixes at exit. Only a presence flag is recorded. This observation covers the sandbox output at exit. Transient writes, other locations and files with unrelated names remain outside that observation.
+
+The first unsupported item goes to the next worker. Later builds must reproduce earlier grouped observations, and a held investigation with matching prior results goes through fresh checks before continuing. These observations count toward local progress. Independent review still needs separate evidence for each item, and owner acceptance stays separate.
+
+### Worker capacity during offline missions
+
+Peyton estimates a worker’s context from the prepared prompt and the reported cost of earlier interrupted attempts on the same step. A large context can draw additional capacity from later steps, within the current mission and ticket balances. A worker that reaches its predicted limit before editing can receive a single patch-only handoff on an unchanged, verified checkpoint. The host checks both Git and current files before the handoff. The combined allowance retains the independent review reserve and the original deadline. A changed checkpoint goes to verification. A correction still has its own cumulative limit.
