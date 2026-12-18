@@ -402,3 +402,11 @@ When one named assertion fails in a counted suite during an offline L4 correctio
 Peyton records the exception type or case when available, the observed path layout and the two outcomes. A passing comparison needs the same test count. A change in outcome points to an environmental difference. The original checks, independent review and signed retest still have to pass.
 
 For a focused repair Peyton selects screened excerpts around the exception and relevant path handling, limits tool output and reserves review capacity. The worker has at most 220,000 reported tokens within the remaining mission budget. A safe edit goes back to the host at the next usage update. If an earlier editor exhausted its allowance without saving a change, select the ticket with a fresh budget. Peyton checks the archived Git parent and requires new diagnostic evidence before dispatching a focused editor. A user stop or unsafe draft cannot trigger this recovery.
+
+### Reconciling signed evidence
+
+When a signed check passes, L4 compares it with the current independent approval, Git checkpoint and local checks. A saved pass from an earlier mission can also appear in **New mission** as a local check. Select that ticket to reconcile it without launching the app, using account access or calling a model. A revoked permission still leaves the evidence of a completed operation. An incomplete attempt or a request for changes remains on hold.
+
+Peyton keeps the old ticket folder in a private sibling directory and records its location in the local working copy receipt. The active ticket folder contains the reviewed Git files. Its comparison starts at the reviewed prerequisite, keeping private output and the prerequisite's changes out of the ticket diff. If the handoff fails, Peyton restores the previous folder, base and Git reference.
+
+The ticket moves to **Review**. Dependent work can use the verified copy once its other prerequisites pass. The evidence panel distinguishes a cleared dependency from all prerequisites being met. Other permissions, review decisions and mission limits still apply. The owner accepts the reviewed prerequisites and ticket separately. Stable source stays unchanged until acceptance.
