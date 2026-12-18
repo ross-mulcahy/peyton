@@ -211,6 +211,28 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
                 })),
                 findings: []
               };
+            if (steps && run.unit) {
+              const index = run.unit.index;
+              await writeFile(
+                join(directory, 'test_step' + index + '.py'),
+                'def test_example(): assert ' + index + ' >= 0\n'
+              );
+              if (index === 1) {
+                onEvent({ type: 'file_change', changes: [{ path: 'test_step1.py' }], status: 'completed' });
+                for (const itemId of ['a', 'b'])
+                  onEvent({
+                    type: 'command_execution',
+                    itemId,
+                    status: 'completed',
+                    text: "sed -n '1,150p' shop.py",
+                    exitCode: 0
+                  });
+                assert.ok(shouldRedirect());
+                onEvent({ type: 'usage', usage: { input_tokens: 1000, output_tokens: 308 }, redirect: true });
+                assert.ok(signal.aborted);
+                throw Error('Run cancelled.');
+              }
+            }
             if (run.allowEdits)
               await writeFile(
                 join(directory, 'shop.py'),
@@ -237,7 +259,14 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
             };
           }
         },
-        verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: '1 passed', error: '' }) }
+        verificationOptions: {
+          commandImpl: async () => ({
+            passed: true,
+            exitCode: 0,
+            log: steps ? 'Ran ' + calls.length + ' tests in 0.1s' : '1 passed',
+            error: ''
+          })
+        }
       });
       cleanup.defer(() => app.close());
       await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
@@ -287,6 +316,13 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
           qaDefect: { caseIds: ['cart', 'payment'] },
           recoveryGroup: { seed: qaHash('replay-v1:' + p.id), members: [], protectedCases: [] }
         });
+      if (steps)
+        app.store.put('local_settings', {
+          id: 'autopilot:' + p.id,
+          projectId: p.id,
+          status: 'stopped',
+          investigation: { runId: 'obsolete', sha: 'obsolete' }
+        });
       const route = 'projects/' + p.id + '/autopilot',
         ready = await (await fetch(url + route)).json();
       await post(route, {
@@ -300,6 +336,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
       const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
       for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
       if (steps) {
+        assert.equal(mission().investigation, null);
         const next = await (await fetch(url + route)).json();
         const row = next.rows.find(r => r.ticketId === item.id);
         assert.equal(calls.length, 1, mission().stopReason);
@@ -319,12 +356,32 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
           history[0].id,
           JSON.stringify(history.map(r => [r.type, r.status, r.error]))
         );
-        assert.equal(build.exploration?.remaining, 389500, mission().stopReason);
+        assert.equal(build.exploration?.remaining, 149500, mission().stopReason);
         assert.equal(build.usage.inputTokens, 11000);
         assert.equal(build.usage.outputTokens, 808);
         assert.match(calls[2].prompt, /one narrow lookup/);
-        assert.match(calls[3].prompt, /AC1, AC2, AC3/);
-        assert.equal(mission().report.tokens, 10500 + 3 * 1308);
+        const trace = JSON.stringify(
+          history.map(r => [r.type, r.status, r.unit?.index, r.unitProgress?.passed, r.error?.slice(0, 200)])
+        );
+        assert.deepEqual(
+          history.filter(r => r.unitProgress).map(r => r.unitProgress.passed.length),
+          [1, 2, 3],
+          trace
+        );
+        assert.deepEqual(
+          history.filter(r => r.unit && r.sourceCheckpoint?.changed).map(r => r.unit.id),
+          ['AC1', 'AC2', 'AC3']
+        );
+        assert.deepEqual(
+          history.filter(r => r.type === 'review').map(r => r.reviewOf.buildRunIds.length),
+          [3],
+          trace
+        );
+        assert.match(calls[3].prompt, /AC2 of 3/);
+        assert.match(calls[4].prompt, /AC3 of 3/);
+        assert.match(calls[5].prompt, /AC1, AC2, AC3/);
+        assert.equal(mission().report.tokens, 10500 + (calls.length - 2) * 1308);
+        assert.ok(app.store.get('tickets', item.id).verified, trace);
         assert.equal(app.store.get('tickets', item.id).status, 'review');
         assert.equal(await readFile(join(root, 'shop.py'), 'utf8'), 'cart = False\npayment = False\n');
         return;
