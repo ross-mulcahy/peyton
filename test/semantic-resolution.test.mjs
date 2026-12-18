@@ -1332,3 +1332,21 @@ test('AU-37 local rules keep disjoint edits and leave conflicting values unresol
     changed + extra
   );
 });
+
+test('AU-109 combines independent top-level Python imports without dropping either addition', async t => {
+  const base = 'from contextlib import ExitStack, suppress\n';
+  const left = 'from contextlib import ExitStack, closing, suppress\n';
+  const { run, seen } = await fixture(t, 'logic.py', base, [left, base + 'from dataclasses import dataclass\n']);
+  const result = await run();
+  assert.ok(result.passed, result.message);
+  assert.deepEqual(result.resolution.files[0].semantic.rules, ['imports']);
+  assert.equal(seen[0], left + 'from dataclasses import dataclass\n');
+  for (const other of [
+    'from dataclasses import dataclass as record',
+    'from shared import closing',
+    'from shared import *'
+  ]) {
+    const hold = await fixture(t, 'logic.py', base, [left, base + other + '\n']);
+    assert.equal((await hold.run()).passed, false, other);
+  }
+});
