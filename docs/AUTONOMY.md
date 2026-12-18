@@ -337,7 +337,7 @@ Peyton reserves a build before launching the connector and records the operation
 
 An isolated L4 ticket is eligible when its approved signed candidate passed the attachment fixture and all host controls, but the app omitted one or more required refusal checks. A failed launch, stale copy, unavailable account, missing permission or interrupted check stays on hold.
 
-Select the ticket alone with local testing and a subscription budget. The mission uses one implementation turn and one separate read-only review. Repetitive exploration can yield once to a focused implementation worker within the same budget and 20-minute ceiling. It reserves review capacity before editing. A saved attempt prevents automatic retries. Only an implementation stopped by the subscription token monitor can offer one continuation with a fresh budget.
+Select the ticket alone with local testing and a subscription budget. The mission starts with one implementation turn and a separate read-only review. Repetitive exploration can yield once to a focused implementation worker within the same budget and 20-minute ceiling. It reserves review capacity before editing. A worker allowance stop and an actionable review can each qualify for the bounded recovery described below.
 
 Peyton gives the worker a disposable checkout of the exact failed source. Only existing implementation and test files in the test profile can change. Peyton checks the changes, records a separate Git checkpoint, then rebuilds from that checkpoint without the worker’s generated files. The app must report all four checks and retain its existing test coverage. The independent reviewer sees the correction diff and offline criteria. Any missing criterion or major finding keeps the previous build current.
 
@@ -349,7 +349,7 @@ Peyton ranks functions in the configured project sources using the missing check
 
 During verification repair, Peyton saves eligible edits after file changes and checks again on interruption. These private Git checkpoints stay outside the branches used for synchronisation. A checkpoint is unfinished work and has no test or approval status.
 
-When the implementation token monitor stops a turn, select that ticket alone in a new local L4 mission to continue once. Peyton checks the original project, ticket, signed build and saved Git references before dispatch. If no edit was saved, it uses the original source with the earlier read locations. It reruns the full checks and independent review against the combined changes. A second stop, a changed checkpoint, an unsafe edit or an unsuccessful review stays on hold.
+When the implementation token monitor stops a turn, select that ticket alone in a new local L4 mission to continue once. Peyton checks the original project, ticket, signed build and saved Git references before dispatch. If no edit was saved, it uses the original source with the earlier read locations. It reruns the full checks and independent review against the combined changes. A changed checkpoint or unsafe edit stays on hold.
 
 ### Diagnosing a stalled verification repair
 
@@ -363,4 +363,12 @@ For an older budget stop that discarded a partial copy after a repeated read loo
 
 The worker stops first. Peyton waits for pending checkpoint writes, restores the exact private Git ref into a new directory and checks its contents against the pinned source. Only an implementation change with intact tests and enough remaining time and review budget can advance. The worker stays recorded as cancelled. The mission charges its reported usage and can spend the remaining allowance on one independent review after the local checks pass. The original signed candidate remains available until the new signed retest passes.
 
-For a saved implementation from an earlier allowance stop, select the ticket alone with local testing and a fresh subscription budget of at least 48,000 tokens. This path can verify the draft once, including a draft from a resumed edit. It cannot dispatch an editor. Test-only drafts still need implementation. A manual stop, changed ref, failed check or rejected review cannot trigger a verification retry. No account access or ticket acceptance is included.
+For a saved implementation from an earlier allowance stop, select the ticket alone with local testing and a fresh subscription budget of at least 48,000 tokens. This path can verify the draft once, including a draft from a resumed edit. It cannot dispatch an editor. Test-only drafts still need implementation. A manual stop, changed ref or failed check cannot trigger a verification retry. No account access or ticket acceptance is included.
+
+### Correcting independent review findings
+
+When the first local build passes and independent review requests specific changes in approved files, Peyton can address the blocking findings together once. It checks the ticket revision, review, Git references, source fingerprint and local results before dispatch. The editor starts from the rejected checkpoint in a separate directory. A new private draft and correction branch preserve the earlier work.
+
+The original mission clock and token limits still apply. The editor needs at least 96,000 remaining tokens for implementation and review together. If the previous mission ended or allowed verification only, select the ticket alone with a fresh offline budget. A verification-only mission never launches an editor.
+
+Peyton checks the edit against both the rejected checkpoint and the original source. It rebuilds and reruns the local checks. A fresh read-only reviewer receives the cumulative diff and previous blockers. A second rejection, unchanged implementation, unapproved file or missing evidence stops the correction. Signing and a local retest still require a passing review. Account access and ticket acceptance remain separate.

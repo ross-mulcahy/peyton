@@ -788,6 +788,7 @@ test('L4 scoped access requires separate consent, a selected online mission and 
 });
 
 async function correctionMission(t, fault = '') {
+  const findings = ['auto-fix', 'rejected-again', 'fresh-budget', 'unchanged-fix', 'out-of-scope'].includes(fault);
   const f = await signedMission(
     t,
     '',
@@ -800,7 +801,42 @@ async function correctionMission(t, fault = '') {
     get: () => ({
       run: async req => {
         calls.push(req);
-        req.onEvent({ type: 'usage', usage: { input_tokens: 1000, output_tokens: 500 } });
+        req.onEvent({
+          type: 'usage',
+          usage: { input_tokens: fault === 'fresh-budget' && calls.length === 2 ? 110000 : 1000, output_tokens: 500 }
+        });
+        if (findings && req.run.type === 'review' && (calls.length === 2 || fault === 'rejected-again'))
+          return {
+            verdict: 'changes_requested',
+            summary: 'Correct the three guards',
+            criteria: [1, 2, 3, 4].map(n => ({
+              id: 'AC' + n,
+              status: n === 1 ? 'not_met' : 'met',
+              evidence: 'Implementation accepts invalid input'
+            })),
+            findings: ['caller', 'replay', 'upgrade'].map((name, i) => ({
+              severity: 'blocker',
+              file: fault === 'out-of-scope' ? '../outside.py' : 'lib.py',
+              line: 1,
+              breaks: i === 2 ? 'Existing one-shot frames remain compatible.' : 'AC' + (i + 1),
+              issue: name + ' guard is missing',
+              fix: 'Implement ' + name + ' guard'
+            }))
+          };
+        if (findings && req.run.type === 'execute' && calls.length > 2) {
+          assert.equal(await readFile(join(req.directory, 'lib.py'), 'utf8'), 'parent + child + corrected');
+          assert.equal(req.run.allocation.stage, 'implementation');
+          for (const name of ['caller', 'replay', 'upgrade'])
+            assert.ok(req.prompt.includes('Implement ' + name + ' guard'));
+          if (fault !== 'unchanged-fix')
+            await writeFile(join(req.directory, 'lib.py'), 'parent + child + corrected + guards');
+          if (fault === 'auto-fix') {
+            req.onEvent({ type: 'file_change', status: 'completed' });
+            req.onEvent({ type: 'usage', usage: { input_tokens: 55000, output_tokens: 500 }, limitReached: true });
+            req.signal.throwIfAborted();
+          }
+          return { outcome: 'completed', summary: 'Guards revised', questions: [], deliverables: [] };
+        }
         if (req.run.type === 'review')
           return {
             summary: 'Correction checked',
@@ -950,6 +986,71 @@ async function correctionMission(t, fault = '') {
   const result = app.autopilot.status(p.id);
   const copy = app.store.get('local_settings', next.id);
   const attempt = app.store.get('local_settings', 'verification-repair:' + next.boundary.key);
+  if (findings) {
+    assert.equal(result.status, 'finished', result.stopReason);
+    if (fault === 'out-of-scope') {
+      assert.equal(calls.length, 2);
+      assert.equal(row().status, 'held');
+      return;
+    }
+    if (fault === 'fresh-budget') {
+      assert.equal(calls.length, 2);
+      assert.equal(row().correction.resume.count, 3);
+      assert.equal(row().correction.resume.reviewedFix, attempt.checkpoint.sha);
+      const selected = missionReadiness(app, p).plan;
+      const review = app.store.get('runs', attempt.reviewRunId);
+      review.review.findings[0].issue += ' (updated)';
+      assert.throws(
+        () =>
+          app.autopilot.start(p.id, {
+            ...body,
+            plan: selected,
+            selection: [{ ticketId: ticket.id, queueVersion: row().queueVersion }]
+          }),
+        /Review current tickets/
+      );
+      const resumed = Promise.withResolvers();
+      app.queue.kick = () => resumed.resolve();
+      start();
+      await resumed.promise;
+    }
+    const last = app.store.get('local_settings', attempt.id);
+    assert.equal(
+      calls.length,
+      fault === 'unchanged-fix' ? 3 : 4,
+      JSON.stringify([last.reason, last.stage, result.checks])
+    );
+    assert.equal(row().status, 'held');
+    assert.equal(last.previousReview, calls[1].run.id);
+    assert.equal(last.findingCount, 3);
+    assert.equal(last.reviewedFix, calls[1].run.reviewOf.workingCopy);
+    assert.equal(calls[2].run.previousReview, last.previousReview);
+    if (fault !== 'unchanged-fix') {
+      assert.equal(calls[3].run.reviewOf.round, 2);
+      assert.equal(calls[3].run.reviewOf.base, next.checkpoint.sha);
+      assert.equal(calls[3].run.allowEdits, false);
+      assert.match(calls[3].prompt, /upgrade guard is missing/);
+      assert.match(calls[3].prompt, /parent \+ child \+ corrected \+ guards/);
+      const repo = await repository(app.dataDir, p.id);
+      assert.ok(
+        (await repo.git('show', '-s', '--format=%P', last.checkpoint.sha)).split(' ').includes(last.reviewedFix)
+      );
+    }
+    const updated = app.store.get('local_settings', next.id);
+    if (fault === 'auto-fix' || fault === 'fresh-budget') {
+      assert.equal(last.status, 'passed', last.reason);
+      assert.equal(updated.boundary.status, 'passed');
+      assert.equal(updated.preparation.bundle.build, '6');
+      assert.equal(app.autopilot.status(p.id).report.tokens, fault === 'auto-fix' ? 60000 : 3000);
+    } else {
+      assert.equal(last.status, 'held');
+      assert.deepEqual(updated.preparation, next.preparation);
+    }
+    assert.equal(ticket.verified, undefined);
+    assert.equal(await readFile(join(p.path, 'lib.py'), 'utf8'), 'base');
+    assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
+    return;
+  }
   assert.equal(
     attempt?.status,
     fault && !['redirect', 'legacy', 'yield'].includes(fault) ? 'held' : 'passed',
@@ -1025,6 +1126,10 @@ async function correctionMission(t, fault = '') {
   if (fault && !['legacy', 'yield'].includes(fault)) assert.deepEqual(copy.preparation, next.preparation);
   return { ...f, attempt, copy, calls, result };
 }
+for (const fault of ['auto-fix', 'rejected-again', 'fresh-budget', 'unchanged-fix', 'out-of-scope'])
+  test('review findings drive one pinned correction and fresh review · ' + fault, async t => {
+    await correctionMission(t, fault);
+  });
 test('L4 corrects a held signed copy once, independently reviews the correction and rechecks the new signed app', async t => {
   const { app, p, copy, next, calls, result } = await correctionMission(t);
   assert.equal(result.status, 'finished');
