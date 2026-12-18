@@ -375,11 +375,13 @@ Peyton checks the edit against both the rejected checkpoint and the original sou
 
 ### Recovering a failed local check
 
-During a selected offline L4 correction, Peyton can respond once to a failed build, test or connector handshake. It retains the failing step, exit code, detected test names, source locations, counts and failure category where available. It keeps raw command output out of the follow-up worker context. The ticket shows the failure details when the correction is held.
+During a selected offline L4 correction, Peyton can respond to a failed build, test or connector handshake. It retains the failing step, exit code, detected test names, source locations, counts and failure category where available. It keeps raw command output out of the follow-up worker context. The ticket shows the failure details when the correction is held.
 
-The editor starts from the exact failed Git copy. For an older hold that recorded only a step name, Peyton first replays the saved implementation in a separate directory. A missing or changed checkpoint, a failure that does not reproduce, a manual stop or a timeout cannot start a repair. An isolated fixture correction may change just tests, provided the cumulative change includes the implementation and passes integrity and coverage checks. A second failure stays on hold.
+The editor starts from the exact failed Git copy. For an older hold that recorded only a step name, Peyton first replays the saved implementation in a separate directory. A missing or changed checkpoint, a failure that does not reproduce, a manual stop or a timeout cannot start a repair. An isolated fixture correction may change just tests, provided the cumulative change includes the implementation and passes integrity and coverage checks. Peyton saves the ordered Git checkpoints and compares host results after each change.
 
-One local response and one review response can run in either order. They share the original clock and tokens, with capacity reserved for a fresh independent review. A verification-only mission always stops before another edit. Insufficient budget leaves an eligible checkpoint available for a new selection.
+Another local correction requires a later check with prior coverage preserved, completed compilation followed by failing tests, fewer compiler diagnostics or a smaller set of failing tests without new errors. Changed wording or line numbers alone do not qualify. A recurring failure, regression or inconclusive result stops recovery. A newly selected mission may start at a distinct compiler failure in a changed file saved by an older release. An interrupted or repeated failure stays on hold.
+
+Local corrections can run before or after a single response to independent review. They share the original clock and tokens, with capacity reserved for a fresh independent review. A verification-only mission always stops before another edit. Insufficient budget leaves an eligible checkpoint available for a new selection.
 
 ### Offline connector compatibility
 

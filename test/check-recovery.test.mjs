@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkFailure, failureSummary } from '../lib/check-failure.mjs';
+import { checkProgress, recovery, ancestors } from '../lib/repair-progress.mjs';
+import { checkLocations } from '../lib/repair-diagnosis.mjs';
 import { connectorProbe } from '../lib/connector-compatibility.mjs';
 
 test('failure evidence is bounded and keeps test names and locations without raw logs or user directories', () => {
@@ -61,4 +63,75 @@ test('one-shot and scoped handshakes must match fresh host requests, binding and
     change(bad.connectorCompatibility);
     assert.equal(probe.accepts(bad), false);
   }
+});
+
+test('local recovery needs measurable forward movement and stops on cycles and coverage loss', () => {
+  const failure = {
+    kind: 'test',
+    cause: 'test failure',
+    total: 90,
+    tests: ['a', 'b'],
+    failures: 2,
+    errors: 0,
+    locations: ['suite.py:8'],
+    step: 1
+  };
+  const less = { ...failure, tests: ['a'], failures: 1 };
+  assert.ok(checkProgress([failure], less).advance);
+  for (const next of [
+    { ...less, total: 68 },
+    { ...less, tests: ['new'] },
+    { ...failure, tests: ['b', 'a'], locations: ['other.py:15'] },
+    { ...less, step: 0 },
+    { ...less, step: 2, completedTests: 87 },
+    { ...failure, cause: 'compiler error' },
+    { ...less, total: undefined },
+    { ...less, tests: [] }
+  ])
+    assert.equal(checkProgress([failure], next).advance, false);
+  assert.ok(checkProgress([failure], { ...less, step: 2, completedTests: 90 }).advance);
+  assert.match(checkProgress([failure, less], failure).reason, /returned/);
+  const compiler = checkFailure(
+    { kind: 'build', exitCode: 1 },
+    'a.swift:1:2: error: x\na.swift:2:5: error: y\na.swift:2:5: error: y'
+  );
+  assert.equal(compiler.compilerErrors, 2);
+  assert.ok(checkProgress([compiler], { ...compiler, compilerErrors: 1 }).advance);
+  assert.ok(checkProgress([{ ...compiler, step: 0 }], failure).advance);
+  assert.equal(checkProgress([compiler], failure).advance, false);
+  assert.ok(checkProgress([{ ...compiler, kind: 'test' }], failure).advance);
+  assert.equal(checkProgress([compiler], { ...compiler, locations: ['a.swift:6'] }).advance, false);
+});
+
+test('older distinct compiler holds require a new selection and retain all ancestors', () => {
+  const failed = { cause: 'test failure', tests: ['a'], kind: 'test', failures: 1, errors: 0, total: 90 };
+  const compiler = {
+    kind: 'test',
+    cause: 'compiler error',
+    locations: ['suite.swift:40'],
+    tests: ['setUpClass'],
+    total: 68
+  };
+  const hold = {
+    reviewedFix: 'first',
+    failedCheck: 'second',
+    diagnosedFailure: failed,
+    failure: compiler,
+    files: ['tests/suite.swift']
+  };
+  assert.ok(recovery(hold).selectedOnly);
+  assert.deepEqual(
+    ancestors(hold).map(s => s.sha),
+    ['first', 'second']
+  );
+  assert.equal(recovery({ ...hold, failureHistory: [failed] }).advance, false);
+  assert.equal(recovery({ ...hold, files: [] }).advance, false);
+  assert.equal(recovery({ ...hold, diagnosedFailure: compiler }).advance, false);
+  const snapshot = {
+    files: new Map([['suite.swift', { bytes: Buffer.from('let value = 1' + '\n'.repeat(39) + 'let value = 2') }]])
+  };
+  assert.deepEqual(
+    checkLocations(snapshot, ['suite.swift'], compiler).map(l => l.line),
+    [1, 40]
+  );
 });
