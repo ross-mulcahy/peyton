@@ -337,7 +337,7 @@ Peyton reserves a build before launching the connector and records the operation
 
 An isolated L4 ticket is eligible when its approved signed candidate passed the attachment fixture and all host controls, but the app omitted one or more required refusal checks. A failed launch, stale copy, unavailable account, missing permission or interrupted check stays on hold.
 
-Select the ticket alone with local testing and a subscription budget. The mission uses at most one implementation turn and one separate read-only review within the selected budget, with a 20-minute ceiling. It reserves review capacity before editing. A saved attempt prevents automatic retries. Only an implementation stopped by the subscription token monitor can offer one continuation with a fresh budget.
+Select the ticket alone with local testing and a subscription budget. The mission uses one implementation turn and one separate read-only review. Repetitive exploration can yield once to a focused implementation worker within the same budget and 20-minute ceiling. It reserves review capacity before editing. A saved attempt prevents automatic retries. Only an implementation stopped by the subscription token monitor can offer one continuation with a fresh budget.
 
 Peyton gives the worker a disposable checkout of the exact failed source. Only existing implementation and test files in the test profile can change. Peyton checks the changes, records a separate Git checkpoint, then rebuilds from that checkpoint without the worker’s generated files. The app must report all four checks and retain its existing test coverage. The independent reviewer sees the correction diff and offline criteria. Any missing criterion or major finding keeps the previous build current.
 
@@ -345,8 +345,16 @@ Only after approval of the correction does Peyton sign a separate build and repe
 
 ### Resuming a verification edit
 
-Peyton ranks functions in the configured project sources using the missing checks, review locations, previous source ranges and changed files. It supplies up to 12 KB of non-overlapping excerpts and locations. The code comes from the current checkout. Saved commands are never executed. Only location metadata carries over to the next attempt.
+Peyton ranks functions in the configured project sources using the missing checks, review locations, previous source ranges and changed files. It supplies up to 12 KB of non-overlapping excerpts and locations. A redirected verification worker receives up to 32 KB of contiguous source excerpts covering related checks. The code comes from the current checkout. Saved commands are never executed. Only location metadata carries over to the next attempt.
 
 During verification repair, Peyton saves eligible edits after file changes and checks again on interruption. These private Git checkpoints stay outside the branches used for synchronisation. A checkpoint is unfinished work and has no test or approval status.
 
 When the implementation token monitor stops a turn, select that ticket alone in a new local L4 mission to continue once. Peyton checks the original project, ticket, signed build and saved Git references before dispatch. If no edit was saved, it uses the original source with the earlier read locations. It reruns the full checks and independent review against the combined changes. A second stop, a changed checkpoint, an unsafe edit or an unsuccessful review stays on hold.
+
+### Diagnosing a stalled verification repair
+
+Before dispatch Peyton records the missing checks, nearby code locations and observed read patterns for the exact Git source and signed check. The diagnosis contains no file bodies or shell commands. Repeated reads in saved history route the next worker straight to implementation. During initial exploration, two repeated reads in at least three successful read commands can trigger one redirect after the provider reports usage. Both workers share the original clock and token limits. The second worker receives contiguous excerpts, and Peyton owns the clean test run.
+
+A test-only change can be saved and restored from a private ref. It never counts as a completed implementation. The provider monitor initially releases 55% of the implementation allocation during exploration, 80% after a test-only checkpoint and the full allocation after an implementation change or direct routing. Peyton reserves the highest of the last three successful tool-free reviews of this ticket plus 30%, with a 48,000 minimum, a 200,000 ceiling and room for one edit. Without a sample it targets 100,000. The reviewer can use remaining capacity up to its own cap. Cached input is always counted.
+
+For an older budget stop that discarded a partial copy after a repeated read loop, a fresh, explicitly selected mission may use the original verified source once. It cannot restore discarded bytes or repeat this migration. On a separately authorised scoped launch the app receives the canonical ticket workspace in PEYTON_TEST_ROOT. The caller must be authenticated independently before any launch input is trusted. Offline repair never launches a signed-in session.
