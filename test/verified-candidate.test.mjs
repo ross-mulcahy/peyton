@@ -537,7 +537,7 @@ async function signedMission(t, fault = '', proof = false, withTest = false) {
           output: 'CDHash=abc123\nAuthority=' + identityName + '\n'
         };
       };
-      app.verificationOptions.commandImpl = async ([cmd, flag], { root, output, native }) => {
+      app.verificationOptions.commandImpl = async ([cmd, flag], { root, output, native, connectorEnv }) => {
         if (cmd === 'build') {
           number++;
           await mkdir(join(root, bundle, 'Contents/MacOS'), { recursive: true });
@@ -563,6 +563,7 @@ async function signedMission(t, fault = '', proof = false, withTest = false) {
                 passed: true,
                 build: String(number),
                 version: '1.0.0',
+                ...(connectorEnv ? { connectorCompatibility: fixtureReplies(connectorEnv, String(number)) } : {}),
                 checks: [
                   { name: fault === 'fixture' ? 'opens' : appConnectorCheck, passed: true },
                   ...(proof === true || (typeof proof === 'function' && proof(number))
@@ -787,8 +788,32 @@ test('L4 scoped access requires separate consent, a selected online mission and 
   assert.equal((await api('POST', path, { enabled: false, version: policy.version })).enabled, false);
 });
 
+function fixtureReplies(env, build) {
+  const frames = JSON.parse(env.PEYTON_CONNECTOR_FIXTURES);
+  return frames.map(frame => ({
+    id: frame.id,
+    passed: frame.root === env.PEYTON_TEST_ROOT,
+    hello: {
+      type: 'hello',
+      protocol: frame.protocol,
+      bundleId: 'local.peyton.mail',
+      mode: 'fixture',
+      version: '1.0.0',
+      build,
+      ...(frame.accountBinding ? { accountBinding: frame.accountBinding } : {})
+    }
+  }));
+}
+
 async function correctionMission(t, fault = '') {
-  const findings = ['auto-fix', 'rejected-again', 'fresh-budget', 'unchanged-fix', 'out-of-scope'].includes(fault);
+  const findings = [
+    'auto-fix',
+    'rejected-again',
+    'fresh-budget',
+    'unchanged-fix',
+    'out-of-scope',
+    'failed-after-review'
+  ].includes(fault);
   const f = await signedMission(
     t,
     '',
@@ -797,6 +822,34 @@ async function correctionMission(t, fault = '') {
   );
   const { app, p, ticket, start, row, next } = f;
   const calls = [];
+  const checkRepair = ['failed-after-review', 'failed-twice', 'failed-legacy', 'failed-handshake'].includes(fault);
+  if (checkRepair) {
+    const command = app.verificationOptions.commandImpl;
+    app.verificationOptions.commandImpl = async (argv, options) => {
+      const source = await readFile(join(options.root, 'lib.py'), 'utf8').catch(() => '');
+      const eligible = source.includes(fault === 'failed-after-review' ? 'guards' : 'corrected');
+      if (
+        eligible &&
+        fault !== 'failed-handshake' &&
+        argv[0] === 'test' &&
+        (!source.includes('retested') || fault === 'failed-twice')
+      )
+        return {
+          passed: false,
+          exitCode: 1,
+          error: '',
+          log: 'FAIL: test_folder (example.Suite)\nAssertionError: NSCocoaErrorDomain Code=513 /private/tmp/secret-path\nRan 4 tests in 0.1s\nFAILED (failures=1)'
+        };
+      const result = await command(argv, options);
+      if (fault === 'failed-handshake' && eligible && !source.includes('retested') && options.connectorEnv) {
+        const file = join(options.output, 'report.json');
+        const report = JSON.parse(await readFile(file, 'utf8'));
+        report.connectorCompatibility[0].hello.accountBinding = 'a'.repeat(64);
+        await writeFile(file, JSON.stringify(report));
+      }
+      return result;
+    };
+  }
   app.providers = {
     get: () => ({
       run: async req => {
@@ -805,6 +858,17 @@ async function correctionMission(t, fault = '') {
           type: 'usage',
           usage: { input_tokens: fault === 'fresh-budget' && calls.length === 2 ? 110000 : 1000, output_tokens: 500 }
         });
+        if (req.run.failedCheck) {
+          assert.match(req.prompt, /PEYTON_CONNECTOR_FIXTURES/);
+          if (fault !== 'failed-handshake') {
+            assert.match(req.prompt, /test_folder/);
+            assert.match(req.prompt, /PEYTON_TEST_OUTPUT_DIR/);
+            assert.doesNotMatch(req.prompt, /secret-path/);
+          }
+          const file = join(req.directory, 'lib.py');
+          await writeFile(file, (await readFile(file, 'utf8')) + ' + retested');
+          return { outcome: 'completed', summary: 'Repaired check', questions: [], deliverables: [] };
+        }
         if (findings && req.run.type === 'review' && (calls.length === 2 || fault === 'rejected-again'))
           return {
             verdict: 'changes_requested',
@@ -903,6 +967,11 @@ async function correctionMission(t, fault = '') {
           req.signal.throwIfAborted();
         }
         if (fault !== 'noop') await writeFile(join(req.directory, 'lib.py'), 'parent + child + corrected');
+        if (fault === 'failed-legacy') {
+          req.onEvent({ type: 'file_change', status: 'completed' });
+          req.onEvent({ type: 'usage', usage: { input_tokens: 120000, output_tokens: 500 }, limitReached: true });
+          req.signal.throwIfAborted();
+        }
         return { outcome: 'completed', summary: 'Edited', questions: [], deliverables: [] };
       }
     })
@@ -986,6 +1055,44 @@ async function correctionMission(t, fault = '') {
   const result = app.autopilot.status(p.id);
   const copy = app.store.get('local_settings', next.id);
   const attempt = app.store.get('local_settings', 'verification-repair:' + next.boundary.key);
+  if (checkRepair) {
+    if (fault === 'failed-legacy') {
+      assert.equal(calls.length, 1);
+      assert.equal(attempt.failure.tests[0], 'test_folder');
+      assert.equal(row().correction.resume.failedCheck, attempt.checkpoint.sha);
+      const legacy = { ...attempt, source: undefined, failure: undefined, verifiedDraft: undefined };
+      legacy.reason = 'Reconciled checks incomplete. ' + p.testProfile.commands.find(c => c.kind === 'test').name;
+      app.store.put('local_settings', legacy);
+      assert.equal(row().status, 'held');
+      app.store.put('local_settings', { ...legacy, verifiedDraft: attempt.draft.sha });
+      const done = Promise.withResolvers();
+      app.queue.kick = () => done.resolve();
+      start();
+      await done.promise;
+    }
+    const last = app.store.get('local_settings', attempt.id);
+    assert.equal(
+      calls.filter(r => r.run.failedCheck).length,
+      1,
+      JSON.stringify([last.reason, last.stage, result.checks])
+    );
+    assert.equal(row().status, 'held');
+    assert.equal(
+      last.status,
+      fault === 'failed-twice' ? 'held' : 'passed',
+      JSON.stringify([last.reason, last.stage, result.checks])
+    );
+    if (fault === 'failed-twice') {
+      assert.equal(calls.length, 2);
+      assert.match(last.reason, /test_folder/);
+      assert.equal(copy.preparation.bundle.build, '3');
+    } else {
+      assert.equal(calls.at(-1).run.type, 'review');
+      assert.match(calls.at(-1).prompt, /retested/);
+      assert.equal(calls.at(-1).run.reviewOf.round, findings ? 2 : 1);
+    }
+    return;
+  }
   if (findings) {
     assert.equal(result.status, 'finished', result.stopReason);
     if (fault === 'out-of-scope') {
@@ -1126,6 +1233,10 @@ async function correctionMission(t, fault = '') {
   if (fault && !['legacy', 'yield'].includes(fault)) assert.deepEqual(copy.preparation, next.preparation);
   return { ...f, attempt, copy, calls, result };
 }
+for (const fault of ['failed-after-review', 'failed-twice', 'failed-legacy', 'failed-handshake'])
+  test('local check repair · ' + fault, async t => {
+    await correctionMission(t, fault);
+  });
 for (const fault of ['auto-fix', 'rejected-again', 'fresh-budget', 'unchanged-fix', 'out-of-scope'])
   test('review findings drive one pinned correction and fresh review · ' + fault, async t => {
     await correctionMission(t, fault);
