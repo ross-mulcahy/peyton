@@ -30,6 +30,10 @@ export function appConnectorMarkup(ticket, data) {
       html`<p>Signed-in testing ${policy.held ? 'on hold' : 'enabled'} · ${policy.remaining} remaining · expires ${new Date(policy.expiresAt).toLocaleString()}</p><button class="button" type="button" data-action="testing-revoke" data-id="${ticket.id}" data-version="${policy.version}">Revoke testing access</button>`
     );
   if (ticket.status === 'done' || project?.signing?.bundle !== 'build/Peyton Mail.app') return '';
+  if (policy?.canRetry)
+    return String(
+      html`<button class="button" type="button" data-action="testing-preview" data-id="${ticket.id}">Review one fresh launch</button>`
+    );
   if (policy?.eligible && !policy.attempted && ticket.verificationRoute?.kind === 'permission')
     return String(
       html`<button class="button" type="button" data-action="testing-preview" data-id="${ticket.id}">Review signed-in testing access</button>`
@@ -69,10 +73,14 @@ export function createAppConnectorUI({ api, openDialog, refresh, ticketDialog, n
         openDialog(
           'app-connector',
           key,
-          'Allow limited signed-in testing',
-          String(
-            html`<form id="testing-permission-form"><input type="hidden" name="version" value="${policy.version ?? ''}"><input type="hidden" name="preview" value="${policy.preview}"><p>Starting with signed Build ${policy.build}, allow up to three distinct verified builds of this ticket revision over the next 24 hours. Select this ticket alone in an L4 mission to run the check.</p><ul><li>Use the account connected on first use. Account changes stop reuse.</li><li>Save one attachment per build, up to 25 MB, from the newest already-read Inbox message starting with [Peyton test] to the ${policy.destination}.</li><li>Preserve read flags, labels and stars. No sending, deletion, mailbox changes or unrelated messages.</li><li>Stop after an uncertain attempt. You can revoke access on this ticket. Local-only missions always skip account access.</li></ul><p>Approval alone starts no work and never accepts the ticket.</p><button type="button" class="button" data-action="ticket" data-id="${key}">Cancel</button><button type="submit" class="button primary">Allow up to three builds</button></form>`
-          )
+          policy.canRetry ? 'Allow one fresh launch' : 'Allow limited signed-in testing',
+          policy.canRetry
+            ? String(
+                html`<form id="testing-permission-form"><input type="hidden" name="version" value="${policy.version}"><input type="hidden" name="preview" value="${policy.preview}"><input type="hidden" name="retryLaunch" value="yes"><p>Signed Build ${policy.build} stopped before sending a request. First open the signed app normally and check that your account is connected.</p><p>Allow one launch of this build within 10 minutes. Select this ticket alone in a signed-in L4 mission. Peyton checks the account binding before saving one attachment up to 25 MB from the newest already-read [Peyton test] Inbox message in the ${policy.destination}.</p><p>Read flags, stars and labels must stay unchanged. No sending, deletion, automatic retries or ticket acceptance.</p><button type="button" class="button" data-action="ticket" data-id="${key}">Cancel</button><button type="submit" class="button primary">Allow one launch</button></form>`
+              )
+            : String(
+                html`<form id="testing-permission-form"><input type="hidden" name="version" value="${policy.version ?? ''}"><input type="hidden" name="preview" value="${policy.preview}"><p>Starting with signed Build ${policy.build}, allow up to three distinct verified builds of this ticket revision over the next 24 hours. Select this ticket alone in an L4 mission to run the check.</p><ul><li>Use the account connected on first use. Account changes stop reuse.</li><li>Save one attachment per build, up to 25 MB, from the newest already-read Inbox message starting with [Peyton test] to the ${policy.destination}.</li><li>Preserve read flags, labels and stars. No sending, deletion, mailbox changes or unrelated messages.</li><li>Stop after an uncertain attempt. You can revoke access on this ticket. Local-only missions always skip account access.</li></ul><p>Approval alone starts no work and never accepts the ticket.</p><button type="button" class="button" data-action="ticket" data-id="${key}">Cancel</button><button type="submit" class="button primary">Allow up to three builds</button></form>`
+              )
         );
         return true;
       }
@@ -110,6 +118,7 @@ export function createAppConnectorUI({ api, openDialog, refresh, ticketDialog, n
           enabled: true,
           approve: true,
           version: values.version || null,
+          ...(values.retryLaunch === 'yes' ? { retryLaunch: true } : {}),
           preview: values.preview
         });
         await refresh();
