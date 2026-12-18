@@ -822,8 +822,10 @@ async function correctionMission(t, fault = '') {
   );
   const { app, p, ticket, start, row, next } = f;
   const calls = [];
+  const environment = fault === 'failed-environment';
   const improving = fault === 'improving';
   const checkRepair = [
+    'failed-environment',
     'improving',
     'failed-after-review',
     'failed-twice',
@@ -832,9 +834,19 @@ async function correctionMission(t, fault = '') {
   ].includes(fault);
   if (checkRepair) {
     const command = app.verificationOptions.commandImpl;
+    app.verificationOptions.diagnosticRoot = app.dataDir;
     app.verificationOptions.commandImpl = async (argv, options) => {
       const source = await readFile(join(options.root, 'lib.py'), 'utf8').catch(() => '');
       const eligible = source.includes(fault === 'failed-after-review' ? 'guards' : 'corrected');
+      if (environment && eligible && !source.includes('retested') && argv[0] === 'test') {
+        if (options.root.endsWith('/alternate')) return { passed: true, exitCode: 0, log: '4 passed' };
+        return {
+          passed: false,
+          exitCode: 1,
+          error: '',
+          log: 'FAIL: test_folder (example.Suite)\nAssertionError: Error raised at top level: main.(unknown context at $abc).FileError.invalidPath(SECRET_PAYLOAD)\nRan 4 tests in 0.1s\nFAILED (failures=1)'
+        };
+      }
       if (improving && eligible && argv[0] === 'test') {
         const remaining = 3 - (source.match(/retested/g)?.length ?? 0);
         if (remaining > 0)
@@ -884,7 +896,12 @@ async function correctionMission(t, fault = '') {
         });
         if (req.run.failedCheck) {
           assert.match(req.prompt, /PEYTON_CONNECTOR_FIXTURES/);
-          if (fault !== 'failed-handshake') {
+          if (environment) {
+            assert.match(req.prompt, /FileError.invalidPath/);
+            assert.match(req.prompt, /outputSensitive.*true/);
+            assert.doesNotMatch(req.prompt, /SECRET_PAYLOAD/);
+            assert.equal(req.run.focusedRepair, true);
+          } else if (fault !== 'failed-handshake') {
             assert.match(req.prompt, /test_folder/);
             assert.match(req.prompt, /PEYTON_TEST_OUTPUT_DIR/);
             assert.doesNotMatch(req.prompt, /secret-path/);
@@ -990,8 +1007,12 @@ async function correctionMission(t, fault = '') {
           req.onEvent({ type: 'usage', usage: { input_tokens: req.run.tokenAllowance, output_tokens: 1 } });
           req.signal.throwIfAborted();
         }
-        if (fault !== 'noop') await writeFile(join(req.directory, 'lib.py'), 'parent + child + corrected');
-        if (fault === 'failed-legacy') {
+        if (fault !== 'noop')
+          await writeFile(
+            join(req.directory, 'lib.py'),
+            'parent + child + corrected' + (environment ? ' + realpath(folder)' : '')
+          );
+        if (fault === 'failed-legacy' || environment) {
           req.onEvent({ type: 'file_change', status: 'completed' });
           req.onEvent({ type: 'usage', usage: { input_tokens: 120000, output_tokens: 500 }, limitReached: true });
           req.signal.throwIfAborted();
@@ -1080,6 +1101,45 @@ async function correctionMission(t, fault = '') {
   const copy = app.store.get('local_settings', next.id);
   const attempt = app.store.get('local_settings', 'verification-repair:' + next.boundary.key);
   if (checkRepair) {
+    if (environment) {
+      // Model a pre-comparison editor that yielded with no draft.
+      const parent = structuredClone(attempt);
+      delete parent.failure.exception;
+      const sha = parent.checkpoint.sha;
+      const run = app.store.get('runs', parent.runId);
+      app.store.put('runs', { ...run, id: 'paused-editor', failedCheck: sha });
+      app.store.put('local_settings', { ...parent, id: parent.id + ':prior:' + parent.missionId + ':failed:' + sha });
+      const paused = {
+        ...parent,
+        stage: 'implementation',
+        failedCheck: sha,
+        checkpoint: undefined,
+        draft: undefined,
+        failure: undefined,
+        diagnosedFailure: parent.failure,
+        diagnosis: { source: parent.source },
+        runId: 'paused-editor',
+        resumedFrom: parent.runId,
+        steps: [{ sha, kind: 'checks' }],
+        failureHistory: [parent.failure]
+      };
+      for (const patch of [
+        { unsafe: true },
+        { interrupted: true },
+        { draft: { sha } },
+        { focusedRetry: 'already' },
+        { steps: [] }
+      ]) {
+        app.store.put('local_settings', { ...paused, ...patch });
+        assert.equal(row().status, 'held');
+      }
+      app.store.put('local_settings', paused);
+      assert.equal(row().correction?.resume?.stalledRun, paused.runId);
+      const again = Promise.withResolvers();
+      app.queue.kick = () => again.resolve();
+      start();
+      await again.promise;
+    }
     if (fault === 'failed-legacy') {
       assert.equal(calls.length, 1);
       assert.equal(attempt.failure.tests[0], 'test_folder');
@@ -1271,7 +1331,14 @@ async function correctionMission(t, fault = '') {
   if (fault && !['legacy', 'yield'].includes(fault)) assert.deepEqual(copy.preparation, next.preparation);
   return { ...f, attempt, copy, calls, result };
 }
-for (const fault of ['improving', 'failed-after-review', 'failed-twice', 'failed-legacy', 'failed-handshake'])
+for (const fault of [
+  'failed-environment',
+  'improving',
+  'failed-after-review',
+  'failed-twice',
+  'failed-legacy',
+  'failed-handshake'
+])
   test('local check repair · ' + fault, async t => {
     await correctionMission(t, fault);
   });

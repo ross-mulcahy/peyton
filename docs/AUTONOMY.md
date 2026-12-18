@@ -388,3 +388,11 @@ Local corrections can run before or after a single response to independent revie
 The service supplies the workspace through `PEYTON_TEST_ROOT` for one-shot and scoped launches. The app must authenticate the caller before trusting that input. Its working directory may be the retained bundle.
 
 For new connector corrections, the sandboxed native smoke test receives `PEYTON_CONNECTOR_FIXTURES`, a JSON array containing a one-shot execute frame and a scoped execute frame with a synthetic account binding. The fixture workspace is distinct from the process working directory. Exercise the production decoder and permission checks with synthetic inputs. Include a `connectorCompatibility` array in the smoke report with the request ID, a passing result and the app’s fixture hello frame for each mode. The host checks both replies with its normal decoder and fresh request IDs. Only the scoped hello includes the binding. The same check applies to the signed smoke and retained copy. These fixtures never open an authenticated session or authorize ticket acceptance.
+
+### Comparing local test environments
+
+When one named assertion fails in a counted suite during an offline L4 correction, Peyton can replay the configured test command on two fresh checkouts of the same Git checkpoint. The first uses temporary output. The second uses a separate disposable directory under the user's home. Both keep network access blocked. The test receives a temporary home and scratch space in each output directory.
+
+Peyton records the exception type or case when available, the observed path layout and the two outcomes. A passing comparison needs the same test count. A change in outcome points to an environmental difference. The original checks, independent review and signed retest still have to pass.
+
+For a focused repair Peyton selects screened excerpts around the exception and relevant path handling, limits tool output and reserves review capacity. The worker has at most 220,000 reported tokens within the remaining mission budget. A safe edit goes back to the host at the next usage update. If an earlier editor exhausted its allowance without saving a change, select the ticket with a fresh budget. Peyton checks the archived Git parent and requires new diagnostic evidence before dispatching a focused editor. A user stop or unsafe draft cannot trigger this recovery.
