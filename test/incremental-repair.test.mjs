@@ -230,7 +230,9 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
               if (!adaptive || calls.length !== 2)
                 await writeFile(
                   join(directory, 'test_step' + index + '.py'),
-                  'def test_example(): assert ' + index + ' >= 0\n'
+                  adaptive && calls.length === 3
+                    ? 'from shop import step\ndef test_example(): assert isinstance(step, int)\n'
+                    : 'def test_example(): assert ' + index + ' >= 0\n'
                 );
               if (!adaptive && index === 1) {
                 onEvent({ type: 'file_change', changes: [{ path: 'test_step1.py' }], status: 'completed' });
@@ -248,7 +250,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
                 throw Error('Run cancelled.');
               }
             }
-            if (run.allowEdits)
+            if (run.allowEdits && !(adaptive && calls.length === 3))
               await writeFile(
                 join(directory, 'shop.py'),
                 adaptive
@@ -278,23 +280,30 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         },
         verificationOptions: {
           commandImpl: async () =>
-            adaptive && calls.length === 1
+            adaptive && calls.length === 2
               ? {
                   passed: false,
                   exitCode: 1,
-                  log: 'FAIL: test_total (Totals)\nAssertionError: total\nRan 72 tests in 0.1s\nFAILED (failures=1)\n',
+                  log: 'ERROR: test_example (Totals)\n  File "/tmp/test_step0.py", line 1\nTypeError: wrong shape\nRan 72 tests in 0.1s\nFAILED (errors=1)\n',
                   error: 'Exited with code 1'
                 }
-              : {
-                  passed: true,
-                  exitCode: 0,
-                  log: adaptive
-                    ? 'Ran ' + (70 + calls.length) + ' tests in 0.1s'
-                    : steps
-                      ? 'Ran ' + calls.length + ' tests in 0.1s'
-                      : '1 passed',
-                  error: ''
-                }
+              : adaptive && calls.length === 1
+                ? {
+                    passed: false,
+                    exitCode: 1,
+                    log: 'FAIL: test_total (Totals)\nAssertionError: total\nRan 72 tests in 0.1s\nFAILED (failures=1)\n',
+                    error: 'Exited with code 1'
+                  }
+                : {
+                    passed: true,
+                    exitCode: 0,
+                    log: adaptive
+                      ? 'Ran ' + (70 + calls.length) + ' tests in 0.1s'
+                      : steps
+                        ? 'Ran ' + calls.length + ' tests in 0.1s'
+                        : '1 passed',
+                    error: ''
+                  }
         }
       });
       cleanup.defer(() => app.close());
@@ -394,9 +403,13 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         const workers = history.filter(r => r.unit);
         assert.equal(workers[1]?.tokenAllowance, 96000, trace);
         assert.equal(workers[1].unitBudget.borrowed, 63319);
+        assert.equal(workers[2]?.unitBudget?.failure.target, 'test-contract', trace);
+        assert.equal(workers[2].unitBudget.correctionSpent, 15319);
+        assert.match(calls[2].prompt, /runtime error surfaced inside a test/);
+        assert.match(calls[2].prompt, /test_total/);
         assert.deepEqual(
           workers.map(r => r.unit.index),
-          [0, 0, 1, 2, 3, 4, 5],
+          [0, 0, 0, 1, 2, 3, 4, 5],
           trace
         );
         assert.deepEqual(
@@ -405,7 +418,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
           trace
         );
         const review = history.find(r => r.type === 'review');
-        assert.equal(review?.reviewOf?.buildRunIds.length, 7, trace);
+        assert.equal(review?.reviewOf?.buildRunIds.length, 8, trace);
         assert.equal(review?.review?.verdict, 'approve', trace);
         assert.equal(missionTokens(mission(), history), 127319 + (calls.length - 1) * 15319);
         assert.equal(await readFile(join(root, 'shop.py'), 'utf8'), 'cart = False\npayment = False\n');
