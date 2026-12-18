@@ -699,7 +699,11 @@ for (const fault of ['coverage', 'source', 'stop', 'fixture', 'identity', 'tampe
     await signedMission(t, fault);
   });
 
-test('L4 scoped access requires separate consent, a selected online mission and a fresh account-bound receipt', async t => {
+test('L4 scoped access requires separate consent, a selected online mission and a fresh account-bound receipt', async t =>
+  scopedMission(t, false));
+test('L4 recovers one confirmed pre-dispatch failure with fresh consent and full account binding', async t =>
+  scopedMission(t, true));
+async function scopedMission(t, retry) {
   const { app, p, ticket, next, row, start } = await signedMission(t, '', true);
   assert.equal(next.boundary.status, 'passed');
   assert.equal(next.verificationRoute.kind, 'permission');
@@ -715,7 +719,7 @@ test('L4 scoped access requires separate consent, a selected online mission and 
   assert.match(markup(preview), /Review signed-in testing/);
   const consent = { enabled: true, approve: true, preview: preview.preview, version: preview.version };
   await assert.rejects(api('POST', path, { ...consent, approve: false }), /approve/);
-  const policy = await api('POST', path, consent);
+  let policy = await api('POST', path, consent);
   assert.match(markup(policy), /Revoke testing access/);
   assert.equal(policy.remaining, 3);
   assert.equal(row().testingVersion, policy.version);
@@ -733,6 +737,10 @@ test('L4 scoped access requires separate consent, a selected online mission and 
         child = Object.assign(new EventEmitter(), { stdio: [null, null, null, input, output] });
       const emit = frame => output.write(JSON.stringify(frame) + '\n');
       queueMicrotask(() => {
+        if (retry && launches === 1) {
+          child.emit('exit', 1);
+          return;
+        }
         emit({
           type: 'hello',
           protocol: 'peyton-app-check-v1',
@@ -765,28 +773,50 @@ test('L4 scoped access requires separate consent, a selected online mission and 
       return child;
     }
   };
-  const done = Promise.withResolvers();
-  app.queue.kick = () => done.resolve();
   const projects = createProjectsRoutes(app),
     endpoint = '/api/projects/' + p.id + '/autopilot';
-  await projects('POST', endpoint, {
-    action: 'start',
-    plan: (await projects('GET', endpoint, {})).plan,
-    selection: [{ ticketId: ticket.id, queueVersion: row().queueVersion }],
-    maxMinutes: 1,
-    maxTokens: 1000
-  });
-  await done.promise;
-  const result = app.autopilot.status(p.id);
-  assert.equal(result.status, 'finished', result.stopReason);
-  assert.equal(launches, 1);
+  const launch = async () => {
+    const done = Promise.withResolvers();
+    app.queue.kick = () => done.resolve();
+    await projects('POST', endpoint, {
+      action: 'start',
+      plan: (await projects('GET', endpoint, {})).plan,
+      selection: [{ ticketId: ticket.id, queueVersion: row().queueVersion }],
+      maxMinutes: 1,
+      maxTokens: 1000
+    });
+    await done.promise;
+    const result = app.autopilot.status(p.id);
+    assert.equal(result.status, 'finished', result.stopReason);
+    return result;
+  };
+  if (retry) {
+    await launch();
+    assert.equal(sent, 0);
+    assert.equal(row().status, 'held');
+    await api('POST', path, { enabled: false, version: policy.version });
+    const held = await api('GET', path);
+    assert.equal(held.attempted, 'launching');
+    assert.equal(held.canRetry, true);
+    assert.match(markup(held), /Review one fresh launch/);
+    const approval = { enabled: true, approve: true, preview: held.preview, version: held.version };
+    await assert.rejects(api('POST', path, approval), /approve/);
+    policy = await api('POST', path, { ...approval, retryLaunch: true });
+    assert.ok(policy.singleLaunch && policy.usable && policy.remaining === 1);
+    assert.throws(() => start(), /Local-only/);
+  }
+  const result = await launch();
+  assert.equal(launches, retry ? 2 : 1);
   assert.equal(sent, 1);
   assert.equal(result.checks[0].status, 'held');
   assert.match(row().reason, /passed the signed-in attachment check/);
   assert.equal(row().status, 'held');
   assert.equal(app.store.get('local_settings', 'app-check:g').operationId, 'prior');
-  assert.equal((await api('POST', path, { enabled: false, version: policy.version })).enabled, false);
-});
+  const revoked = await api('POST', path, { enabled: false, version: policy.version });
+  assert.equal(revoked.enabled, false);
+  assert.equal(revoked.attempted, 'passed');
+  assert.equal(revoked.canRetry, false);
+}
 
 function fixtureReplies(env, build) {
   const frames = JSON.parse(env.PEYTON_CONNECTOR_FIXTURES);

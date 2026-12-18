@@ -333,6 +333,12 @@ The scoped connector starts with `--peyton-connector --scoped-testing`. Its live
 
 Peyton reserves a build before launching the connector and records the operation before sending it. A failed launch, interruption, account change or ambiguous result prevents automatic reuse. A new review or build requires fresh boundary evidence. The ticket stays open for review after a successful live receipt. No model budget, mailbox edits or ticket acceptance are granted.
 
+### Recovering a launch that stopped before dispatch
+
+When the app cannot establish the signed-in connection, first open the verified signed app normally and confirm that the intended account is connected. Older saved accounts can acquire their binding during ordinary startup. Revoke the previous testing permission on the ticket. If Peyton can prove that the last completed mission never sent the operation, choose **Review one fresh launch**. Approving it gives the same signed build one launch within ten minutes. Select that ticket alone in a signed-in L4 mission.
+
+Peyton keeps the original launch record and requires a fresh account-bound exchange. It checks the original operation again before dispatch. A prior dispatch, stopped mission, missing evidence, output file, consumed operation marker or second launch blocks recovery. The signed-in receipt still requires a separate acceptance decision.
+
 ### Correcting missing app checks
 
 An isolated L4 ticket is eligible when its approved signed candidate passed the attachment fixture and all host controls, but the app omitted one or more required refusal checks. A failed launch, stale copy, unavailable account, missing permission or interrupted check stays on hold.

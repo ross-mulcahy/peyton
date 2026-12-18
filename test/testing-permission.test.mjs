@@ -19,20 +19,23 @@ import {
 import { boundaryChecks, boundaryResult } from '../lib/connector-boundary.mjs';
 import { workspacePaths } from '../lib/ticket-workspace.mjs';
 
-function fixture() {
+import { mkdir, writeFile, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
+function fixture(path = '/mock/Reader') {
   const p = {
     id: 'p',
     workspace: 'personal',
-    path: '/mock/Reader',
+    path,
     autonomy: 'L4',
     integration: true,
     isolation: 'ticket',
-    folderAccess: { mode: 'read-write', path: '/mock/Reader' },
+    folderAccess: { mode: 'read-write', path },
     testProfile: { enabled: true },
     signing: {
       approvedBy: 'owner',
       status: 'approved',
-      projectPath: '/mock/Reader',
+      projectPath: path,
       bundle: 'build/Peyton Mail.app',
       identitySha1: 'A'.repeat(40)
     }
@@ -192,4 +195,75 @@ test('signed app proof requires matching version and build, positive fixture, an
     { checks: report.checks.slice(0, -1) }
   ])
     assert.equal(boundaryResult({ ...report, ...change }, identity, scope).status, 'held');
+});
+
+test('fresh launch requires a finished unsent attempt, no output, no claim and identical evidence at dispatch', async ctx => {
+  const { dir } = await temporaryWorkspace(ctx, 'peyton-launch-');
+  const { app, store, p, t, first, approve, launch, send, inspect, build } = fixture(join(dir, 'Reader'));
+  const output = join(t.workCopy.path, 'build', 'peyton-checks');
+  await mkdir(output, { recursive: true });
+  const { version } = approve(),
+    op = randomUUID(),
+    prior = launch(first, version, op);
+  setTestingPolicy(app, t.id, { enabled: false, version });
+  assert.equal(inspect(first).canRetry, false);
+  const mission = {
+    id: 'autopilot:' + p.id,
+    projectId: p.id,
+    level: 'L4',
+    testingVersion: version,
+    status: 'finished',
+    ticketIds: [t.id],
+    reconciliation: { ticketId: t.id },
+    checks: [{ ticketId: t.id, status: 'held' }],
+    report: { runs: 0 },
+    startedAt: prior.at,
+    finishedAt: prior.at
+  };
+  const put = v => store.put('local_settings', v);
+  for (const change of [
+    { status: 'stopped' },
+    { ownerStopped: true },
+    { testingVersion: 'changed' },
+    { offlineRecovery: true }
+  ]) {
+    put({ ...mission, ...change });
+    assert.equal(inspect(first).canRetry, false);
+  }
+  put(mission);
+  for (const change of [
+    { status: 'attempted' },
+    { status: 'passed' },
+    { account: 'present' },
+    { boundary: 'changed' },
+    { appHash: 'changed' }
+  ]) {
+    put({ ...prior, ...change });
+    assert.equal(inspect(first).canRetry, false);
+  }
+  put(prior);
+  const held = inspect(first);
+  assert.equal(held.canRetry, true);
+  const approval = { enabled: true, version: held.version, approve: true, retryLaunch: true, preview: held.preview };
+  const file = join(output, 'attachment-' + op + '.bin'),
+    claim = join(t.workCopy.path, '.peyton-consumed-' + op);
+  for (const path of [file, claim]) {
+    await writeFile(path, 'existing');
+    assert.throws(() => setTestingPolicy(app, t.id, approval));
+    await unlink(path);
+  }
+  assert.throws(() => setTestingPolicy(app, t.id, { ...approval, preview: 'stale' }));
+  const one = setTestingPolicy(app, t.id, approval);
+  assert.equal(inspect(build(2)).usable, false);
+  const copy = build(1);
+  assert.equal(testingPolicy(store, p, t, copy, Date.parse(one.expiresAt)).usable, false);
+  const fresh = randomUUID();
+  launch(copy, one.version, fresh);
+  assert.throws(() => launch(copy, one.version, randomUUID()));
+  assert.throws(() => send(copy, one.version, fresh, ''));
+  await writeFile(claim, 'consumed');
+  assert.throws(() => send(copy, one.version, fresh));
+  const off = setTestingPolicy(app, t.id, { enabled: false, version: one.version });
+  assert.equal(off.canRetry, false);
+  assert.equal(store.get('local_settings', prior.id).status, 'launching');
 });
