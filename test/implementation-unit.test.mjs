@@ -284,7 +284,7 @@ test('adaptive retries need fewer failures or compilation progress and preserve 
   assert.ok(allocate().stalled);
   assert.equal(unitRepairProgress(history, failed, mission), false);
   worker.unitBudget.failure.count = 2;
-  assert.equal(allocate().allowance, 96000);
+  assert.equal(allocate().allowance, 200000 - 127319);
   assert.ok(unitRepairProgress(history, failed, mission));
   assert.equal(unitRepairProgress(history, failed, { ...mission, status: 'stopped' }), false);
   assert.equal(measureUnit(worker, report(71), ['test_stock.py']), undefined);
@@ -294,7 +294,7 @@ test('adaptive retries need fewer failures or compilation progress and preserve 
   worker.unitBudget.failure = { kind: 'build', name: 'Compile', count: 1, observed: 0 };
   assert.equal(allocate().allowance, 0);
   failed.report.checks.unshift({ kind: 'build', name: 'Compile', passed: true });
-  assert.equal(allocate().allowance, 96000);
+  assert.equal(allocate().allowance, 200000 - 127319);
 });
 test('adaptive sharing releases a later step only for a verified advance', () => {
   const [worker] = failedAttempt();
@@ -303,4 +303,144 @@ test('adaptive sharing releases a later step only for a verified advance', () =>
   const next = nextUnit(mission, project, ticket, phase, history);
   assert.equal(unitAllowance(mission, history, ticket.id, next, 200000), 48000);
   assert.equal(unitAllowance(mission, [worker], ticket.id, next, 200000), 0);
+});
+
+test('distinct defects can replace each other once with a complete suite, preserving diagnosis across guidance', () => {
+  const [worker, failed] = failedAttempt();
+  const history = [worker, failed],
+    next = nextUnit(mission, project, ticket, phase, history);
+  const first = unitAllocation(mission, history, ticket.id, next, 272681);
+  const second = structuredClone(worker),
+    receipt = structuredClone(failed);
+  second.id = 'b2';
+  second.unit = next;
+  second.sourceCheckpoint.sha = 'b'.repeat(40);
+  second.usage = { inputTokens: 41000, outputTokens: 1000 };
+  second.unitBudget = first;
+  receipt.id = 'c2';
+  receipt.postBuild = {
+    buildRunId: second.id,
+    checkpoint: { runId: second.id, sha: second.sourceCheckpoint.sha, phaseId: phase.id }
+  };
+  const problem = receipt.report.checks[0].failure;
+  Object.assign(problem, {
+    total: 72,
+    tests: ['test_label'],
+    locations: ['test_display.py:4'],
+    errors: 1,
+    failures: 0,
+    exception: 'TypeError'
+  });
+  history.push(second, receipt);
+  const current = nextUnit(mission, project, ticket, phase, history);
+  const allocate = () => unitAllocation(mission, history, ticket.id, current, 230681);
+  const retry = allocate();
+  assert.deepEqual(retry.failure.cleared, ['test_total']);
+  assert.equal(retry.failure.target, 'test-contract');
+  assert.equal(retry.attempt, 2);
+  assert.equal(retry.correctionSpent, 42000);
+  assert.equal(retry.correctionCap, 200000);
+  assert.ok(unitRepairProgress(history, receipt, mission));
+  const legacy = structuredClone(first.failure);
+  delete legacy.tests;
+  second.unitBudget.failure = legacy;
+  assert.equal(allocate().failure.replacement, true);
+  history.push({
+    ...ref,
+    id: 'g',
+    type: 'guidance',
+    status: 'succeeded',
+    allowEdits: false,
+    fileAccess: { mode: 'read-only' },
+    usage: { inputTokens: 20000, outputTokens: 2000 }
+  });
+  assert.equal(allocate().remaining, 308681);
+  const paused = { ...phase, name: 'Build', checkFailures: 3 };
+  const job = {
+    id: 'q',
+    missionId: 'm',
+    waitingOn: 'owner',
+    activeRunId: receipt.id,
+    reason: "Peyton's checks failed 3 times after Build. Inspect the saved check output before resuming."
+  };
+  const prior = { ...mission, scope: outcomeScope(project), status: 'stopped' };
+  const resume = patch =>
+    heldUnitRepair(
+      history,
+      { ...job, ...patch },
+      { ...ticket, condition: 'checks_failed', status: 'ready' },
+      paused,
+      project,
+      prior
+    );
+  assert.equal(resume({}).verificationId, receipt.id);
+  assert.equal(resume({ activeRunId: 'other' }), undefined);
+  assert.equal(resume({ manualPause: true }), undefined);
+  history.at(-1).allowEdits = true;
+  assert.equal(resume({}), undefined);
+  history.pop();
+  for (const patch of [
+    { total: 71 },
+    { tests: ['test_total'] },
+    { tests: [] },
+    { tests: ['test_other', 'test_label'] }
+  ]) {
+    const saved = { ...problem };
+    Object.assign(problem, patch);
+    assert.equal(allocate().allowance, 0);
+    Object.assign(problem, saved);
+  }
+  second.unitBudget.failure = { ...legacy, tests: ['test_total'], cleared: ['test_label'] };
+  assert.equal(allocate().allowance, 0);
+});
+test('a cumulative correction balance limits every attempt and never replenishes on a new failure', () => {
+  const [worker, failed] = failedAttempt();
+  const current = nextUnit(mission, project, ticket, phase, [worker, failed]);
+  const earlier = {
+    ...worker,
+    id: 'earlier',
+    unitBudget: { failure: {} },
+    usage: { inputTokens: 160000, outputTokens: 0 }
+  };
+  const history = [earlier, worker, failed];
+  const allocate = () => unitAllocation(mission, history, ticket.id, { ...current, total: 1 }, 400000);
+  assert.equal(allocate().allowance, 40000);
+  earlier.usage.inputTokens = 169000;
+  assert.equal(allocate().allowance, 0);
+  earlier.usage.inputTokens = 100;
+  history.unshift({ ...earlier, id: 'prior1' }, { ...earlier, id: 'prior2' });
+  assert.equal(allocate().allowance, 0);
+});
+
+test('automatic guidance respects expiry, manual stop, replacement and the review reserve', async () => {
+  const { guidanceBudget } = await import('../lib/mission-budget.mjs');
+  const start = Date.now(),
+    state = {
+      ...mission,
+      limits: { ...mission.limits, maxMinutes: 20 },
+      status: 'stopped',
+      startedAt: new Date(start).toISOString()
+    };
+  const reserve = (patch = {}, used = 0, elapsed = 0) =>
+    guidanceBudget(
+      { ...state, ...patch },
+      [{ ticketId: ticket.id, startedAt: state.startedAt, usage: { inputTokens: used, outputTokens: 0 } }],
+      ticket.id,
+      'm',
+      start + elapsed
+    );
+  assert.equal(reserve({}, 370000).allowance, 30000);
+  assert.equal(reserve({}, 200000, 1199000).ms, 1000);
+  assert.throws(() => reserve({}, 390000));
+  assert.throws(() => reserve({ ownerStopped: true }));
+  assert.throws(() => reserve({ runId: 'different' }));
+  assert.throws(() => reserve({}, 0, 1200000));
+});
+test('a test correction must preserve the identity and assertions of the earlier regression', async () => {
+  const { preservesRegression } = await import('../lib/checkpoint-review.mjs');
+  const before = 'def test_total(): self.assertEqual(value["total"], 7)';
+  const proof = { tests: ['test_total'] };
+  assert.ok(preservesRegression(before, 'def test_total(): self.assertEqual(value, 7)', proof));
+  assert.equal(preservesRegression(before, 'def test_total(): pass', proof), false);
+  assert.equal(preservesRegression(before, 'def test_other(): self.assertEqual(value, 7)', proof), false);
 });

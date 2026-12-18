@@ -153,7 +153,9 @@ async function fixture(t, { reply = () => guidance, deepseek = false } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-guidance-')));
   await writeFile(join(root, 'app.js'), 'export const value = 1;\n');
   const calls = [];
-  const worker = async ({ run, prompt, directory }) => {
+  const worker = async ({ run, prompt, directory, onEvent }) => {
+    if (run.missionId)
+      onEvent({ type: 'usage', usage: { input_tokens: 20000, cached_input_tokens: 18000, output_tokens: 1991 } });
     calls.push({ type: run.type, provider: run.provider, prompt, directory, allowEdits: run.allowEdits });
     if (run.type === 'guidance') return reply();
     throw new Error('Only guidance runs in this fixture.');
@@ -453,4 +455,48 @@ test('acceptance that expects an exact value nobody has observed is named, not t
     ''
   );
   assert.equal(guidanceMarkup({ ...ticket, status: 'done' }, { runs: [] }), '');
+});
+
+test('automatic guidance is charged to its stopped mission including cached input and stays subscription-only', async t => {
+  const f = await fixture(t, { deepseek: true });
+  const project = { ...f.project, autonomy: 'L4' },
+    startedAt = new Date().toISOString();
+  const store = f.app.store;
+  store.put('projects', project);
+  const key = 'autopilot:' + project.id;
+  store.put('local_settings', {
+    id: key,
+    projectId: project.id,
+    level: 'L4',
+    status: 'stopped',
+    offlineRecovery: true,
+    runId: 'local',
+    startedAt,
+    ticketIds: [f.ticket.id],
+    limits: { ticketTokens: 500000, maxTokens: 500000, maxMinutes: 20, localWorkers: true, subscriptionOnly: true },
+    report: { tokens: 58467 }
+  });
+  store.put('runs', {
+    id: 'worker',
+    type: 'execute',
+    projectId: project.id,
+    ticketId: f.ticket.id,
+    revision: f.ticket.revision,
+    missionId: 'local',
+    startedAt,
+    status: 'succeeded',
+    usage: { inputTokens: 57040, outputTokens: 1427 }
+  });
+  f.rejectTwice();
+  await f.until(() => f.get(f.ticket.id).guidance?.status === 'ready');
+  const run = store.get('runs', f.get(f.ticket.id).guidance.runId),
+    result = store.get('local_settings', key);
+  assert.equal(run.provider, 'codex');
+  assert.equal(run.missionId, 'local');
+  assert.equal(run.tokenAllowance, 48000);
+  assert.equal(result.status, 'stopped');
+  assert.equal(result.report.tokens, 80458);
+  assert.equal(result.report.guidanceTokens, 21991);
+  assert.equal(result.report.tickets[0].tokens, 80458);
+  assert.equal(result.report.usage.cached, 18000);
 });
