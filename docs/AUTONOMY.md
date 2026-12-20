@@ -457,6 +457,14 @@ Read-only guidance triggered by L4 work runs within the remaining mission deadli
 
 An explicit offline resume can pick up a step held for budget or exhausted check attempts with proven progress when the queue, plan, working copy, project settings and failure evidence still match. When the remaining budget cannot support the next worker, Peyton holds the draft. After the last step, an independent reviewer assesses the complete change against all acceptance items. Step counts describe local progress only.
 
+### Reconciling conflicting checks
+
+When a confirmed production fix exposes different failures, a single-ticket offline L4 mission can compare the current checkout with its Git parent. This comparison currently supports a specific, testable pattern in macOS system Python unittest suites. The earlier control must separate a residual equality from protected assertions. Two or more failing round trips must independently identify the same missing public record field. Peyton checks the original requirement, an existing literal assertion and the draft fixture. The supported projection is a single explicit list or tuple of field names. The supported fixture value is a short decimal string or integer. Ambiguous fields, sensitive names, unsupported expressions and changing coverage hold the draft.
+
+Peyton first restores the missing field on a disposable copy and runs the configured test command. If the sole remaining failure is the isolated equality and the records differ only in that field, Peyton can extend the original expected records with the independently supported literal. The comparison and actual operand stay intact. The corrected test must still fail at the protected assertions on the earlier faulty code. Only a passing candidate with the full observed test count can be applied. The run records each strategy and re-pins the file. Normal build, project checks and independent review remain mandatory.
+
+The comparison uses local time and no subscription model calls. The host checks cancellation and source identity before promotion and restores partial writes on a handled interruption. A new review of a changed checkpoint can fund a correction from remaining implementation funds. Peyton carries the blocking findings into that worker's assignment and guards against spending twice on the same review. Existing review retry limits, mission deadlines, owner stops and review reserves continue to apply.
+
 ### When a worker keeps reading
 
 Before each eligible step, Peyton supplies relevant source and test excerpts from the private checkpoint. A changed test can be present in that checkpoint even if the project's own Git index omitted it. Only configured source paths and paths in the verified draft are eligible. Matching check failures supply test identifiers and file locations. Earlier shell output and commands are never replayed. The run record stores locations and content hashes for the excerpts.
