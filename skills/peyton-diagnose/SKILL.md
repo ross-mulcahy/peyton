@@ -10,3 +10,5 @@ Form a testable cause and reproduce it within current project access, using new 
 Keep earlier failed runs and evidence as they are. State what the reproduction proves and what remains unverified. Stay within scope, the current provider and every approval or live-confirmation gate.
 
 When the same test reaches a later assertion, identify the previous passing boundary and the first newly failing operation. Compare setup, write and read arguments with a working caller. A broken fixture can hide a second implementation defect. Keep all assertions and verify the real path after any isolated experiment.
+
+When the host confirms a production regression and freezes coverage, leave the frozen test unchanged. Use the traced application code to repair the defect. Keep failures that persist in the control separate from failures that disappear. In a patch-only assignment, report the edit and leave execution to the host.
