@@ -12,3 +12,5 @@ Keep earlier failed runs and evidence as they are. State what the reproduction p
 When the same test reaches a later assertion, identify the previous passing boundary and the first newly failing operation. Compare setup, write and read arguments with a working caller. A broken fixture can hide a second implementation defect. Keep all assertions and verify the real path after any isolated experiment.
 
 When the host confirms a production regression and freezes coverage, leave the frozen test unchanged. Use the traced application code to repair the defect. Keep failures that persist in the control separate from failures that disappear. In a patch-only assignment, report the edit and leave execution to the host.
+
+When a repair triggers different failures, compare their assertions to the original requirement and previously passing behavior. Separate newly exposed failures from the defect that was fixed. A controlled expectation correction belongs to Peyton's host. Preserve protected assertions and report any unresolved contradiction. Use only the latest verified checkpoint for current failure claims.
