@@ -33,6 +33,7 @@ For each delivered update that changes runtime source (`server.mjs`, `lib/`, `pu
 - When delivering through the native app, rebuild the bundle for every runtime update, not only Swift changes: the running packaged service reads its bundled copy, not the source checkout. Verify both the live `/api/build` and the app's `CFBundleShortVersionString`/`CFBundleVersion` match the delivered release.
 - Keep all workspace databases, credentials, backups and artifacts outside `.app`/ZIP bundles. Preserve the existing configured data folder; never initialize an empty replacement when an expected database is missing.
 - Verify bundled runtime integrity, `codesign --verify --deep --strict`, and native smoke tests against an isolated fixture before switching the real app. Back up the real workspace before a desktop transition and compare persisted history afterward.
+- Keep only the five newest full workspace backups (`.cache/install-*-<build>/workspace-backup`). After the new release is verified, every install script must call `pruneInstallBackups()` from `.cache/prune-install-backups.mjs`; recreate that helper if it is missing. Never prune before verification. Delete any other full workspace copy made for a trial or test (for example `.cache/<task>/backup-<timestamp>`) once that work is verified.
 - Check the current service is idle before stopping it. Do not start a second writer or kill a service with mismatched workspace identity. Keep browser/CLI launch compatibility.
 
 ## Local Git and prompt changes
