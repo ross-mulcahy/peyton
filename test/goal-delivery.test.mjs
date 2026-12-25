@@ -59,6 +59,7 @@ async function fixture(t, options = {}) {
               phases: ['Build']
             }))
           };
+        if (run.type === 'review') options.onReview?.(prompt);
         if (run.type === 'review')
           return {
             summary: 'Matches product',
@@ -265,6 +266,19 @@ test('Home keeps delivery feedback separate from intermediate ticket approval', 
   assert.match(view, /Give feedback/);
   assert.match(view, /Show in Finder/);
   assert.doesNotMatch(view, /Review deliverables|<script>|<sample>/);
+  assert.doesNotMatch(view, /Preview app/);
+  const web = { ...project, goalWeb: true };
+  const delivery = { files: 3, tests: { count: 5 }, path: '/Build', viewports: ['desktop', 'mobile'] };
+  const preview = String(ui.view([{ project: web, mission: { delivery } }], []));
+  assert.match(preview, /Preview app/);
+  assert.match(preview, /Preview data is temporary/);
+  const working = String(
+    ui.view([{ project: web, mission: { status: 'running' }, active: { parallel: { status: 'running' } } }], [])
+  );
+  assert.match(working, /Two programmers/);
+  assert.doesNotMatch(working, /Preview app/);
+  await ui.handle('goal-preview', 'p');
+  assert.deepEqual(sent, { path: '/api/goals/p/preview', input: { workspace: 'personal' } });
   await ui.handle('goal-build', 'p');
   assert.match(dialog, /What should change/);
   await ui.submit(
@@ -418,11 +432,19 @@ test(
     const f = await fixture(t, {
       native: true,
       titles: ['Web app'],
+      onReview: prompt => {
+        assert.match(prompt, /desktop 1280×800 passed 3 browser steps/);
+        assert.match(prompt, /mobile 390×844 passed 3 browser steps/);
+        assert.match(prompt, /column headers observed at step\(s\) 3/);
+        assert.match(prompt, /mobile .*words split across lines 1/);
+        assert.match(prompt, /desktop .*?words split across lines 0/);
+        assert.doesNotMatch(prompt.split("PEYTON'S OWN CHECKS:").at(-1).split('THE CHANGE')[0], /PrivateExample/);
+      },
       files: async (ticket, dir) => {
         await mkdir(join(dir, 'web'), { recursive: true });
         return {
           'web/index.html':
-            '<!doctype html><button data-testid="go" onclick="localStorage.setItem(&quot;n&quot;,2);this.textContent=2">Show</button><script>document.querySelector("button").textContent=localStorage.getItem("n")||"Show";</script>',
+            '<!doctype html><style>@media(max-width:500px){table{width:30px;table-layout:fixed;overflow-wrap:anywhere;}}</style><table><thead><tr><th>PrivateExample</th></tr></thead></table><button data-testid="go"  onclick="localStorage.setItem(&quot;n&quot;,2);this.textContent=2">Show</button><script>document.querySelector("button").textContent=localStorage.getItem("n")||"Show";</script>',
           'app.test.js':
             "require('node:test')('entry',()=>require('node:assert').match(require('node:fs').readFileSync('web/index.html','utf8'),/Show/));",
           'README.md': 'Open web/index.html',
