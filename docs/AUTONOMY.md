@@ -5,6 +5,12 @@ reviewed release merges and draft cleanup. Final product acceptance and new
 external access remain owner decisions. Host experiments and ticket stacking
 remain excluded. Lifting the feature freeze is not acceptance of unverified work.
 
+## Local goal builds
+
+Home can delegate planning through delivery for a new, self-contained product. A host-created planning run binds the budget and customer brief to one project. Its ordered tickets form a single chain so the final working copy contains every verified change. Independent projects retain their own policies. Standard scoping still creates drafts for review.
+
+A successful process exit alone cannot release work. The verified revision must have matching source, checks and review, including evidence for every criterion. A clean final check and a fresh copy of the exact tracked files produce the delivery. Payment, deployment, external permissions and customer acceptance remain separate. The [user guide](USER_GUIDE.md) covers limits and feedback.
+
 ## Operating target
 
 Give Peyton a project outcome, constraints, authorized resources/actions and a
@@ -456,6 +462,14 @@ The repair can use up to 60% of the original implementation budget in one attemp
 Read-only guidance triggered by L4 work runs within the remaining mission deadline and budget. It can use up to 48,000 tokens while preserving review funds. The report includes actual guidance usage even when diagnosis finishes after the queue stops. A manual stop or expiry prevents automatic diagnosis.
 
 An explicit offline resume can pick up a step held for budget or exhausted check attempts with proven progress when the queue, plan, working copy, project settings and failure evidence still match. When the remaining budget cannot support the next worker, Peyton holds the draft. After the last step, an independent reviewer assesses the complete change against all acceptance items. Step counts describe local progress only.
+
+### Reconciling conflicting checks
+
+When a confirmed production fix exposes different failures, a single-ticket offline L4 mission can compare the current checkout with its Git parent. This comparison currently supports a specific, testable pattern in macOS system Python unittest suites. The earlier control must separate a residual equality from protected assertions. Two or more failing round trips must independently identify the same missing public record field. Peyton checks the original requirement, an existing literal assertion and the draft fixture. The supported projection is a single explicit list or tuple of field names. The supported fixture value is a short decimal string or integer. Ambiguous fields, sensitive names, unsupported expressions and changing coverage hold the draft.
+
+Peyton first restores the missing field on a disposable copy and runs the configured test command. If the sole remaining failure is the isolated equality and the records differ only in that field, Peyton can extend the original expected records with the independently supported literal. The comparison and actual operand stay intact. The corrected test must still fail at the protected assertions on the earlier faulty code. Only a passing candidate with the full observed test count can be applied. The run records each strategy and re-pins the file. Normal build, project checks and independent review remain mandatory.
+
+The comparison uses local time and no subscription model calls. The host checks cancellation and source identity before promotion and restores partial writes on a handled interruption. A new review of a changed checkpoint can fund a correction from remaining implementation funds. Peyton carries the blocking findings into that worker's assignment and guards against spending twice on the same review. Existing review retry limits, mission deadlines, owner stops and review reserves continue to apply.
 
 ### When a worker keeps reading
 

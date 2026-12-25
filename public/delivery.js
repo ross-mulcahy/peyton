@@ -12,8 +12,8 @@ export function delivery(data, workspace, since, projectId = '') {
   const runs = data.runs.filter(r => scope.has(r.projectId) && !r.deletedAt && (!r.ticketId || byId.has(r.ticketId)));
   const scoped = { ...data, tickets, projects, runs };
   const todo = todoList(scoped, { workspace });
-  const reviews = tickets.filter(t => t.status === 'review');
-  const decisions = todo.filter(row => isDecision(row.kind));
+  const reviews = tickets.filter(t => !t.goalRunId && t.status === 'review');
+  const decisions = todo.filter(row => !row.ticket.goalRunId && isDecision(row.kind));
   const events = [];
   for (const ticket of tickets)
     for (const review of ticket.reviews ?? []) {
