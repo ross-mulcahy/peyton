@@ -20,6 +20,12 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-07** A completed goal turn with only disputed command claims can use its single output correction for a fresh test report. Retain the rejected evidence. Require a matching successful suite invocation from the new turn, count both turns and still perform the full host checks and independent review. Missing, stale or contradictory evidence stops progression.
 
+**GD-08** Allow two concurrent subscription programmers on the first attempt of an eligible goal ticket. The plan must bind a self-contained assignment to a shared interface and one to three new files. Only one programmer can edit the working copy. A second programmer returns proposed source without tools in a separate session. Reserve its allowance from the shared budget, wait for both workers to finish, count both calls and stop both on cancellation. Hold missing usage. Reject unsafe paths, undeclared output and overwrites. Permit one serial correction when integration fails safely. Check the combined product in a fresh copy and obtain independent review before advancing.
+
+**GD-09** Home offers a ten-minute offline Chrome preview of verified static web deliveries. Validate the Space, delivery and final verification receipts, recheck the tracked source fingerprint and serve a frozen snapshot of supported web assets. Preview data is temporary. Keep the delivery unchanged.
+
+**GD-10** Include the checked desktop and mobile dimensions, successful journey step counts and bounded layout observations in the verification summary used by independent review. Sample visible column headers and page overflow at supported assertions. Keep page text out of these measurements. Missing or partial samples cannot substitute for a passing check or a review.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

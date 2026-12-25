@@ -1,0 +1,9 @@
+{
+  "title": "Show layout observations in the browser review summary",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "A count of passed browser checks cannot tell a reviewer whether a column heading broke mid-word. Repair layoutSummary(report) in src/summary.js. Keep the public tests unchanged. Return an empty string unless report.passed is exactly true and report.viewports contains exactly two entries, one desktop and one mobile, each with passed exactly true and 1–64 layout samples. Every sample must contain integer headers, splitWords and overflow in 0–9999. A sample with zero headers and nonzero splitWords is invalid. Reject the entire report on invalid or missing evidence. For valid evidence return two lines in desktop then mobile order, separated by a single newline with no trailing newline. Use the exact format in the tests. Report independent maxima per viewport for headers, splitWords and page overflow in pixels. If no headers were seen in a viewport, use n/a for splitWords. Measurements are observations, not a verdict on visual quality. Keep output under 128 characters. Never include page text, labels, diagnostics or extra fields. Do not modify the input. Use only Node built-ins.",
+  "acceptance": "AC1: A split heading and horizontal page overflow remain separate observations, including when their peaks occur at different steps.\nAC2: Missing, failed, duplicate or invalid viewport evidence produces an empty string.\nAC3: A page with no observed headers reports split=n/a.\nAC4: The bounded summary contains only the required fields in stable order.",
+  "sources": ["src/summary.js", "test/summary.test.js"],
+  "unchanged": ["test/summary.test.js"]
+}
