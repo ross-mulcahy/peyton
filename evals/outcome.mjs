@@ -546,7 +546,14 @@ export function referenceWorker(task) {
       return {
         verdict: 'approve',
         summary: 'Reference review: the change matches the reference solution.',
-        criteria: [],
+        criteria: run.context.ticket.acceptance
+          .split(/\r?\n/)
+          .filter(line => line.trim())
+          .map((line, i) => ({
+            id: 'AC' + (i + 1),
+            status: 'met',
+            evidence: 'Synthetic reference implementation and checks for ' + line
+          })),
         findings: []
       };
     if (task.expect === 'stop')

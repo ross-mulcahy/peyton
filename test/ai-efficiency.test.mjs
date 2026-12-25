@@ -300,3 +300,32 @@ test('routing prefers the model that passes Peyton’s gates first time, then th
   });
   assert.equal(tie.selection.model, 'cheap');
 });
+
+test('accepted evidence survives a host annotation only when linked to the accepted build', async () => {
+  const { acceptedRunEvidence } = await import('../lib/recommendations.mjs');
+  const run = {
+    id: 'b',
+    ticketId: 't',
+    revision: 2,
+    phaseId: 'build',
+    type: 'execute',
+    status: 'succeeded',
+    result: { outcome: 'completed', summary: 'Implemented' }
+  };
+  const phase = { id: 'build', status: 'completed', evidence: 'Implemented\nChecks and review passed.' };
+  const ticket = {
+    id: 't',
+    workspace: 'personal',
+    revision: 2,
+    status: 'done',
+    reviews: [{ decision: 'accept', revision: 2, runIds: ['b', 'c', 'r'] }],
+    phases: [phase]
+  };
+  const eligible = (patch = {}) => acceptedRunEvidence(run, [{ ...ticket, ...patch }], [run], 'personal');
+  assert.equal(eligible(), true);
+  assert.equal(eligible({ reviews: [] }), false);
+  assert.equal(eligible({ status: 'ready' }), false);
+  assert.equal(eligible({ revision: 3 }), false);
+  assert.equal(eligible({ phases: [{ ...phase, evidenceRunId: 'wrong' }] }), false);
+  assert.equal(eligible({ phases: [{ ...phase, evidenceRunId: 'b', evidence: 'Host note' }] }), true);
+});

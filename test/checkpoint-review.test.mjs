@@ -103,7 +103,7 @@ test('only a budget interruption in the same isolated copy can stage the checkpo
     ticketId: 'a',
     revision: 1,
     status: 'succeeded',
-    report: { passed: true },
+    report: { passed: true, checks: [{ kind: 'test', passed: true, tests: { status: 'observed', count: 1 } }] },
     postBuild: { buildRunId: run.id, checkpoint: cp }
   };
   const r = {
@@ -111,7 +111,7 @@ test('only a budget interruption in the same isolated copy can stage the checkpo
     id: 'r',
     type: 'review',
     reviewOf: { checkpoint: cp, buildRunIds: [run.id] },
-    review: { verdict: 'approve' }
+    review: { verdict: 'approve', criteria: [{ id: 'AC1', status: 'met', evidence: 'app.js:1' }] }
   };
   assert.equal(verificationStamp(ticket, [run, v, r]).checkpoint, cp.sha);
   for (const list of [

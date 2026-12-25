@@ -274,3 +274,19 @@ test('an archive failure retains the committed receipt and retries without dupli
   assert.equal(retried.errors.length, 0);
   assert.equal(f.store.all('captures').length, 1);
 });
+
+test('a successful inbox scan does not erase an outstanding scheduled backup failure', async t => {
+  const f = await fixture(t);
+  await f.configure({ backupsEnabled: true });
+  const save = f.backups.save;
+  f.backups.save = async () => {
+    throw new Error('test disk failure');
+  };
+  await f.cloud.tick();
+  assert.match(f.cloud.status().error, /Automatic backup failed/);
+  await f.cloud.scan();
+  assert.match(f.cloud.status().error, /Automatic backup failed/);
+  f.backups.save = save;
+  await f.cloud.backupNow();
+  assert.equal(f.cloud.status().error, '');
+});

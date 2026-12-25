@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, stat, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rename, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createStore, id, now } from '../lib/store.mjs';
 import { createConnections } from '../lib/connections.mjs';
 import { createBackups, validateBackup } from '../lib/backups.mjs';
+import { prepareRestore, commitRestore } from '../lib/restore-journal.mjs';
 import { createApp } from '../server.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -288,4 +289,116 @@ test('settings and backup HTTP routes protect secrets, require restore confirmat
   for (let i = 0; i < 100 && app.store.get('runs', activeRun.id).status === 'running'; i++)
     await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal((await request('/api/backups/restore', { token: preview.data.token, confirm: true })).status, 200);
+});
+
+test('v2 preserves project chat, compact evidence and full event history, deduplicating only artifact content', async t => {
+  const { store, backups, directory, run, project } = await fixture(t);
+  const events = Array.from({ length: 220 }, (_, i) => ({ type: 'agent_message', text: 'chat ' + i }));
+  events.push({ type: 'file_change', changes: [{ path: 'example.txt' }] });
+  const chat = store.put('runs', { ...run, id: id(), type: 'chat', ticketId: null, phaseId: null, events });
+  await mkdir(join(directory, 'runs', chat.id));
+  const output = join(directory, 'runs', chat.id, 'result.json');
+  await writeFile(output, JSON.stringify(result));
+  store.put('runs', {
+    id: id(),
+    projectId: project.id,
+    ticketId: run.ticketId,
+    type: 'verification',
+    provider: 'local',
+    status: 'succeeded',
+    evidenceReconciliation: {},
+    report: { passed: true, checks: [] }
+  });
+  const meta = await backups.save();
+  assert.equal((await backups.inspect()).bytes, meta.bytes);
+  const backup = JSON.parse(await backups.read(meta.id));
+  assert.equal(backup.version, 2);
+  assert.equal(backup.files.length, 2);
+  assert.equal(backup.files[1].content, undefined);
+  assert.equal(backup.files[0].sha256, backup.files[1].sha256);
+  const invalid = structuredClone(backup);
+  invalid.files[1].sha256 = digest('absent');
+  assert.throws(() => validateBackup(rehash(invalid)), /missing/);
+  const crossed = structuredClone(backup);
+  crossed.data.runs.find(r => r.id === chat.id).ticketId = backup.data.tickets.find(t => t.projectId !== project.id).id;
+  assert.throws(() => validateBackup(rehash(crossed)), /invalid project or ticket/);
+  const old = structuredClone(backup);
+  old.version = 1;
+  assert.throws(() => validateBackup(old), /missing/);
+  old.files[1].content = old.files[0].content;
+  validateBackup(rehash(old));
+  await writeFile(output, 'replaced');
+  await backups.restore(backups.preview(backup).token);
+  assert.deepEqual(store.runEvents(chat.id, { limit: -1 }), events);
+  assert.equal(await readFile(output, 'utf8'), JSON.stringify(result));
+  assert.equal(store.get('runs', chat.id).ticketId, null);
+});
+
+test('restore disarms pending guidance, missions, active working copies and decision reviews', async t => {
+  const { store, backups, ticket, project, run } = await fixture(t);
+  const key = 'autopilot:' + project.id;
+  store.put('local_settings', { id: key, status: 'running' });
+  store.put('runs', { ...run, goal: { maxMinutes: 10 } });
+  store.put('tickets', {
+    ...ticket,
+    goalRunId: run.id,
+    status: 'review',
+    workCopy: { status: 'active', path: '/untrusted' },
+    phases: ticket.phases.map(p => ({ ...p, status: 'completed' })),
+    guidance: { status: 'requested' },
+    decisionReviews: [{ id: id(), status: 'pending', version: 1 }]
+  });
+  const saved = await backups.save();
+  const { recoveryBackup } = await backups.restore(backups.preview(JSON.parse(await backups.read(saved.id))).token);
+  const current = store.get('tickets', ticket.id);
+  assert.equal(current.status, 'ready');
+  assert.equal(current.phases[0].status, 'pending');
+  assert.equal(current.guidance.status, 'interrupted');
+  assert.equal(current.decisionReviews[0].status, 'interrupted');
+  assert.equal(current.workCopy, undefined);
+  assert.equal(current.goalRunId, undefined);
+  assert.equal(store.get('runs', run.id).goal, undefined);
+  assert.throws(() => store.get('local_settings', key), /not found/);
+  assert.equal(
+    store.get('local_settings', 'archived-restore:' + recoveryBackup.id + ':' + key).original.status,
+    'running'
+  );
+});
+
+test('startup recovers the same generation of records and artifacts after interruption at each restore boundary', async t => {
+  for (const phase of ['prepared', 'moved', 'installed', 'committed'])
+    await t.test(phase, async t => {
+      const dir = await mkdtemp(join(tmpdir(), 'peyton-recovery-'));
+      const key = id();
+      const current = join(dir, 'runs');
+      const previous = join(dir, 'backups', key + '-previous-artifacts');
+      const next = join(dir, '.restore-' + key, 'runs');
+      let store = createStore(dir);
+      t.after(async () => {
+        store.close();
+        await rm(dir, { recursive: true, force: true });
+      });
+      await mkdir(join(dir, 'backups'), { recursive: true });
+      await mkdir(current, { recursive: true });
+      await mkdir(next, { recursive: true });
+      await writeFile(join(current, 'marker'), 'old');
+      await writeFile(join(next, 'marker'), 'new');
+      const set = value => store.put('projects', { id: 'example', value });
+      set('old');
+      assert.equal(prepareRestore(store.db, dir, key), true);
+      if (phase !== 'prepared') await rename(current, previous);
+      if (['installed', 'committed'].includes(phase)) await rename(next, current);
+      if (phase === 'committed')
+        store.atomic(() => {
+          set('new');
+          commitRestore(store.db);
+        });
+      const expected = phase === 'committed' ? 'new' : 'old';
+      for (let n = 0; n < 2; n++) {
+        store.close();
+        store = createStore(dir);
+        assert.equal(store.get('projects', 'example').value, expected);
+        assert.equal(await readFile(join(current, 'marker'), 'utf8'), expected);
+      }
+    });
 });

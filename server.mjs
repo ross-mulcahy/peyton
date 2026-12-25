@@ -41,6 +41,7 @@ export function createApp(
     connectionOptions,
     cloudOptions,
     verificationOptions = {},
+    goalRoot = undefined,
     recoveryGrants = [],
     benchmarkOptions = {},
     context7Options = {},
@@ -56,6 +57,7 @@ export function createApp(
    *   connectionOptions?: object,
    *   cloudOptions?: object,
    *   verificationOptions?: object,
+   *   goalRoot?: string,
    *   recoveryGrants?: object[],
    *   benchmarkOptions?: object,
    *   context7Options?: object,
@@ -102,7 +104,7 @@ export function createApp(
     requestContext
   });
   // One-click owner file grants never reach Peyton's own source or data.
-  Object.assign(app, { recoveryGrants });
+  Object.assign(app, { recoveryGrants, goalRoot });
   app.ownerFileOptions = { ...ownerFileOptions, protectedFolders: [root, dataDir] };
   const { active, backups, hasActive, notifyUpdate } = app;
   Object.assign(app, { sourceControl: createSourceControl(app) });

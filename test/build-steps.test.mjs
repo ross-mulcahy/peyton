@@ -132,9 +132,18 @@ test('preserve owner mappings and ambiguous lists, require complete evidence for
       status: 'succeeded',
       activityLedger: { files: ['stock.py'] },
       buildSteps: { ids },
+      claimCheck: { passed: true },
       result: { outcome: 'completed' }
     },
-    { type: 'verification', id: 'v', ticketId: 'a', revision: 2, status: 'succeeded', report: { passed: true } },
+    {
+      type: 'verification',
+      id: 'v',
+      ticketId: 'a',
+      revision: 2,
+      status: 'succeeded',
+      postBuild: { buildRunId: 'b' },
+      report: { passed: true, checks: [{ kind: 'test', passed: true, tests: { status: 'observed', count: 1 } }] }
+    },
     review
   ];
   assert.ok(verificationStamp(ticket, history));

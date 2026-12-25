@@ -142,7 +142,7 @@ async function fixture(
     connectionOptions: { env: {} },
     checkCodex: async () => ({ available: !builds || reviewerAvailable }),
     workers: { codex: build, deepseek: build },
-    verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: 'ok', error: '' }) }
+    verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: '1 passed', error: '' }) }
   });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   t.after(async () => {
@@ -287,7 +287,7 @@ test('turning review off completes Build after the checks alone', async t => {
   );
 });
 
-test('a blocker that names no requirement is a follow-up and does not block', () => {
+test('unscoped findings are follow-ups but a conflicting reviewer verdict cannot authorize approval', () => {
   const review = validateReview({
     verdict: 'changes_requested',
     summary: 'Rare inputs are not handled.',
@@ -297,11 +297,12 @@ test('a blocker that names no requirement is a follow-up and does not block', ()
       { severity: 'major', breaks: '  ', file: 'cli.js', line: 9, issue: 'NaN prints null.', fix: 'Reject it.' }
     ]
   });
-  assert.equal(review.verdict, 'approve');
+  assert.equal(review.verdict, 'incomplete');
   assert.equal(review.reviewerVerdict, 'changes_requested');
   assert.equal(review.followUps, 2);
   const tied = validateReview({
     ...review,
+    verdict: review.reviewerVerdict,
     findings: [
       { severity: 'major', breaks: 'AC2', file: 'cli.js', line: 3, issue: 'Flag ignored last.', fix: 'Scan all args.' }
     ]

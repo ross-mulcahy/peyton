@@ -76,9 +76,31 @@ test('trouble signals count this revision only and name checks passing while the
     status: 'succeeded',
     phaseId: 'b',
     revision,
-    startedAt: id
+    startedAt: id,
+    ticketId: 't',
+    claimCheck: { passed: true },
+    result: { outcome: 'completed', evidence: { filesChanged: ['a.js'] } }
   });
-  const runs = [build('1', 1), build('2', 1), build('3', 2)];
+  const runs = [build('1', 1), build('2', 1), build('3', 2)].flatMap(r => {
+    const ref = { ticketId: 't', revision: r.revision, phaseId: 'b', status: 'succeeded' };
+    return [
+      r,
+      {
+        ...ref,
+        id: r.id + '-check',
+        type: 'verification',
+        postBuild: { buildRunId: r.id },
+        report: { passed: true, checks: [{ kind: 'test', passed: true, tests: { status: 'observed', count: 1 } }] }
+      },
+      {
+        ...ref,
+        id: r.id + '-review',
+        type: 'review',
+        reviewOf: { buildRunIds: [r.id] },
+        review: { verdict: 'approve', criteria: [{ id: 'AC1', status: 'met', evidence: 'Passed test.' }] }
+      }
+    ];
+  });
   const ticket = {
     id: 't',
     status: 'ready',

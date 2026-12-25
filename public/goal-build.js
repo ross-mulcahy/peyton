@@ -1,0 +1,79 @@
+import { html } from './html.js';
+
+export function createGoalBuild({ state, api, refresh, notify, openDialog, modal }) {
+  function view(progress, runs) {
+    const builds = progress.filter(row => row.project.goalProject).toReversed();
+    const available = state.data.goalAvailable?.[state.workspace] !== false;
+    return html`<section class="panel"><div class="toolbar"><h2>Build from a goal</h2><button class="button primary" type="button" data-action="goal-build" ${!available && 'disabled'}>Build from goal</button></div>
+  <p>${available ? 'Describe the result. Peyton plans the tickets, builds and tests each change, then delivers a local copy for feedback.' : 'Goal builds need a subscription worker and independent review enabled in this Space.'}</p>
+  ${builds.map(({ project, mission, total, verified, active }) => {
+    const plan = runs.find(r => r.projectId === project.id && r.goal);
+    const delivery = mission?.delivery;
+    const planning = plan?.status === 'running';
+    const building = mission?.status === 'running';
+    const status = delivery
+      ? 'Delivered'
+      : planning
+        ? 'Planning'
+        : building
+          ? mission.packaging
+            ? 'Checking final build'
+            : state.data.queueSettings?.paused
+              ? 'Paused'
+              : 'Building'
+          : 'Stopped';
+    return html`<article class="home-row"><div><p class="hint">${status}${total > 0 && html` · ${verified} of ${total} tickets verified`}</p><h3>${project.name}</h3>
+   ${total > 0 && html`<progress aria-label="Tickets verified" max="${total}" value="${verified}"></progress>`}
+   ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy. Start with README.md.</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? active?.phaseName || 'Working through the plan' : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
+   <details><summary>Goal and progress</summary><p class="prewrap">${project.brief}</p><ol>${(
+     plan?.importedTicketIds ?? []
+   ).map(id => {
+     const t = state.data.tickets.find(t => t.id === id);
+     return t && html`<li>${t.title} · ${t.verified ? 'Verified' : t.status}</li>`;
+   })}</ol></details></div>
+   <div class="actions">${delivery && html`<button type="button" class="button" data-action="goal-reveal" data-id="${project.id}">Show in Finder</button><button type="button" class="button primary" data-action="goal-build" data-id="${project.id}" ${!available && 'disabled'}>Give feedback</button>`}${(planning || building) && html`<button type="button" class="button" data-action="goal-stop" data-id="${project.id}">Stop</button>`}</div></article>`;
+  })}</section>`;
+  }
+  async function handle(action, key) {
+    if (!['goal-build', 'goal-stop', 'goal-reveal'].includes(action)) return false;
+    const previous =
+      key && state.data.projects.find(p => p.id === key && p.workspace === state.workspace && p.goalProject);
+    if (key && !previous) throw Error('Refresh the current Space.');
+    if (action === 'goal-build') {
+      openDialog(
+        action,
+        key || '',
+        previous ? 'Give feedback' : 'Build from goal',
+        String(html`<form id="goal-build-form">
+    <div class="field"><label for="customer-goal">${previous ? 'What should change in the next build?' : 'What should the finished product do?'}</label><textarea id="customer-goal" name="goal" rows="6" required maxlength="8000" autofocus></textarea></div>
+    <p class="hint">${previous ? 'Peyton starts from the delivered files and keeps the previous build.' : 'Peyton creates a new project under ~/Peyton Builds.'} Work starts immediately using your subscription. Local, self-contained products only. Peyton runs offline tests with Node. No paid API calls or deployment.</p>
+    <details><summary>Build limits</summary><div class="field"><label>Minutes<input name="maxMinutes" type="number" min="1" max="240" required value="240"></label><label>Tokens<input name="maxTokens" type="number" min="1000" max="30000000" required value="30000000"></label></div><p class="hint">A running model turn can exceed the remaining token budget.</p></details>
+    <div class="form-footer"><button class="button primary" type="submit">Start build</button></div></form>`),
+        previous?.name || 'Autonomous development'
+      );
+    } else if (action === 'goal-reveal') {
+      await api('/api/goals/' + key + '/reveal', { workspace: state.workspace });
+    } else {
+      const plan = state.data.runs.find(r => r.projectId === key && r.goal && r.status === 'running');
+      if (plan) await api('/api/runs/' + plan.id + '/cancel', {});
+      else await api('/api/projects/' + key + '/autopilot', { action: 'stop' });
+      await refresh();
+    }
+    return true;
+  }
+  async function submit(form, values, dialog) {
+    if (form.id !== 'goal-build-form') return false;
+    await api('/api/goals', {
+      workspace: state.workspace,
+      goal: values.goal,
+      previousProjectId: dialog.key || undefined,
+      maxMinutes: Number(values.maxMinutes),
+      maxTokens: Number(values.maxTokens)
+    });
+    if (state.dialog?.key === dialog.key && state.dialog.kind === dialog.kind) modal.close();
+    await refresh();
+    notify('Build request received. Follow progress on Home.');
+    return true;
+  }
+  return { view, handle, submit };
+}
