@@ -265,6 +265,19 @@ test('Home keeps delivery feedback separate from intermediate ticket approval', 
   assert.match(view, /Give feedback/);
   assert.match(view, /Show in Finder/);
   assert.doesNotMatch(view, /Review deliverables|<script>|<sample>/);
+  assert.doesNotMatch(view, /Preview app/);
+  const web = { ...project, goalWeb: true };
+  const delivery = { files: 3, tests: { count: 5 }, path: '/Build', viewports: ['desktop', 'mobile'] };
+  const preview = String(ui.view([{ project: web, mission: { delivery } }], []));
+  assert.match(preview, /Preview app/);
+  assert.match(preview, /Preview data is temporary/);
+  const working = String(
+    ui.view([{ project: web, mission: { status: 'running' }, active: { parallel: { status: 'running' } } }], [])
+  );
+  assert.match(working, /Two programmers/);
+  assert.doesNotMatch(working, /Preview app/);
+  await ui.handle('goal-preview', 'p');
+  assert.deepEqual(sent, { path: '/api/goals/p/preview', input: { workspace: 'personal' } });
   await ui.handle('goal-build', 'p');
   assert.match(dialog, /What should change/);
   await ui.submit(

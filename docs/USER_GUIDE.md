@@ -12,9 +12,13 @@ Use an idle, unpaused Space with an available subscription coding worker and ind
 
 Peyton plans up to 32 ordered tickets. Each ticket runs its tests in a fresh copy of the files that can ship. A drop in the passing test count triggers repair. A goal can include up to 5,000 tracked files and 64 MiB of tracked content. Keep changes small enough for a reviewer to read in full. Generated caches and installed dependencies stay outside the delivery.
 
+Peyton can assign two programmers to one ticket. For example, one can implement a pricing module and its tests while the other builds the checkout. The programmers share the budget. The second programmer returns up to three new files with a combined limit of 32,000 UTF-8 bytes. Peyton checks and reviews the integrated product. Existing files, tightly coupled work, repairs, risk probes and small remaining budgets can keep a ticket on one programmer. Related tickets still run in order.
+
 You can leave **Product checks** on automatic or choose an option before starting. Python goals use the Mac’s Python 3 and standard-library unittest. Static web apps use Node tests plus Chrome at desktop and mobile widths. Other products default to Node tests. For example, try “Build an offline web app for managing a reading list, with saved progress, a filter and a mobile layout.” Feedback keeps the original build’s test profile. The local toolchain must already be available. Live services, account provisioning, dependency downloads, payment and deployment are outside this workflow.
 
 After a restart, Peyton rechecks the saved plan, working copies and budget before continuing between tickets. The clock keeps running. It will hold work if it cannot establish where an interrupted edit, review or final export stopped. A manual stop stays stopped.
+
+For a delivered static web app, choose **Preview app** to try the checked build in a temporary offline Chrome session. It closes after ten minutes. Preview data disappears on close and downloads are disabled. Use sample data here.
 
 When **Delivered** appears, choose **Show in Finder** and open README.md for launch instructions. The files are in the Build folder under ~/Peyton Builds. **Give feedback** starts a separate build using the delivered files. Keep those files unchanged to preserve their verification record. Back up this folder separately from Peyton's workspace.
 
