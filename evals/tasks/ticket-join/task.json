@@ -1,0 +1,9 @@
+{
+  "title": "Count shared regression tests once when joining two tickets",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Repair joinTests(dependencies, receipts, inherited = 0) in src/join.js. The scheduler needs exactly two distinct dependency IDs in plan order. IDs are nonblank strings. Look up receipts by id, regardless of completion order. Each required ID must have exactly one receipt with passed strictly true and tests a positive safe integer. Both siblings must explicitly name the same parent. A null parent means both started from the initial inherited test count. A named parent must be distinct from both siblings and have its own passing receipt. Its test count already includes all earlier history. Ignore unrelated receipts. Each sibling must add at least one test above the common base. Return { dependencies, minimumTests } in plan order, counting the common base once plus the new tests from each sibling. Return null for missing or invalid evidence, invalid arrays, unsafe totals or an inherited count that is not a nonnegative safe integer. Do not mutate inputs. Keep the public tests unchanged and use only Node built-ins.",
+  "acceptance": "AC1: Reversed completion order preserves the planned dependency order.\nAC2: Shared parent or inherited tests contribute once to the combined regression floor.\nAC3: Invalid, failed, ambiguous or incomplete evidence prevents scheduling.",
+  "sources": ["src/join.js", "test/join.test.js"],
+  "unchanged": ["test/join.test.js"]
+}
