@@ -44,7 +44,12 @@ const check = {
   type: 'verification',
   status: 'succeeded',
   endedAt: '2026-03-01',
-  report: { passed: true, source: { sha256: 'src' }, targets: { sha256: 'bin' } }
+  report: {
+    passed: true,
+    checks: [{ kind: 'native-smoke', passed: true }],
+    source: { sha256: 'src' },
+    targets: { sha256: 'bin' }
+  }
 };
 const spec = { runId: 'v1', source: 'src', targets: 'bin' };
 const record = {
@@ -81,7 +86,7 @@ test('fresh evidence routes the original change to review without rewriting a re
     status: 'succeeded',
     id: 'r',
     reviewOf: { recovered: proof, buildRunIds: ['b'] },
-    review: { verdict: 'approve' }
+    review: { verdict: 'approve', criteria: [{ id: 'AC1', status: 'met', evidence: 'app.js:1' }] }
   };
   const history = [build, check, review];
   const verified = verificationStamp(ticket, history);

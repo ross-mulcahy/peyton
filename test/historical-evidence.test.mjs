@@ -179,7 +179,7 @@ async function fixture(t, manual = true) {
       findings: [],
       criteria: [
         { id: 'AC1', status: 'met', evidence: 'Tests' },
-        { id: 'AC2', status: 'unclear', evidence: 'Owner to confirm' }
+        { id: 'AC2', status: 'met', evidence: 'Earlier build confirmations are saved in the paired receipt.' }
       ]
     }
   });
@@ -267,7 +267,7 @@ for (const manual of [true, false])
       const updated = store.get('tickets', ticket.id);
       assert.equal(updated.status, 'review');
       assert.ok(verifiedForDependents(updated));
-      assert.equal(updated.completion.criteria.at(-1).state, 'unverified');
+      assert.equal(updated.completion.criteria.at(-1).state, 'met');
       assert.deepEqual(updated.completion.reconciliation.history.observation.builds, ['11', '12']);
       assert.equal(updated.completion.reconciliation.manualResume, manual);
       assert.equal(store.get('queue', job.id).status, 'completed');
@@ -285,6 +285,7 @@ test('stale, contradictory or incomplete historical evidence never clears an own
     ['runs', 'past', r => (r.report.source.sha256 = 'stale')],
     ['runs', 'check', r => (r.report.checks[0].identitySha1 = 'other')],
     ['runs', 'review', r => (r.review.criteria[0].status = 'unclear')],
+    ['runs', 'review', r => (r.review.criteria[1].status = 'unclear')],
     ['runs', 'review', r => (r.review.verdict = 'changes_requested')],
     ['runs', 'stop', r => r.activityLedger.files.push('render.js')],
     ['runs', 'stop', r => (r.error = 'Cancelled by owner')],
