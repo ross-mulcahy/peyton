@@ -16,6 +16,7 @@ import {
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { goalBaseTree } from '../lib/goal-join.mjs';
+import { goalTicketLimit } from '../lib/goal-plan.mjs';
 import { prepareWorkspace, ticketView } from '../lib/ticket-folder.mjs';
 import { workspaceChanges, workspacePaths, scanFolder, treeFingerprint } from '../lib/ticket-workspace.mjs';
 
@@ -25,7 +26,7 @@ const write = async (root, path, text) => {
   await mkdir(dirname(filename), { recursive: true });
   await writeFile(filename, text);
 };
-async function fixture(t) {
+async function fixture(t, graph = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-join-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const folder = join(root, 'Source'),
@@ -47,7 +48,7 @@ async function fixture(t) {
     get: (table, id) => (table === 'tickets' ? tickets : runs).find(x => x.id === id),
     where: (table, key, value) => runs.filter(r => r[key] === value)
   };
-  function ticket(id, dependencies = []) {
+  function ticket(id, dependencies = [], paths = undefined) {
     const row = {
       id,
       projectId: project.id,
@@ -57,6 +58,8 @@ async function fixture(t) {
       revision: 1,
       phases: [{ status: 'completed' }],
       questions: [],
+      ...(graph ? { goalGraph: true } : {}),
+      ...(paths ? { concurrent: { paths } } : {}),
       dependencies
     };
     tickets.push(row);
@@ -67,8 +70,8 @@ async function fixture(t) {
     if (copy) row.workCopy = copy;
     return row.workCopy.path;
   }
-  async function verified(id, dependencies, edit) {
-    const row = ticket(id, dependencies);
+  async function verified(id, dependencies, edit, paths = undefined) {
+    const row = ticket(id, dependencies, paths);
     const path = await prepare(row);
     const before = await fingerprint(path);
     await edit(path);
@@ -286,4 +289,160 @@ test('a concurrent ticket cannot claim an inherited file, a directory or an alia
   row.concurrent = { paths: ['app/new.mjs', 'test/new.test.js'] };
   const copy = await f.prepare(row);
   assert.equal(await fingerprint(copy), base.verified.tree);
+});
+
+test('graph joins combine unequal depths, three roots and redundant edges without replaying shared edits', async t => {
+  const f = await fixture(t, true);
+  const a = await f.verified('a', [], p => write(p, 'a.js', 'one'));
+  const b = await f.verified('b', [], async p => {
+    await rm(join(p, 'remove.js'));
+    await write(p, 'lib/price.js', 'price');
+  });
+  const c = await f.verified('c', [], p => write(p, 'other.js', 'other'));
+  const d = await f.verified('d', ['a', 'b'], async p => {
+    await write(p, 'a.js', 'two');
+    await write(p, 'left', 'added');
+  });
+  const e = await f.verified('e', ['b', 'c'], async p => {
+    await write(p, 'other.js', 'changed');
+    await write(p, 'right', 'new');
+  });
+  const g = await f.verified('g', ['a', 'd'], async p => {
+    await write(p, 'a.js', 'three');
+    await chmod(join(p, 'lib/price.js'), 0o751);
+  });
+  const ids = ['a', 'b', 'c', 'd', 'e', 'g'];
+  const row = f.ticket('join', ids);
+  const expected = await f.tree(row);
+  assert.equal(await f.tree({ ...row, dependencies: ['e', 'g'] }), expected);
+  assert.equal(await f.tree({ ...row, dependencies: [...ids].reverse() }), expected);
+  const copy = await f.prepare(row);
+  assert.deepEqual(row.workCopy.joined, ids);
+  assert.equal(row.workCopy.combinedFingerprint, expected);
+  assert.equal(await fingerprint(copy), expected);
+  assert.deepEqual(await workspaceChanges(f.options(row.id)), []);
+  const read = name => readFile(join(copy, name), 'utf8');
+  assert.equal(await read('a.js'), 'three');
+  assert.equal(await read('other.js'), 'changed');
+  assert.equal(await read('left'), 'added');
+  assert.equal(await read('right'), 'new');
+  assert.equal(await read('lib/price.js'), 'price');
+  assert.equal((await lstat(join(copy, 'lib/price.js'))).mode & 0o777, 0o751);
+  await assert.rejects(read('remove.js'), { code: 'ENOENT' });
+  await write(copy, 'left', 'private');
+  for (const node of [a, b, c, d, e, g]) assert.equal(await fingerprint(node.workCopy.path), node.verified.tree);
+});
+
+test('all independent writers of identical bytes remain represented until an edit depends on each', async t => {
+  const f = await fixture(t, true);
+  for (const id of ['one', 'two']) await f.verified(id, [], p => write(p, 'a.js', 'same'));
+  await f.verified('only-one', ['one'], p => write(p, 'a.js', 'different'));
+  for (const ids of [
+    ['only-one', 'two'],
+    ['two', 'only-one'],
+    ['one', 'two', 'only-one']
+  ])
+    await assert.rejects(f.tree(f.ticket('ambiguous-' + f.tickets.length, ids)), /conflict/);
+  const dependent = await f.verified('after-both', ['one', 'two'], p => write(p, 'a.js', 'resolved'));
+  const joined = await f.prepare(f.ticket('ok', ['one', 'two', dependent.id]));
+  assert.equal(await readFile(join(joined, 'a.js'), 'utf8'), 'resolved');
+});
+
+test('a later deletion or explicit revert remains a write even when it restores the initial tree', async t => {
+  const f = await fixture(t, true);
+  await f.verified('add', [], p => write(p, 'new.js', 'first'));
+  await f.verified('delete', ['add'], p => rm(join(p, 'new.js')));
+  await f.verified('independent', [], p => write(p, 'new.js', 'replacement'));
+  await assert.rejects(f.prepare(f.ticket('conflict', ['delete', 'independent'])), /conflict/);
+  await f.verified('edit', [], p => write(p, 'a.js', 'changed'));
+  await f.verified('undo', ['edit'], p => write(p, 'a.js', 'original'));
+  await f.verified('other', [], p => write(p, 'a.js', 'new content'));
+  await assert.rejects(f.tree(f.ticket('revert-conflict', ['undo', 'other'])), /conflict/);
+  const restored = await f.prepare(f.ticket('restored', ['add', 'delete', 'edit', 'undo']));
+  assert.equal(await fingerprint(restored), f.project.initialTree);
+});
+
+test('independent graph nodes may inherit a join and must add exactly their new files', async t => {
+  const f = await fixture(t, true);
+  const module = async (id, deps, extra = async () => {}) =>
+    f.verified(
+      id,
+      deps,
+      async p => {
+        await write(p, id + '.mjs', 'source');
+        await write(p, id + '.test.mjs', 'test');
+        await extra(p);
+      },
+      [id + '.mjs', id + '.test.mjs']
+    );
+  await module('left', []);
+  await module('right', []);
+  await module('upper', ['left', 'right']);
+  await f.verified('wire', ['left', 'right'], p => write(p, 'left.mjs', 'integrated'));
+  const combined = await f.prepare(f.ticket('join', ['upper', 'wire']));
+  assert.equal(await readFile(join(combined, 'upper.mjs'), 'utf8'), 'source');
+  assert.equal(await readFile(join(combined, 'left.mjs'), 'utf8'), 'integrated');
+  await assert.rejects(f.prepare(f.ticket('overlap', ['left', 'right'], ['left.mjs', 'new.test.js'])), /conflict/);
+  await module('bad', ['left', 'right'], p => write(p, 'a.js', 'outside scope'));
+  await assert.rejects(f.prepare(f.ticket('after-bad', ['bad'])), { code: 'stale_evidence' });
+  await f.verified('duplicate', [], p => write(p, 'right.mjs', 'source'));
+  await assert.rejects(f.tree(f.ticket('duplicate-owner', ['right', 'duplicate'])), /conflict/);
+});
+
+test('graph ancestry rejects cycles, altered nested receipts, foreign modes and stale historical snapshots', async t => {
+  const f = await fixture(t, true);
+  const a = await f.verified('a', [], p => write(p, 'one', 'first'));
+  await f.verified('b', [], p => write(p, 'two', 'second'));
+  const ab = await f.verified('ab', ['a', 'b'], p => write(p, 'three', 'third'));
+  await f.verified('d', ['ab'], p => write(p, 'four', 'fourth'));
+  const row = f.ticket('final', ['d']);
+  const before = await f.tree(row);
+  for (const [object, key, value] of [
+    [ab.workCopy, 'joined', ['b', 'a']],
+    [ab.workCopy, 'combinedFingerprint', a.verified.tree],
+    [a, 'goalGraph', false],
+    [f.store.get('runs', ab.verified.buildRunId).goalChange, 'before', a.verified.tree]
+  ]) {
+    const original = object[key];
+    object[key] = value;
+    await assert.rejects(f.tree(row), { code: 'stale_evidence' });
+    object[key] = original;
+  }
+  a.dependencies = ['d'];
+  a.workCopy.basedOn = 'd';
+  await assert.rejects(f.tree(row), { code: 'stale_evidence' });
+  a.dependencies = [];
+  a.workCopy.basedOn = null;
+  assert.equal(await f.tree(row), before);
+  await write(a.workCopy.path, 'one', 'stale');
+  await assert.rejects(f.tree(row), { code: 'stale_evidence' });
+});
+
+test('a dense graph visits each ancestor once and rejects a plan over the graph limit', async t => {
+  const f = await fixture(t, true);
+  const ids = [];
+  for (let n = 0; n < 10; n++) {
+    const id = 'node' + n;
+    await f.verified(id, [...ids], p => write(p, 'file' + n, String(n)));
+    ids.push(id);
+  }
+  const get = f.store.get,
+    reads = new Map();
+  f.store.get = (table, id) => {
+    if (table === 'tickets') reads.set(id, (reads.get(id) ?? 0) + 1);
+    return get(table, id);
+  };
+  const expected = await f.tree(f.ticket('final', [...ids]));
+  assert.equal(expected, get('tickets', ids.at(-1)).verified.tree);
+  assert.equal(reads.size, ids.length);
+  assert.ok([...reads.values()].every(count => count === 1));
+  await assert.rejects(
+    f.tree(
+      f.ticket(
+        'huge',
+        Array.from({ length: goalTicketLimit }, (_, n) => 'node' + n)
+      )
+    ),
+    { code: 'stale_evidence' }
+  );
 });
