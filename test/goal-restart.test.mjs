@@ -1,0 +1,288 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { writeFile, readFile } from 'node:fs/promises';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
+import { createStore } from '../lib/store.mjs';
+import { createQueue } from '../lib/queue.mjs';
+import { createAutopilot } from '../lib/autopilot.mjs';
+import { startGoal, goalRequest, importGoal } from '../lib/goal-delivery.mjs';
+import { createApp } from '../server.mjs';
+
+async function fixture(t, boundary = 'review') {
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-restart-');
+  const calls = [];
+  let app;
+  const launch = () =>
+    createApp({
+      dataDir: join(dir, 'data'),
+      goalRoot: join(dir, 'goals'),
+      checkCodex: async () => ({ available: true }),
+      getModels: async () => [],
+      connectionOptions: { env: {} },
+      verificationOptions: {
+        commandImpl: async () => ({
+          passed: true,
+          exitCode: 0,
+          log: '# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1.5\n',
+          error: ''
+        })
+      },
+      workers: {
+        codex: async ({ run, directory, onEvent }) => {
+          calls.push(run.type);
+          if (run.type === boundary) app.store.put('local_settings', { id: 'queue', paused: true });
+          onEvent({ type: 'usage', usage: { input_tokens: 100, output_tokens: 50 }, text: 'synthetic usage' });
+          if (run.type === 'review')
+            return {
+              summary: 'Reviewed',
+              verdict: 'approve',
+              findings: [],
+              criteria: run.context.ticket.acceptance
+                .split('\n')
+                .map((_, i) => ({ id: 'AC' + (i + 1), status: 'met', evidence: 'app.js:1, app.test.js:1' }))
+            };
+          const files =
+            run.context.ticket.title === 'Add'
+              ? {
+                  'app.js': 'console.log(2);',
+                  'app.test.js': "require('node:test')('two',()=>require('node:assert').equal(1+1,2));"
+                }
+              : { 'README.md': 'Run node app.js' };
+          for (const [path, content] of Object.entries(files)) await writeFile(join(directory, path), content);
+          onEvent({
+            type: 'file_change',
+            status: 'completed',
+            changes: Object.keys(files).map(path => ({ path, kind: 'add' })),
+            text: 'Wrote product files'
+          });
+          return {
+            outcome: 'completed',
+            summary: 'Implemented.',
+            deliverables: [],
+            questions: [],
+            blocker: null,
+            permissionRequest: null,
+            evidence: { criteria: [], filesChanged: Object.keys(files), commandsRun: [] }
+          };
+        }
+      }
+    });
+
+  // Import through Peyton’s real planning transaction with dispatch disabled.
+  // Stop the first host before the first queue callback so there is no race.
+  const store = createStore(join(dir, 'data'));
+  const queue = createQueue({ store, canRun: () => false });
+  const autopilot = createAutopilot({ store, queue, notify: () => {} });
+  const planner = {
+    store,
+    queue,
+    autopilot,
+    goalRoot: join(dir, 'goals'),
+    hasActive: () => false,
+    allowedProviders: () => ['codex'],
+    projectPath: path => path,
+    notifyUpdate: note => assert.fail(note.message),
+    startRun: async input => {
+      calls.push('scope');
+      const result = {
+        summary: 'Plan',
+        tickets: ['Add', 'Describe'].map(title => ({
+          title,
+          requirements: 'Implement ' + title,
+          acceptance: 'AC1: Return two.',
+          riskFirst: '',
+          phases: ['Build']
+        }))
+      };
+
+      const startedAt = new Date().toISOString();
+      const plan = store.put('runs', {
+        ...input,
+        id: 'plan',
+        type: 'scope',
+        context: { project: store.get('projects', input.projectId) },
+        startedAt,
+        endedAt: startedAt,
+        goal: input[goalRequest],
+        status: 'succeeded',
+        usage: { inputTokens: 100, outputTokens: 50 },
+        result
+      });
+      importGoal(planner, plan);
+      return plan;
+    },
+    close: async () => {
+      queue.close();
+      await autopilot.close();
+      store.close();
+    }
+  };
+  app = planner;
+  cleanup.defer(() => app?.close());
+  const { projectId } = await startGoal(planner, {
+    workspace: 'personal',
+    goal: 'Print two.',
+    maxMinutes: 10,
+    maxTokens: 4000
+  });
+  const state = () => app.store.get('local_settings', 'autopilot:' + projectId);
+  const jobs = () => app.store.where('queue', 'projectId', projectId);
+  const diagnostic = () =>
+    JSON.stringify([
+      state()?.stopReason,
+      jobs().map(j => [j.status, j.reason]),
+      app.store.where('runs', 'projectId', projectId).map(r => [r.type, r.status, r.error, r.goalError])
+    ]);
+
+  const restart = async () => {
+    await app.close();
+    app = launch();
+    // Trigger the normal change feed without opening a listening socket.
+    app.store.put('local_settings', { id: 'fixture' });
+  };
+  if (boundary === 'review') {
+    await restart();
+    await t.waitFor(() => assert.equal(jobs()[0].status, 'completed', diagnostic()), { timeout: 20000 });
+    app.store.put('local_settings', { id: 'queue', paused: false });
+    boundary = '';
+  }
+  const saved = state();
+  const settle = () => t.waitFor(() => assert.ok(state().status !== 'running', diagnostic()), { timeout: 20000 });
+  return {
+    state,
+    saved,
+    calls,
+    jobs,
+    projectId,
+    store: app.store,
+    stop: () => autopilot.stop(projectId),
+    restart,
+    settle,
+    diagnostic
+  };
+}
+
+for (const stage of ['review', 'scope'])
+  test('resumes once at the ' + stage + ' boundary without replay or renewing the budget', async t => {
+    const f = await fixture(t, stage);
+    await f.restart();
+    await f.settle();
+    const current = f.state();
+    assert.equal(current.status, 'finished', f.diagnostic());
+    assert.equal(current.runId, f.saved.runId);
+    assert.equal(current.startedAt, f.saved.startedAt);
+    assert.deepEqual(current.budget, f.saved.budget);
+    assert.deepEqual(current.limits, f.saved.limits);
+    assert.equal(current.report.tokens, 750);
+    assert.equal(current.restart.completed, stage === 'review' ? 1 : 0);
+    assert.deepEqual(f.calls, ['scope', 'execute', 'review', 'execute', 'review']);
+    assert.equal(await readFile(join(current.delivery.path, 'README.md'), 'utf8'), 'Run node app.js');
+  });
+
+for (const reason of [
+  'owner stop',
+  'queue pause',
+  'ticket pause',
+  'cancelled job',
+  'deleted ticket',
+  'restored plan',
+  'usage missing',
+  'spent cap',
+  'provider revoked',
+  'time expired',
+  'same boundary',
+  'active edit',
+  'pending verification',
+  'changed project',
+  'packaging'
+])
+  test('startup cannot spend another turn after ' + reason, async t => {
+    const f = await fixture(t, 'scope');
+    const { store, saved, projectId } = f;
+    const job = f.jobs()[0];
+    const ticket = store.get('tickets', job.ticketId);
+    const plan = store.get('runs', saved.goalRunId);
+    switch (reason) {
+      case 'owner stop':
+        f.stop();
+        break;
+      case 'queue pause':
+        store.put('local_settings', { id: 'queue', paused: true });
+        break;
+      case 'ticket pause':
+        store.put('queue', { ...job, status: 'paused', manualPause: true });
+        break;
+      case 'cancelled job':
+        store.put('queue', { ...job, status: 'cancelled' });
+        break;
+      case 'deleted ticket':
+        store.put('tickets', { ...ticket, deletedAt: new Date().toISOString() });
+        break;
+      case 'restored plan':
+        store.put('runs', { ...plan, restoredAt: new Date().toISOString() });
+        break;
+      case 'usage missing':
+        store.put('runs', { ...plan, usage: null });
+        break;
+      case 'spent cap':
+        store.put('runs', { ...plan, usage: { inputTokens: saved.limits.maxTokens, outputTokens: 0 } });
+        store.put('local_settings', { ...saved, budget: { ...saved.budget, spent: saved.limits.maxTokens } });
+        break;
+      case 'provider revoked':
+        store.put('workspace_policies', { id: 'personal', providers: [] });
+        break;
+      case 'time expired': {
+        const startedAt = new Date(Date.now() - saved.limits.maxMinutes * 60000).toISOString();
+        store.put('runs', { ...plan, startedAt });
+        store.put('local_settings', { ...saved, budget: { ...saved.budget, startedAt } });
+        break;
+      }
+      case 'same boundary':
+        store.put('local_settings', { ...saved, restart: { completed: 0 } });
+        break;
+      case 'active edit':
+        store.put('runs', {
+          id: 'unfinished',
+          type: 'execute',
+          projectId,
+          ticketId: ticket.id,
+          status: 'running',
+          allowEdits: true,
+          missionId: saved.runId,
+          startedAt: saved.startedAt
+        });
+        break;
+      case 'pending verification':
+        ticket.phases[0].checksPending = { runId: 'old', revision: ticket.revision };
+        store.put('tickets', ticket);
+        break;
+      case 'changed project':
+        store.put('projects', { ...store.get('projects', projectId), autonomy: 'L4' });
+        break;
+      case 'packaging':
+        store.put('local_settings', { ...saved, packaging: true });
+        break;
+    }
+    await f.restart();
+    if (reason === 'queue pause') {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(f.jobs()[0].status, 'queued');
+    } else {
+      await f.settle();
+      assert.equal(f.state().status, 'stopped', f.diagnostic());
+    }
+    assert.deepEqual(f.calls, ['scope']);
+    assert.equal(f.state().delivery, null);
+  });
+
+test('restart refuses a changed verified working tree before any dependent edit', async t => {
+  const f = await fixture(t);
+  const first = f.store.get('tickets', f.saved.ticketIds[0]);
+  await writeFile(join(first.workCopy.path, 'app.js'), 'unrecorded edit');
+  await f.restart();
+  await f.settle();
+  assert.equal(f.state().status, 'stopped');
+  assert.match(f.state().stopReason, /evidence/);
+  assert.deepEqual(f.calls, ['scope', 'execute', 'review']);
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, realpath, readFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm, realpath, readFile, readdir } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
@@ -38,18 +38,23 @@ async function fixture(t, options = {}) {
           }
         },
     workers: {
-      codex: async ({ run, directory, onEvent }) => {
+      codex: async ({ run, directory, onEvent, prompt }) => {
         calls.push(run.type);
-        if (run.type !== options.noUsage)
+        if (run.type !== options.noUsage && !(options.skipRetryUsage && calls.length === 2))
           onEvent({ type: 'usage', usage: { input_tokens: 100, output_tokens: 50 }, text: 'synthetic usage' });
         if (run.type === 'scope' && options.scope) await options.scope();
         if (run.type === 'scope')
           return {
             summary: 'Plan',
-            tickets: (run.context.project.previousProjectId ? ['Update'] : ['Function', 'Example']).map((title, i) => ({
+            tickets: (
+              options.titles ?? (run.context.project.previousProjectId ? ['Update'] : ['Function', 'Example'])
+            ).map((title, i) => ({
               title,
               requirements: 'Implement ' + title,
-              acceptance: options.empty && i ? '' : 'AC1: ' + title + ' returns two.',
+              acceptance:
+                (options.empty || (options.correct && calls.length === 1)) && i
+                  ? ''
+                  : 'AC1: ' + title + ' returns two.',
               riskFirst: '',
               phases: ['Build']
             }))
@@ -65,8 +70,23 @@ async function fixture(t, options = {}) {
           };
         assert.equal(run.type, 'execute');
         if (options.run) await options.run();
-        const files =
-          run.context.ticket.title === 'Function'
+        const commandsRun = [];
+        if (options.mismatch && run.context.ticket.title === 'Function') {
+          const correction = prompt.includes('CORRECTION (one retry)');
+          const command = correction ? 'node --test' : 'node --test --different';
+          if (!correction || options.mismatch !== 'omit') commandsRun.push({ command, exitCode: 0 });
+          if (!correction || options.mismatch !== 'reuse')
+            onEvent({
+              type: 'command_execution',
+              text: correction && options.mismatch === 'echo' ? 'echo node --test' : 'node --test',
+              exitCode: correction && options.mismatch === 'wrong' ? 1 : 0,
+              status: 'completed',
+              itemId: String(calls.length)
+            });
+        }
+        const files = options.files
+          ? await options.files(run.context.ticket, directory, checks)
+          : run.context.ticket.title === 'Function'
             ? {
                 'app.js': 'module.exports = () => 2;',
                 'app.test.js': "require('node:test')('two',()=>require('node:assert').equal(require('./app.js')(),2));"
@@ -96,7 +116,7 @@ async function fixture(t, options = {}) {
           questions: [],
           blocker: null,
           permissionRequest: null,
-          evidence: { criteria: [], filesChanged: Object.keys(files), commandsRun: [] }
+          evidence: { criteria: [], filesChanged: Object.keys(files), commandsRun }
         };
       }
     }
@@ -121,7 +141,7 @@ async function fixture(t, options = {}) {
   const status = id => app.store.all('local_settings').find(r => r.id === 'autopilot:' + id);
   const post = input => api('POST', '/api/goals', { ...request, ...input });
   async function settled(projectId) {
-    for (let i = 0; i < 500; i++) {
+    for (let i = 0; i < (options.titles ? 6000 : 500); i++) {
       const state = status(projectId);
       const plan = app.store.where('runs', 'projectId', projectId)[0];
       if (state?.delivery) return state.delivery;
@@ -174,10 +194,13 @@ for (const options of [{ empty: true }, { noUsage: 'scope' }])
   test('no partial import for invalid plans or missing usage ' + JSON.stringify(options), async t => {
     const f = await fixture(t, options);
     const { runId } = await f.post();
-    await until(() => f.app.store.get('runs', runId).goalError);
+    await until(() => {
+      const plan = f.app.store.get('runs', runId);
+      return plan.goalError || plan.status === 'failed';
+    });
     assert.equal(f.app.store.all('tickets').length, 0);
     assert.equal(f.app.store.all('queue').length, 0);
-    assert.deepEqual(f.calls, ['scope']);
+    assert.deepEqual(f.calls, options.empty ? ['scope', 'scope'] : ['scope']);
   });
 test('failed clean-room check can never publish a candidate', async t => {
   const f = await fixture(t, { failedCheck: 3 });
@@ -293,3 +316,179 @@ test('stopping an executing goal cancels continuation and leaves no delivery', a
   assert.equal(f.status(projectId).delivery, null);
   assert.deepEqual(f.calls, ['scope', 'execute']);
 });
+
+test('a corrected goal plan imports once and counts both planning turns', async t => {
+  const f = await fixture(t, { correct: true });
+  const { projectId, runId } = await f.post();
+  await f.settled(projectId);
+  assert.deepEqual(f.calls.slice(0, 3), ['scope', 'scope', 'execute']);
+  assert.equal(f.app.store.get('runs', runId).importedTicketIds.length, 2);
+  assert.equal(f.status(projectId).budget.spent, 300);
+});
+test('a corrected plan without new usage cannot reuse the first usage event', async t => {
+  const f = await fixture(t, { correct: true, skipRetryUsage: true });
+  const { runId } = await f.post();
+  await until(() => f.app.store.get('runs', runId).status === 'failed');
+  assert.match(f.app.store.get('runs', runId).error, /usage/);
+  assert.deepEqual(f.calls, ['scope', 'scope']);
+  assert.equal(f.app.store.all('tickets').length, 0);
+});
+test('thirteen linked slices deliver one tested product under one budget', async t => {
+  const titles = Array.from({ length: 13 }, (_, i) => 'Stage ' + (i + 1));
+  const f = await fixture(t, {
+    titles,
+    files: async ticket => {
+      const i = ticket.goalPosition.index;
+      const src = i === 1 ? '1' : "require('./stage" + (i - 1) + ".js') + 1";
+      return {
+        ['stage' + i + '.js']: 'module.exports=' + src + ';',
+        ['stage' + i + '.test.js']:
+          "require('node:test')('stage " +
+          i +
+          "',()=>require('node:assert').equal(require('./stage" +
+          i +
+          ".js')," +
+          i +
+          '));',
+        ...(ticket.goalFinal
+          ? { 'README.md': 'Run node start.js', 'start.js': "console.log(require('./stage13.js'))" }
+          : {})
+      };
+    }
+  });
+  await assert.rejects(f.post({ maxMinutes: 1441 }), /minutes/);
+  await assert.rejects(f.post({ maxTokens: 90000001 }), /tokens/);
+  await assert.rejects(f.post({ product: 'shell' }), /product/);
+  const { projectId } = await f.post({ maxMinutes: 1440, maxTokens: 90000000 });
+  const delivery = await f.settled(projectId);
+  assert.equal(f.status(projectId).limits.maxMinutes, 1440);
+  assert.deepEqual(
+    delivery.receipts.map(r => r.tests),
+    titles.map((_, i) => i + 1)
+  );
+  assert.equal(delivery.tests.count, 13);
+  assert.equal((await exec(process.execPath, ['start.js'], { cwd: delivery.path })).stdout, '13\n');
+  assert.equal(f.calls.length, 27);
+  assert.equal(f.app.store.all('notifications').filter(n => n.ticketId).length, 0);
+});
+test('a passing but shrinking test suite triggers automatic repair', async t => {
+  const testFile = "require('node:test')('one',()=>{});";
+  const f = await fixture(t, {
+    files: async (ticket, dir, checks) => ({
+      'app.test.js': testFile + (checks === 1 ? '' : "require('node:test')('two',()=>{});"),
+      'app.js': 'module.exports = ' + checks + ';',
+      ...(ticket.goalFinal ? { 'README.md': 'Run node app.js' } : {})
+    })
+  });
+  const { projectId } = await f.post();
+  const d = await f.settled(projectId);
+  assert.equal(d.tests.count, 2);
+  assert.ok(f.app.store.all('runs').some(r => r.error?.includes('inherited coverage')));
+});
+test(
+  'a Python goal uses isolated unittest discovery and preserves its test profile on feedback',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await fixture(t, {
+      native: true,
+      titles: ['Product'],
+      files: async (ticket, dir) => ({
+        'README.md':
+          'Run /usr/bin/python3 -B app.py' + ((await readdir(dir)).includes('app.py') ? '\nNode.js is optional.' : ''),
+        'app.py': 'def answer(): return 2\n',
+        'test_app.py':
+          'import unittest, app\nclass Test(unittest.TestCase):\n def test_answer(self): self.assertEqual(app.answer(),2)\n'
+      })
+    });
+    const { projectId } = await f.post({ goal: 'Build a Python 3 library.' });
+    const d = await f.settled(projectId);
+    assert.equal(d.tests.count, 1);
+    assert.equal(f.app.store.get('projects', projectId).goalRuntime, 'python');
+    assert.ok(!(await readdir(d.path)).includes('__pycache__'));
+    const update = await f.post({ previousProjectId: projectId, goal: 'Add Node.js docs' });
+    const next = await f.settled(update.projectId);
+    assert.equal(f.app.store.get('projects', update.projectId).goalRuntime, 'python');
+    assert.notEqual(next.path, d.path);
+  }
+);
+test(
+  'web app verifies an interactive path in isolated desktop and mobile browsers',
+  { skip: process.platform !== 'darwin' },
+  async t => {
+    const f = await fixture(t, {
+      native: true,
+      titles: ['Web app'],
+      files: async (ticket, dir) => {
+        await mkdir(join(dir, 'web'), { recursive: true });
+        return {
+          'web/index.html':
+            '<!doctype html><button data-testid="go" onclick="localStorage.setItem(&quot;n&quot;,2);this.textContent=2">Show</button><script>document.querySelector("button").textContent=localStorage.getItem("n")||"Show";</script>',
+          'app.test.js':
+            "require('node:test')('entry',()=>require('node:assert').match(require('node:fs').readFileSync('web/index.html','utf8'),/Show/));",
+          'README.md': 'Open web/index.html',
+          'peyton.browser.json': JSON.stringify({
+            steps: [
+              { action: 'click', testId: 'go' },
+              { action: 'reload' },
+              { action: 'text', testId: 'go', value: '2' }
+            ]
+          })
+        };
+      }
+    });
+    const { projectId } = await f.post({ goal: 'Build a static web app that displays two.' });
+    const delivery = await f.settled(projectId);
+    assert.deepEqual(delivery.viewports, ['desktop', 'mobile']);
+    assert.equal(f.app.store.all('runs').find(r => r.type === 'verification').report.coverage, 'browser-ui');
+  }
+);
+
+test('browser recipes cannot redirect checks, mock results or omit meaningful evidence', async t => {
+  const { goalBrowserProfile } = await import('../lib/goal-browser.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'peyton-recipe-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manifest = { 'web/index.html': { size: 20 }, 'peyton.browser.json': { size: 100 } };
+  const steps = [
+    { action: 'click', testId: 'add' },
+    { action: 'text', testId: 'items', value: 'Added' }
+  ];
+  for (const body of [
+    { steps, url: 'http://localhost:88' },
+    { steps, mocks: [] },
+    { steps, webRoot: '..' },
+    { steps: steps.slice(0, 1) },
+    { steps: [...steps.slice(0, 1), { action: 'text', testId: 'items', value: '' }] }
+  ]) {
+    await writeFile(join(root, 'peyton.browser.json'), JSON.stringify(body));
+    await assert.rejects(goalBrowserProfile(root, manifest));
+  }
+});
+test('large plan limit applies only to delegated goals and rejects oversized plans before import', async () => {
+  const { validateResult } = await import('../lib/workers.mjs');
+  const row = { title: 'Slice', requirements: 'Implement this slice', acceptance: 'AC1: It starts', phases: ['Build'] };
+  const plan = { summary: 'Implement product', tickets: Array(32).fill(row) };
+  assert.throws(() => validateResult(plan, 'scope'));
+  assert.equal(validateResult(plan, 'scope', { brief: 'Build it.' }).tickets.length, 32);
+  assert.throws(() => validateResult({ ...plan, tickets: [...plan.tickets, row] }, 'scope', { brief: 'Build it.' }));
+});
+
+test('a disputed command report gets one correction, fresh tests and independent review', async t => {
+  const f = await fixture(t, { mismatch: 'fix' });
+  const { projectId } = await f.post();
+  await f.settled(projectId);
+  assert.deepEqual(f.calls, ['scope', 'execute', 'execute', 'review', 'execute', 'review']);
+  const edit = f.app.store.all('runs').find(r => r.type === 'execute');
+  assert.equal(edit.rejectedCommands.audit.passed, false);
+  assert.equal(edit.claimCheck.passed, true);
+  assert.equal(edit.usage.inputTokens, 200);
+  assert.equal(edit.usage.outputTokens, 100);
+});
+for (const mismatch of ['omit', 'reuse', 'wrong', 'echo'])
+  test('command correction cannot remove or recycle disputed evidence: ' + mismatch, async t => {
+    const f = await fixture(t, { mismatch });
+    const { projectId } = await f.post();
+    await until(() => f.status(projectId)?.status === 'stopped');
+    assert.equal(f.status(projectId).delivery, null);
+    assert.deepEqual(f.calls, ['scope', 'execute', 'execute']);
+    assert.match(f.app.store.all('runs').find(r => r.type === 'execute').error, /fresh matching/);
+  });

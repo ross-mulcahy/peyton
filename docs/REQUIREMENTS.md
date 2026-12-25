@@ -8,9 +8,17 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-01** Home accepts a single goal in the current Space. Starting it delegates reversible implementation choices and authorizes a new local project with isolated ticket copies, offline checks and subscription workers. Respect Space restrictions, independent review settings, pause, Stop and a shared time and token budget including the planning run. No automatic metered API fallback, publishing or expansion of access.
 
-**GD-02** Import a complete, validated plan atomically. Run up to eight ordered tickets and carry the verified source into each successor. Keep the original customer goal on the final ticket. A blocked or incomplete result cannot count as a successful first pass. Return failed checks and actionable review findings to the worker within bounded repair attempts. Never prompt for ticket import or acceptance in this workflow.
+**GD-02** Import a complete, validated plan atomically. Run up to 32 ordered tickets and carry the verified source into each successor. Keep the original customer goal on the final ticket. A blocked or incomplete result cannot count as a successful first pass. Return failed checks and actionable review findings to the worker within bounded repair attempts. Never prompt for ticket import or acceptance in this workflow.
 
 **GD-03** Require current passing host checks with observed test execution, complete change evidence and independent approval covering every criterion. Recheck all ticket receipts and rerun the cumulative product in a clean copy. A delivered build contains the checked source and launch instructions. Show its location and progress on Home. Feedback starts from an unchanged delivered copy in a new project. Keep the original delivery intact and record no automatic customer acceptance.
+
+**GD-04** Default to twelve hours and 30 million reported tokens for a new goal. Allow 1–1,440 minutes and 1,000–90,000,000 tokens before launch. Apply one budget to planning, a single malformed-plan correction, edits, reviews and delivery. Each new ticket inherits only the verified tracked files. Enforce the 5,000-file and 64 MiB snapshot limits, checks on a fresh copy, and a passing test count at least as high as the preceding ticket or delivered build.
+
+**GD-05** Select Node, Python standard-library unittest or static web verification from the goal, with an optional override at launch. Feedback inherits the prior profile. For a static web app, run the product’s bounded declarative steps in fresh desktop and mobile Chrome sessions against the local web folder. Require an outcome assertion and successful checks on both viewports at the final ticket and delivery. The product cannot select external origins, test commands or mock services.
+
+**GD-06** After restart, automatically continue a running goal at most once per verified boundary. Verify the original plan, queue, source identities, policy, usage, elapsed time and review receipts before dispatch. Honour pauses and stops. Hold ambiguous work, interrupted edits or packaging, changed evidence, and restored records. No repeated launch or authority renewal.
+
+**GD-07** A completed goal turn with only disputed command claims can use its single output correction for a fresh test report. Retain the rejected evidence. Require a matching successful suite invocation from the new turn, count both turns and still perform the full host checks and independent review. Missing, stale or contradictory evidence stops progression.
 
 ## Purpose and boundaries
 

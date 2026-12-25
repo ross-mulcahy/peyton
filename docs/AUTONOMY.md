@@ -11,6 +11,12 @@ Home can delegate planning through delivery for a new, self-contained product. A
 
 A successful process exit alone cannot release work. The verified revision must have matching source, checks and review, including evidence for every criterion. A clean final check and a fresh copy of the exact tracked files produce the delivery. Payment, deployment, external permissions and customer acceptance remain separate. The [user guide](USER_GUIDE.md) covers limits and feedback.
 
+For a delegated plan, the host accepts up to 32 tickets and retries an invalid plan once within the same budget. Regular scoping retains its existing limit. A verified boundary allows one restart after the host validates the plan, prior receipts and remaining budget. A partially completed turn or final export cannot authorize new work. The queue stays locked for that goal during the check.
+
+Peyton copies only the tracked manifest into each successor and each clean check. It compares bytes and modes before accepting a copy. Goal checks require a runner summary and preserve a floor on passing tests across tickets and feedback. That floor catches disappearing tests, though equally numerous weak tests can still miss a regression. The independent review remains mandatory.
+
+A static web goal serves web/index.html from a disposable copy. The top-level peyton.browser.json contains only a steps array, limited to 40 entries and 64 KiB. Use the existing declarative browser actions, including reload to check saved data. Supply a meaningful assertion after interacting. Peyton supplies the local origin, 1280 × 800 and 390 × 844 viewports, and fresh browser contexts. Neither application-specified URLs nor response mocks are available in this mode. This verifies the paths exercised by the recipe.
+
 ## Operating target
 
 Give Peyton a project outcome, constraints, authorized resources/actions and a
