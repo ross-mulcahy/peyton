@@ -22,9 +22,9 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
               ? 'Paused'
               : 'Building'
           : 'Stopped';
-    return html`<article class="home-row"><div><p class="hint">${status}${total > 0 && html` · ${verified} of ${total} tickets verified`}</p><h3>${project.name}</h3>
+    return html`<article class="home-row"><div><p class="hint">${project.goalWeb ? 'Web · ' : project.goalRuntime === 'python' ? 'Python · ' : project.goalRuntime === 'node' ? 'Node.js · ' : ''}${status}${total > 0 && html` · ${verified} of ${total} tickets verified`}</p><h3>${project.name}</h3>
    ${total > 0 && html`<progress aria-label="Tickets verified" max="${total}" value="${verified}"></progress>`}
-   ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy. Start with README.md.</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? active?.phaseName || 'Working through the plan' : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
+   ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy.${delivery.viewports?.length && ' Desktop and mobile checks passed.'} Start with README.md.</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? active?.phaseName || 'Working through the plan' : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
    <details><summary>Goal and progress</summary><p class="prewrap">${project.brief}</p><ol>${(
      plan?.importedTicketIds ?? []
    ).map(id => {
@@ -46,8 +46,8 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
         previous ? 'Give feedback' : 'Build from goal',
         String(html`<form id="goal-build-form">
     <div class="field"><label for="customer-goal">${previous ? 'What should change in the next build?' : 'What should the finished product do?'}</label><textarea id="customer-goal" name="goal" rows="6" required maxlength="8000" autofocus></textarea></div>
-    <p class="hint">${previous ? 'Peyton starts from the delivered files and keeps the previous build.' : 'Peyton creates a new project under ~/Peyton Builds.'} Work starts immediately using your subscription. Local, self-contained products only. Peyton runs offline tests with Node. No paid API calls or deployment.</p>
-    <details><summary>Build limits</summary><div class="field"><label>Minutes<input name="maxMinutes" type="number" min="1" max="240" required value="240"></label><label>Tokens<input name="maxTokens" type="number" min="1000" max="30000000" required value="30000000"></label></div><p class="hint">A running model turn can exceed the remaining token budget.</p></details>
+    <p class="hint">${previous ? 'Peyton starts from the delivered files and keeps the previous build.' : 'Peyton creates a new project under ~/Peyton Builds.'} Work starts immediately using your subscription. Local products only. Peyton checks each ticket in a clean copy. No paid API calls or deployment.</p>
+    <details><summary>Build options</summary>${!previous && html`<label>Product checks<select name="product"><option value="auto">Choose from the goal</option><option value="node">Node.js</option><option value="python">Python 3</option><option value="web">Static web app · Node.js and Chrome</option></select></label>`}<div class="field"><label>Minutes<input name="maxMinutes" type="number" min="1" max="1440" required value="720"></label><label>Tokens<input name="maxTokens" type="number" min="1000" max="90000000" required value="30000000"></label></div><p class="hint">Up to 32 ordered tickets. A running model turn can exceed the remaining token budget.</p></details>
     <div class="form-footer"><button class="button primary" type="submit">Start build</button></div></form>`),
         previous?.name || 'Autonomous development'
       );
@@ -66,6 +66,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     await api('/api/goals', {
       workspace: state.workspace,
       goal: values.goal,
+      ...(values.product ? { product: values.product } : {}),
       previousProjectId: dialog.key || undefined,
       maxMinutes: Number(values.maxMinutes),
       maxTokens: Number(values.maxTokens)

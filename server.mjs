@@ -128,6 +128,7 @@ export function createApp(
     store,
     startRun,
     canRun: () => !app.reviewPumping && !hasActive() && !app.maintenance && !app.writesInFlight,
+    dispatchReady: projectId => !app.autopilot?.restartingGoal(projectId),
     quote: quoteRun,
     cancelRun: runId => active.get(runId)?.abort('Cancelled by you'),
     notify: notifyUpdate
