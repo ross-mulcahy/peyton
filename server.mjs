@@ -1,4 +1,6 @@
 import { createPreview } from './lib/preview.mjs';
+import { createGoalDeployments } from './lib/goal-deployment.mjs';
+import { allowGoalOverlap } from './lib/goal-schedule.mjs';
 import { createRoutines } from './lib/routines.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
@@ -127,7 +129,11 @@ export function createApp(
   app.queue = createQueue({
     store,
     startRun,
-    canRun: () => !app.reviewPumping && !hasActive() && !app.maintenance && !app.writesInFlight,
+    canRun: job =>
+      !app.reviewPumping &&
+      !app.maintenance &&
+      !app.writesInFlight &&
+      (!hasActive() || (!app.startingRun && allowGoalOverlap(app, job?.ticketId, job?.id))),
     dispatchReady: projectId => !app.autopilot?.restartingGoal(projectId),
     quote: quoteRun,
     cancelRun: runId => active.get(runId)?.abort('Cancelled by you'),
@@ -149,9 +155,11 @@ export function createApp(
   }
 
   app.preview = createPreview(app);
+  app.deployments = createGoalDeployments(app);
   app.routines = createRoutines(app);
   const server = (app.server = createHttpServer(app, createApi(app)));
   server.once('listening', () => {
+    app.deployments.start();
     app.autopilot.kick();
     app.routines.schedule();
     app.cloud.start();
@@ -162,6 +170,7 @@ export function createApp(
     app.closing = true;
     app.projectRecovery?.controller.abort();
     app.routines.close();
+    await app.deployments.close();
     await app.preview.close();
     app.appChecks.manager.close();
     app.changes.close();

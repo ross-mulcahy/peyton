@@ -38,7 +38,7 @@ async function fixture(t, options = {}) {
           }
         },
     workers: {
-      codex: async ({ run, directory, onEvent, prompt }) => {
+      codex: async ({ run, directory, onEvent, prompt, signal }) => {
         calls.push(run.type);
         if (run.type !== options.noUsage && !(options.skipRetryUsage && calls.length === 2))
           onEvent({ type: 'usage', usage: { input_tokens: 100, output_tokens: 50 }, text: 'synthetic usage' });
@@ -50,6 +50,7 @@ async function fixture(t, options = {}) {
               options.titles ?? (run.context.project.previousProjectId ? ['Update'] : ['Function', 'Example'])
             ).map((title, i) => ({
               title,
+              ...(options.assigned?.[title] ? { concurrent: { paths: options.assigned[title] } } : {}),
               requirements: 'Implement ' + title,
               acceptance:
                 (options.empty || (options.correct && calls.length === 1)) && i
@@ -70,7 +71,7 @@ async function fixture(t, options = {}) {
               .map((_, i) => ({ id: 'AC' + (i + 1), status: 'met', evidence: 'app.js:1, app.test.js:1' }))
           };
         assert.equal(run.type, 'execute');
-        if (options.run) await options.run();
+        if (options.run) await options.run(signal);
         const commandsRun = [];
         if (options.mismatch && run.context.ticket.title === 'Function') {
           const correction = prompt.includes('CORRECTION (one retry)');
@@ -272,6 +273,11 @@ test('Home keeps delivery feedback separate from intermediate ticket approval', 
   const preview = String(ui.view([{ project: web, mission: { delivery } }], []));
   assert.match(preview, /Preview app/);
   assert.match(preview, /Preview data is temporary/);
+  state.data.goalDeployments = { p: { status: 'online', url: 'http://127.0.0.1:32100/' } };
+  const hosted = () => String(ui.view([{ project: web, mission: { delivery } }], []));
+  assert.match(hosted(), /href="http:\/\/127\.0\.0\.1:32100\/"/);
+  state.data.goalDeployments.p.url = 'javascript:alert(1)';
+  assert.doesNotMatch(hosted(), /Open app|javascript:/);
   const working = String(
     ui.view([{ project: web, mission: { status: 'running' }, active: { parallel: { status: 'running' } } }], [])
   );
@@ -461,6 +467,14 @@ test(
     const { projectId } = await f.post({ goal: 'Build a static web app that displays two.' });
     const delivery = await f.settled(projectId);
     assert.deepEqual(delivery.viewports, ['desktop', 'mobile']);
+    await until(() => f.app.store.all('local_settings').some(s => s.id === 'goal-deployment:' + projectId && s.port));
+    const deployment = (await f.api('GET', '/api/state')).goalDeployments[projectId];
+    assert.match(await (await fetch(deployment.url)).text(), /PrivateExample/);
+    const setSite = (action, workspace = 'personal') =>
+      f.api('POST', '/api/goals/' + projectId + '/deployment', { action, workspace });
+    assert.equal((await setSite('stop', 'work')).status, 'blocked');
+    assert.equal((await setSite('stop')).status, 'offline');
+    assert.equal((await setSite('start')).url, deployment.url);
     assert.equal(f.app.store.all('runs').find(r => r.type === 'verification').report.coverage, 'browser-ui');
   }
 );
@@ -514,3 +528,106 @@ for (const mismatch of ['omit', 'reuse', 'wrong', 'echo'])
     assert.deepEqual(f.calls, ['scope', 'execute', 'execute']);
     assert.match(f.app.store.all('runs').find(r => r.type === 'execute').error, /fresh matching/);
   });
+
+const assigned = { Left: ['left.js', 'left.test.js'], Right: ['right.js', 'right.test.js'] };
+const unitFiles = (name, value) => ({
+  [name + '.js']: 'module.exports=' + value + ';',
+  [name + '.test.js']:
+    "require('node:test')('" + name + "',()=>require('node:assert').equal(require('./" + name + ".js')," + value + '));'
+});
+
+test('verified siblings overlap in private copies and join only after both reviews with inherited coverage', async t => {
+  const starts = new Map();
+  const attempts = [];
+  const f = await fixture(t, {
+    titles: ['Common', 'Left', 'Right', 'Join'],
+    assigned,
+    files: async (ticket, dir) => {
+      const key = ticket.title;
+      if (key === 'Common') return unitFiles('base', 1);
+      if (key === 'Join') {
+        assert.equal(
+          f.app.store
+            .where('runs', 'projectId', ticket.projectId)
+            .filter(r => r.type === 'review' && r.status === 'succeeded').length,
+          3
+        );
+        return {
+          'README.md': 'Run node main.js',
+          'main.js': "console.log(require('./left.js')+require('./right.js'));"
+        };
+      }
+      attempts.push(key);
+      starts.set(key, dir);
+      await until(() => starts.size === 2);
+      assert.notEqual(starts.get('Left'), starts.get('Right'));
+      assert.equal(await readFile(join(dir, 'base.js'), 'utf8'), 'module.exports=1;');
+      if (key === 'Left') await until(() => f.app.store.all('tickets').some(t => t.title === 'Right' && t.verified));
+      return unitFiles(key.toLowerCase(), key === 'Left' ? 3 : 4);
+    }
+  });
+  const { projectId } = await f.post();
+  await until(() => starts.size === 2 || f.status(projectId)?.status === 'stopped');
+  const d = await f.settled(projectId);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(
+    d.receipts.map(r => r.tests),
+    [1, 2, 2, 3]
+  );
+  const [root, left, right, combined] = d.receipts;
+  assert.deepEqual(combined.dependencies, [left.ticketId, right.ticketId]);
+  assert.equal(left.base, root.tree);
+  assert.equal(right.base, root.tree);
+  assert.equal(combined.base, f.app.store.get('tickets', combined.ticketId).workCopy.combinedFingerprint);
+  assert.equal((await exec(process.execPath, ['main.js'], { cwd: d.path })).stdout, '7\n');
+  const runs = f.app.store
+    .all('runs')
+    .filter(r => r.type === 'execute' && [left.ticketId, right.ticketId].includes(r.ticketId));
+  assert.ok(runs[0].startedAt < runs[1].endedAt && runs[1].startedAt < runs[0].endedAt);
+  assert.ok(runs[0].tokenAllowance + runs[1].tokenAllowance <= 30000000 - 450);
+});
+
+test('a concurrent ticket cannot ship undeclared files or reduce combined coverage', async t => {
+  let tries = 0,
+    joined = 0;
+  const f = await fixture(t, {
+    titles: ['Left', 'Right', 'Join'],
+    assigned,
+    files: async (ticket, dir) => {
+      if (ticket.title === 'Join') {
+        if (++joined === 1) await rm(join(dir, 'left.test.js'));
+        return { 'README.md': 'use both modules', ...(joined === 2 ? unitFiles('left', 2) : {}) };
+      }
+      if (ticket.title === 'Right') return unitFiles('right', 1);
+      if (++tries === 1) return { ...unitFiles('left', 2), 'wrong.js': '// undeclared' };
+      await rm(join(dir, 'wrong.js'));
+      return unitFiles('left', 2);
+    }
+  });
+  const { projectId } = await f.post();
+  const d = await f.settled(projectId);
+  assert.equal(tries, 2);
+  assert.equal(joined, 2);
+  assert.equal(d.tests.count, 2);
+  assert.ok(!(await readdir(d.path)).includes('wrong.js'));
+});
+
+test('Stop cancels both active tickets and prevents the integration run', async t => {
+  const signals = [];
+  const f = await fixture(t, {
+    titles: ['Left', 'Right', 'Join'],
+    assigned,
+    run: signal =>
+      new Promise((resolve, reject) => {
+        signals.push(signal);
+        signal.addEventListener('abort', () => reject(Error('stopped')), { once: true });
+      })
+  });
+  const { projectId } = await f.post();
+  await until(() => signals.length === 2);
+  await f.api('POST', '/api/projects/' + projectId + '/autopilot', { action: 'stop' });
+  await until(() => f.app.store.all('runs').every(r => r.status !== 'running'));
+  assert.ok(signals.every(s => s.aborted));
+  assert.equal(f.status(projectId).delivery, null);
+  assert.deepEqual(f.calls, ['scope', 'execute', 'execute']);
+});

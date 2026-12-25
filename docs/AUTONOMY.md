@@ -7,17 +7,23 @@ remain excluded. Lifting the feature freeze is not acceptance of unverified work
 
 ## Local goal builds
 
-Home can delegate planning through delivery for a new, self-contained product. A host-created planning run binds the budget and customer brief to one project. Its ordered tickets form a single chain so the final working copy contains every verified change. Independent projects retain their own policies. Standard scoping still creates drafts for review.
+Home can delegate planning through delivery for a new, self-contained product. A host-created planning run binds the budget and customer brief to one project. By default each ticket inherits its predecessor. Two adjacent tickets with disjoint concurrent assignments can share one starting point and feed a single integration ticket. Independent projects retain their own policies. Standard scoping still creates drafts for review.
+
+Each independent ticket owns two or three new files, including its tests. The queue still serializes launch preparation. Only the two jobs bound to that pair can run together. Both get private working copies. A sibling receives up to half the available tokens when it starts alone. While both run, the host protects the unused part of the other turn’s allowance. A pair cannot spawn additional module workers. Provider accounting can arrive late.
+
+Before verification Peyton checks that removing the declared additions gives the original snapshot. A mismatch goes back for repair. Integration checks both reviews and the common starting tree, stages the combined files and records the resulting fingerprint before shared edits begin. Combined tests must retain the common suite once plus new tests from each sibling. Delivery reconstructs these inputs independently from both branches. A restart can skip either finished sibling if its dependencies and saved evidence still match.
 
 A planner can separate a new module with an explicit interface from its callers. On the first build attempt with at least one million reported tokens left, the host reserves 100,000 of them for a second subscription session. That session receives only its task and ticket context and returns proposed file contents. Both calls share one queue entry and deadline. Peyton waits for both to exit and verifies new paths, contents and ownership before integrating. If a proposal fails validation, one programmer can complete the contract within the existing correction and budget limits. Ambiguous cleanup or missing usage holds the build. Older plans without these assignments continue with one programmer.
 
-A successful process exit alone cannot release work. The verified revision must have matching source, checks and review, including evidence for every criterion. A clean final check and a fresh copy of the exact tracked files produce the delivery. Payment, deployment, external permissions and customer acceptance remain separate. The [user guide](USER_GUIDE.md) covers limits and feedback.
+A successful process exit alone cannot release work. The verified revision must have matching source, checks and review, including evidence for every criterion. A clean final check and a fresh copy of the exact tracked files produce the delivery. Payment, public deployment, external permissions and customer acceptance remain separate. The [user guide](USER_GUIDE.md) covers limits and feedback.
 
 For a delegated plan, the host accepts up to 32 tickets and retries an invalid plan once within the same budget. Regular scoping retains its existing limit. A verified boundary allows one restart after the host validates the plan, prior receipts and remaining budget. A partially completed turn or final export cannot authorize new work. The queue stays locked for that goal during the check.
 
 Peyton copies only the tracked manifest into each successor and each clean check. It compares bytes and modes before accepting a copy. Goal checks require a runner summary and preserve a floor on passing tests across tickets and feedback. That floor catches disappearing tests, though equally numerous weak tests can still miss a regression. The independent review remains mandatory.
 
 A static web goal serves web/index.html from a disposable copy. The top-level peyton.browser.json contains only a steps array, limited to 40 entries and 64 KiB. Use the existing declarative browser actions, including reload to check saved data. Supply a meaningful assertion after interacting. Peyton supplies the local origin, 1280 × 800 and 390 × 844 viewports, and fresh browser contexts. Neither application-specified URLs nor response mocks are available in this mode. This verifies the paths exercised by the recipe.
+
+After successful delivery, a static product runs at a dedicated loopback address. The browser test server uses the same content and response policy. On restart only registered, enabled products with matching verification evidence return to their saved ports. The browser origin holds user data. An occupied port is retried without substituting a different origin. Previously delivered apps remain offline until explicitly started.
 
 ## Operating target
 
