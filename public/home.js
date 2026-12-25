@@ -1,3 +1,4 @@
+import { createGoalBuild } from './goal-build.js';
 import { homeBlockers } from './blocker-guidance.js';
 import { evidencePanel } from './evidence-panel.js';
 import {
@@ -23,6 +24,7 @@ const date = at =>
   new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export function createHome({ state, api, refresh, notify, openDialog, modal, renderApp }) {
+  const goals = createGoalBuild({ state, api, refresh, notify, openDialog, modal });
   const marker = () => 'peyton-briefing-' + state.workspace;
   const first = new Date(Date.now() - 86400000).toISOString();
   let renderedAt;
@@ -35,10 +37,12 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     if (!localStorage.getItem(marker())) localStorage.setItem(marker(), since);
     const { data, workspace } = state;
     const { progress, decisions: rawDecisions, reviews, events, runs, byId } = delivery(data, workspace, since);
-    const visibleProgress = progress.map(row => ({
-      ...row,
-      blocked: row.blocked.filter(({ ticket }) => !recordingsReady(data, ticket))
-    }));
+    const visibleProgress = progress
+      .filter(row => !row.project.goalProject)
+      .map(row => ({
+        ...row,
+        blocked: row.blocked.filter(({ ticket }) => !recordingsReady(data, ticket))
+      }));
     const decisions = homeDecisions(rawDecisions, data, workspace);
     const projectName = id => progress.find(p => p.project.id === id)?.project.name;
     const activity = event =>
@@ -94,6 +98,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       <div class="actions">${action('delivery', project.id, 'Delivery review')}${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
     };
     return html`<div class="delivery-home">${pageHeading('Home', 'Since ' + date(since), action('caught-up', workspace, 'Mark caught up'))}
+      ${goals.view(progress, runs)}
       ${homeBlockers(visibleProgress)}
       <section class="briefing"><h2>While you were away</h2>
       <div class="home-metrics">${[
@@ -136,6 +141,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       <p class="hint">Space API spend including estimates and reservations · $${(data.aiUsage?.[workspace]?.total?.apiUsd ?? 0).toFixed(2)} all time</p></div>`;
   }
   async function handle(action, key) {
+    if (await goals.handle(action, key)) return true;
     if (action === 'enable-inbox' || action === 'disable-inbox') {
       const project = state.data.projects.find(p => p.id === key && p.workspace === state.workspace);
       const policy = state.data.inboxPolicies?.find(p => p.projectId === key);
@@ -263,6 +269,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
     return true;
   }
   async function submit(form, values, dialog) {
+    if (await goals.submit(form, values, dialog)) return true;
     if (form.dataset.home === 'replay-build') {
       notify('Starting the checked offline demo. It closes when the checks finish.');
       const result = await api('/api/projects/' + values.projectId + '/review-builds/' + values.key + '/replay', {

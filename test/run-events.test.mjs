@@ -163,3 +163,79 @@ test('opening an older database moves embedded run events into run_events once',
   t.after(() => store.close());
   assert.equal(store.runEventCount('r1'), 2);
 });
+
+test('nested mission transactions roll back only the failed savepoint and honor outer rollback', async t => {
+  const store = createStore(await dataDir(t));
+  t.after(() => store.close());
+  const set = id => store.put('local_settings', { id });
+  store.atomic(() => {
+    set('kept');
+    assert.throws(
+      () =>
+        store.atomic(() => {
+          set('dropped');
+          throw Error('inner');
+        }),
+      /inner/
+    );
+    store.atomic(() => set('also-kept'));
+  });
+  assert.throws(
+    () =>
+      store.atomic(() => {
+        store.atomic(() => set('rolled-back'));
+        throw Error('outer');
+      }),
+    /outer/
+  );
+  assert.deepEqual(
+    store.all('local_settings').map(r => r.id),
+    ['kept', 'also-kept']
+  );
+});
+
+test('an interrupted shared edit pauses affected jobs before dispatch without reopening delivered tickets', async t => {
+  const dir = await dataDir(t);
+  let store = createStore(dir);
+  const ticket = (id, path, status) => {
+    const p = store.put('projects', { id, path, workspace: 'work' });
+    const t = store.newTicket(p, { title: 'Example' }, id);
+    store.put('tickets', { ...t, status });
+    store.put('queue', { id, ticketId: id, projectId: id, status: 'queued' });
+  };
+  ticket('active', '/example', 'in_progress');
+  ticket('neighbor', '/example', 'ready');
+  ticket('independent', '/other', 'ready');
+  ticket('finished', '/done', 'done');
+  ticket('reviewed', '/review', 'review');
+  store.put('runs', run('edit', { projectId: 'active', ticketId: 'active', allowEdits: true }));
+  for (const key of ['finished', 'reviewed'])
+    store.put('runs', run('check' + key, { type: 'verification', projectId: key, ticketId: key }));
+  store.close();
+  store = createStore(dir);
+  t.after(() => store.close());
+  for (const key of ['active', 'neighbor']) {
+    const job = store.get('queue', key);
+    assert.equal(job.status, 'paused');
+    assert.equal(job.waitingOn, 'failure');
+  }
+  assert.equal(store.get('queue', 'independent').status, 'queued');
+  assert.equal(store.get('tickets', 'active').condition, 'interrupted');
+  assert.equal(store.get('tickets', 'finished').status, 'done');
+  assert.equal(store.get('tickets', 'reviewed').status, 'review');
+});
+test('worker progress invalidates the change feed without rescanning historical outcomes', async t => {
+  const store = createStore(await dataDir(t));
+  t.after(() => store.close());
+  store.put('runs', run('active'));
+  const before = store.outcomeVersion(),
+    version = store.version();
+  for (let i = 0; i < 200; i++) store.appendRunEvent('active', event(i));
+  assert.equal(store.outcomeVersion(), before);
+  assert.ok(store.version() > version);
+  store.appendRunEvent('active', event(201, 'usage'));
+  assert.ok(store.outcomeVersion() > before);
+  const used = store.outcomeVersion();
+  store.put('runs', run('active', { status: 'succeeded' }));
+  assert.ok(store.outcomeVersion() > used);
+});

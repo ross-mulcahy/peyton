@@ -76,7 +76,9 @@ export function createDraftReviewUI({ state, $, api, escape, providerName }) {
       current.stale = false;
       render(preview, form);
       status.textContent =
-        'Recommended assignments are ready. Review or override each phase before importing. Importing starts no work and authorizes no spending.';
+        state.data.runs.find(r => r.id === runId)?.context?.project?.autonomy === 'L3'
+          ? 'Review the assignments. Importing starts autopilot under the project limits.'
+          : 'Recommended assignments are ready. Review or override each phase before importing. Importing starts no work and authorizes no spending.';
       submit.disabled = false;
     } catch (error) {
       if (current === request && form.isConnected)

@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
+import { beginArtifacts, finishArtifacts } from '../lib/artifacts.mjs';
+import { randomUUID } from 'node:crypto';
 import { createWorkspace } from '../lib/ticket-workspace.mjs';
 import { containedFailure } from '../lib/failure-scope.mjs';
 import { planUnchanged, planSignature } from '../lib/queue.mjs';
@@ -164,6 +166,15 @@ test('AU-52: project QA retains unobserved checks as gaps and does not approve a
   assert.ok(!app.store.all('local_settings').some(s => s.id === 'delivery:' + p.id));
 });
 
+async function savedChange(path, folder) {
+  const id = randomUUID();
+  const baseline = await beginArtifacts(path, ['a']);
+  baseline.root = folder;
+  return {
+    id,
+    ...(await finishArtifacts(baseline, [], join(path, '..', 'workspace', 'runs', id), new AbortController().signal))
+  };
+}
 async function candidateFixture(t, reviewer = null, hold = null) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-l4-')));
   const path = join(dir, 'project'),
@@ -189,7 +200,7 @@ async function candidateFixture(t, reviewer = null, hold = null) {
         if (hold) return hold(signal);
         if (reject && calls.at(-1) === 'candidate')
           return { passed: false, log: 'AssertionError: expected a compatible value', exitCode: 1 };
-        return { passed: true, log: '1 test', exitCode: 0 };
+        return { passed: true, log: '1 passed', exitCode: 0 };
       }
     }
   });
@@ -608,7 +619,9 @@ for (const approve of [true, false])
       return {
         verdict: approve ? 'approve' : 'changes_requested',
         summary: 'Reviewed',
-        criteria: approve ? [] : [{ id: 'one', status: 'not_met', evidence: 'Missing test' }],
+        criteria: approve
+          ? [{ id: 'AC1', status: 'met', evidence: 'app.js:1' }]
+          : [{ id: 'one', status: 'not_met', evidence: 'Missing test' }],
         findings: []
       };
     });
@@ -630,7 +643,7 @@ for (const approve of [true, false])
     app.store.put('queue', completed);
     app.store.put('runs', {
       ...run,
-      id: 'change',
+      ...(await savedChange(path, copy.path)),
       ticketId: item.id,
       projectId: p.id,
       phaseId: 'build',
@@ -659,7 +672,7 @@ for (const approve of [true, false])
     assert.equal(await readFile(join(path, 'a'), 'utf8'), 'original');
     if (approve) {
       assert.equal(result.status, 'review');
-      assert.equal(result.verified?.buildRunId, 'change');
+      assert.equal(result.verified?.buildRunId, app.store.all('runs').find(r => r.type === 'execute').id);
       assert.equal(result.verified?.reviewRunId, reviews[0].id);
       assert.equal(mission().checks.filter(c => c.ticketId === item.id && c.status === 'passed').length, 2);
     } else {
@@ -705,7 +718,9 @@ test('AU-51 full local mission parks a live-only review and checks the independe
     return {
       verdict: live ? 'changes_requested' : 'approve',
       summary: 'Reviewed',
-      criteria: live ? [{ id: 'AC3', status: 'not_met', evidence: 'Pending' }] : [],
+      criteria: live
+        ? [{ id: 'AC3', status: 'not_met', evidence: 'Pending' }]
+        : [{ id: 'AC1', status: 'met', evidence: 'app.js:1' }],
       findings: live
         ? [
             {
@@ -748,7 +763,7 @@ test('AU-51 full local mission parks a live-only review and checks the independe
     app.store.put('queue', completed);
     app.store.put('runs', {
       ...run,
-      id: 'change-' + t.id,
+      ...(await savedChange(path, workspace.path)),
       ticketId: t.id,
       projectId: p.id,
       phaseId: 'build',

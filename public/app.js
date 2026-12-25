@@ -659,7 +659,7 @@ async function prepareModelRetry(runId) {
 
 function runDialog(runId) {
   const run = state.data.runs.find(r => r.id === runId);
-  const review = run.type === 'scope' && run.status === 'succeeded' && !run.imported;
+  const review = !run.goal && run.type === 'scope' && run.status === 'succeeded' && !run.imported;
   openDialog(
     'run',
     runId,
@@ -1081,7 +1081,8 @@ async function poll() {
       if (modal.open && state.dialog?.kind === 'run') {
         const run = state.data.runs.find(r => r.id === state.dialog.key);
         const previous = old?.runs.find(r => r.id === run.id);
-        if (previous?.status === 'running' && run.status !== 'running' && run.type === 'scope') runDialog(run.id);
+        if (previous?.status === 'running' && run.status !== 'running' && !run.goal && run.type === 'scope')
+          runDialog(run.id);
         else if ($('#run-live') && !$('#import-form')) {
           const issue = providerIssue(run);
           if (issue?.at !== providerIssue(previous ?? {})?.at && issue)
@@ -1113,7 +1114,11 @@ async function poll() {
       state.lastRunSignature = signature;
     }
     updateProgressPanels();
-    if (wasActive && !state.data.active) {
+    if (
+      wasActive &&
+      !state.data.active &&
+      !old?.runs.some(r => r.status === 'running' && (r.goal || r.context?.ticket?.goalRunId))
+    ) {
       if (modal.open) $('#dialog-announcement').textContent = 'Run finished. Review its output and any questions.';
       else notify('Run finished. Review its output and any questions.');
     }
