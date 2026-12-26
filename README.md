@@ -10,9 +10,13 @@ A local-first AI project manager for Work and Personal. Plan projects, review ti
 - Use Codex through ChatGPT sign-in, optional DeepSeek API calls and cached Context7 documentation.
 - Capture ideas through iCloud Drive and back up your local workspace.
 
+## Always-on development
+
+[Deploy to a private Debian 13 VM on Proxmox](docs/PROXMOX.md) to keep Peyton working when your Mac is off. The guest supports sandboxed goal checks, [additional coding workers](docs/DISTRIBUTED.md) and [automatic self-hosted web deployments](docs/SELF_HOSTED_APPS.md) with separate SQLite databases.
+
 ## Quick start
 
-Requires Node.js 24.11+ (an LTS line). Node 26 LTS is what CI runs and what the desktop app bundles. Native desktop packaging and sandboxed project checks require macOS. Browser checks use installed Google Chrome.
+Requires Node.js 24.11+ (an LTS line). Node 26 LTS is what CI runs and what the desktop app bundles. Native desktop packaging requires macOS. The desktop uses installed Google Chrome. The Debian guest uses Chromium.
 
 ```sh
 git clone https://github.com/ross-mulcahy/peyton.git
@@ -23,7 +27,7 @@ npm start
 
 Open <http://127.0.0.1:4310>. Connect providers in **Connections**; for Codex, install the Codex CLI and run `codex login` using ChatGPT sign-in. API providers have separate billing.
 
-Project records, screenshots, credentials and backups are stored locally under `data/`, which is excluded from Git. Starting a worker sends the selected task context and supported attachments to that provider. Peyton is designed for a trusted, single-user Mac, not an internet-facing server.
+Project records, screenshots, credentials and backups are stored locally under `data/`, which is excluded from Git. Starting a worker sends the selected task context and supported attachments to that provider. Keep the single-user dashboard private on the Mac or a dedicated guest. Only application sites should be exposed through an HTTPS proxy.
 
 ## Development
 

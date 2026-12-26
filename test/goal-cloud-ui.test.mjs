@@ -428,3 +428,17 @@ test('late or invalid invitation responses never populate fields or expose a lin
     assert.equal(field.value, '');
   }
 });
+
+test('Personal server builds have a self-hosted choice without a Spacefast target', async () => {
+  const { ui, state, submit, requests, project, view } = setup();
+  state.data.linuxHost = true;
+  await ui.handle('goal-build', '');
+  assert.match(state.dialog.markup, /value="self-hosted"/);
+  assert.doesNotMatch(state.dialog.markup, /value="cloud"|value="persistent"/);
+  await submit('', 'self-hosted');
+  assert.equal(requests[0].body.product, 'self-hosted');
+  assert.equal('cloudTeam' in requests[0].body, false);
+  Object.assign(project, { goalSelfHosted: true, goalPersistent: true, goalApi: true, goalCloud: false });
+  assert.match(view(null), /Self-hosted project/);
+  assert.doesNotMatch(view(null), /Show in Finder|Open hosted app/);
+});

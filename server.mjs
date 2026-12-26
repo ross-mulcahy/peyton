@@ -207,7 +207,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.argv[2] === '--recovery-grant'
         ? await (await import('./lib/recovery-host.mjs')).localVerifiers(process.argv[3], process.argv[4])
         : [];
-    app = createApp({ recoveryGrants });
+    if (process.argv[2] === '--guest') {
+      if (process.platform !== 'linux' || process.getuid() === 0)
+        throw Error('The Debian guest needs its own non-root service account.');
+      process.umask(0o077);
+      const { guestWorkspace, guestRoot } = await import('./lib/guest.mjs');
+      app = createApp(guestWorkspace(guestRoot));
+    } else app = createApp({ recoveryGrants });
   } catch (error) {
     console.error(error.message);
     process.exit(1);

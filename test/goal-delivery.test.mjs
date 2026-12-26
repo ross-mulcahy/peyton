@@ -749,3 +749,19 @@ test('integration inherits disjoint edits and automatically repairs marker resid
   assert.equal(await readFile(join(delivery.path, 'policy.txt'), 'utf8'), 'left and right policy\n');
   assert.equal((await exec(process.execPath, ['example.js'], { cwd: delivery.path })).stdout, '2\n');
 });
+
+test('self-hosting selects the signed-in SQL contract and never requests public publication', async t => {
+  const f = await fixture(t, {
+    scope: async () => {
+      throw Error('End fixture after verifying project options.');
+    }
+  });
+  await assert.rejects(f.post({ product: 'self-hosted', cloudTeam: 'public' }), /Personal self-hosted/);
+  const { projectId } = await f.post({ product: 'self-hosted' });
+  const p = f.app.store.get('projects', projectId);
+  assert.ok(p.goalWeb && p.goalApi && p.goalSelfHosted && p.goalPersistent);
+  assert.equal(p.goalCloud, undefined);
+  assert.equal(p.cloudRoot, undefined);
+  assert.equal(p.cloudTeam, undefined);
+  await assert.rejects(f.settled(projectId), /End fixture/);
+});
