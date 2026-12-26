@@ -72,6 +72,12 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-33** Provide optional read-only monitoring snapshots to authenticated members of a configured self-hosted site. Include collection time, host metrics, configured local health checks, available cluster inventory and release pointers. Isolate monitoring credentials from sites and workers. A browser request cannot trigger a probe or infrastructure change.
 
+**GD-34** Monitor self-hosted web releases independently of the coding queue. Require two matching browser failures on the same release within ten minutes, a previously healthy fallback and a fresh successful check of that fallback before atomically rolling back web assets. Preserve database state, sessions and explicit operator overrides. Reject administrative, network or database errors as rollback evidence. Quarantine the failed release while accepting verified corrections.
+
+**GD-35** For enabled Personal self-hosted goals, continue ownership across a single verified revision chain. While idle, replay signed-off browser journeys in an isolated copy, monitor bound recovery receipts and process one queued improvement. Allow one subscription follow-up per family per rolling 24 hours, with 20-minute and two-million-token budgets and the usual independent checks. Support pause, resume, recent activity and automatic handover to the delivered successor. Never send live data, URLs or probe logs as repair instructions.
+
+**GD-36** When a goal check or review requires changes and another attempt is allowed, record the failure and replan the remaining execution around repair, verification and review. Prioritise downstream integration of repaired tickets and defer new branches under repeated failure pressure. Restore normal parallelism when pressure clears. Preserve approved scope, dependencies, workspaces, verification requirements, permissions and spending limits. Show recovery progress and history on Home.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

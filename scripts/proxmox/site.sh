@@ -122,4 +122,5 @@ for target in "$unit.service" "$sync.service" "$sync.timer";do
 done
 systemctl daemon-reload
 systemctl enable --now "$unit.service" "$sync.timer"
+bash scripts/proxmox/recover.sh "$name" "$port"
 echo "Installed $unit and $sync.timer for $origin on 127.0.0.1:$port."

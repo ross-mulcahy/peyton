@@ -12,7 +12,7 @@ A local-first AI project manager for Work and Personal. Plan projects, review ti
 
 ## Always-on development
 
-[Deploy to a private Debian 13 VM on Proxmox](docs/PROXMOX.md) to keep Peyton working when your Mac is off. The guest supports sandboxed goal checks, [on-demand worker VMs](docs/DISTRIBUTED.md) and [self-hosted web deployments](docs/SELF_HOSTED_APPS.md) with SQLite or PostgreSQL. New goals show milestones, blocked dependencies and the longest remaining path. Workers can start from existing guests or pinned templates with separately managed first-boot enrollment. A private dashboard can consume [read-only host and cluster monitoring](docs/SELF_HOSTED_APPS.md#optional-monitoring). For public apps, you can reserve a pool of [automatic DNS and HTTPS sites](docs/INGRESS.md).
+[Deploy to a private Debian 13 VM on Proxmox](docs/PROXMOX.md) to keep Peyton working when your Mac is off. The guest supports sandboxed goal checks, [on-demand worker VMs](docs/DISTRIBUTED.md) and [self-hosted web deployments](docs/SELF_HOSTED_APPS.md) with SQLite or PostgreSQL. New goals show milestones, blocked dependencies and the longest remaining path. After a failed check or review, Peyton reschedules repairs and integration while keeping the original ticket requirements. Self-hosted apps support [automatic release recovery and ongoing project maintenance](docs/SELF_HOSTED_APPS.md#ongoing-project-maintenance). Workers can start from existing guests or pinned templates with separately managed first-boot enrollment. A private dashboard can consume [read-only host and cluster monitoring](docs/SELF_HOSTED_APPS.md#optional-monitoring). For public apps, you can reserve a pool of [automatic DNS and HTTPS sites](docs/INGRESS.md).
 
 ## Quick start
 

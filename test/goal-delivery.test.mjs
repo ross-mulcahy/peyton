@@ -239,6 +239,21 @@ test('the last repair receives a new diagnostic strategy on repeated goal failur
   assert.match(prompts[1], /Isolate the first failed case/);
   assert.match(prompts[2], /Test a different root cause/);
   assert.doesNotMatch(prompts[3], /GOAL REPAIR/);
+  const mission = (await f.api('GET', '/api/state')).autopilot.find(m => m.projectId === projectId);
+  assert.deepEqual(
+    mission.progress.replans.map(step => [step.trigger, step.stage]),
+    [
+      ['checks', 'superseded'],
+      ['checks', 'verified']
+    ]
+  );
+  assert.equal(mission.progress.contained, false);
+  for (const step of mission.progress.replans) {
+    const run = f.app.store.get('runs', step.runId);
+    assert.equal(step.id, mission.ticketIds[0]);
+    assert.equal(run.status, 'failed');
+    assert.equal(run.type, 'verification');
+  }
 });
 async function until(predicate, attempts = 500) {
   for (let i = 0; i < attempts; i++) {
@@ -846,6 +861,11 @@ test('a no-edit response to a goal rejection returns the exact tested change to 
   assert.match(reviews[1], /Current ticket passed 1 tests?/);
   assert.match(reviews[1], /Missing assertion/);
   assert.doesNotMatch(reviews[1], /Untrusted builder/);
+  const mission = (await f.api('GET', '/api/state')).autopilot.find(m => m.projectId === projectId);
+  assert.deepEqual(
+    mission.progress.replans.map(step => [step.trigger, step.stage]),
+    [['review', 'verified']]
+  );
 });
 
 test('repeated no-edit objections exhaust review attempts without delivering', async t => {
@@ -856,6 +876,11 @@ test('repeated no-edit objections exhaust review attempts without delivering', a
   assert.equal(f.calls.filter(c => c === 'review').length, 3);
   assert.match(prompts[1], /Trace each blocking finding \(AC1\)/);
   assert.match(prompts[2], /previous repair left the tested files unchanged/);
+  const mission = (await f.api('GET', '/api/state')).autopilot.find(m => m.projectId === projectId);
+  assert.deepEqual(
+    mission.progress.replans.map(step => step.stage),
+    ['superseded', 'held']
+  );
   assert.ok(!f.status(projectId).delivery);
   assert.ok(!f.app.store.where('tickets', 'projectId', projectId)[0].verified);
 });

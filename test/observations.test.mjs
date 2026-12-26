@@ -103,6 +103,7 @@ test('snapshots are opt-in, origin scoped, private and joined with the current r
   );
   const feed = siteObservations(site, root);
   assert.deepEqual(feed.release, { active: 'a', previous: 'b' });
+  assert.equal(siteObservations({ ...site, protection: () => ({ failed: 'b' }) }, root).release.previous, null);
   assert.doesNotMatch(JSON.stringify(feed), /private/);
   assert.throws(() => siteObservations({ ...site, origin: 'https://other.test' }, root));
   await chmod(path, 0o644);

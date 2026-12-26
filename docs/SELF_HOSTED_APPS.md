@@ -45,7 +45,34 @@ app rollback "$site"
 
 `login` prints a one-use owner URL valid for one minute. `invite` issues a one-use URL for a viewer or editor valid for ten minutes. Share only the intended member's link privately. Up to 16 member slots are available. Invited users can see all current shared records, including archives. Browser sessions last up to 30 days. Revocation takes effect on subsequent requests. No invitations are sent automatically.
 
-Rollback swaps the active and previous web releases atomically, retaining data, revision counters and memberships. It also pauses automatic publication so the next timer tick cannot undo the rollback. Run rollback again to reactivate the latest tracked release and resume automatic updates. After upgrading Peyton, restart the site service to load the updated host code.
+Manual rollback swaps the active and previous web releases atomically, retaining data, revision counters and memberships. It also pauses automatic publication so the next timer tick cannot undo the rollback. Run rollback again to reactivate the latest tracked release and resume automatic updates. After upgrading Peyton, restart the site service to load the updated host code.
+
+## Automatic web recovery
+
+New sites created by `site.sh` have a separate recovery timer. On an existing site, upgrade the coordinator, restart the site service, then as root run the following. Substitute the site directory name and the exact loopback port. The timer checks again roughly 90 seconds after each completed probe.
+
+```sh
+bash /opt/peyton/current/scripts/proxmox/recover.sh notes 4320
+systemctl start peyton-recover-notes.service
+journalctl -u peyton-recover-notes.service -n 10
+app status "$site"
+```
+
+The service checks SQL access, the live release hash, anonymous records rejection and the exact entry document on loopback. It opens a disposable, sandboxed Chromium session with the immutable release files. Requests are intercepted in memory. The browser has no production login or access to records. The smoke check looks for uncaught JavaScript errors, missing scripts and an empty page at startup. It cannot certify signed-in workflows, public DNS or TLS. A release must render a meaningful signed-out page in that short check. For apps with intentionally blank or delayed startup, disable recovery with `systemctl disable --now peyton-recover-notes.timer` and wait for any active check to finish.
+
+A healthy check qualifies the current release as a fallback for future deployments. The host retains that fallback even if another deployment arrives before its replacement passes. The first matching failure is marked `suspect`. A second consecutive failure of the same kind on the same release within ten minutes triggers a fresh browser check of the proven predecessor. Only if the predecessor passes, the live service and database still respond correctly and the release has not switched does the host atomically roll back the web assets. Records, sessions, memberships and revisions stay in place. A manual rollback takes precedence. Without a safe fallback the check reports `blocked`. Infrastructure errors report `unavailable` and interrupt the failure streak. No release is promoted on that evidence.
+
+After automatic rollback, `app status "$site"` shows the failed release in `recovery.failed`. The timer can resume reporting healthy while retaining the incident. A bound site keeps the failed project's tracking receipt so a verified correction can advance from that delivery. The sync timer refuses to republish the same failed web bytes. A new approved descendant can deploy a different bundle through the normal verification path. Unbound standalone sites need a direct deployment for the next update. To trigger one check outside the timer, run `app recover "$site" 4320` as the service account.
+
+## Ongoing project maintenance
+
+On Home, use **Enable maintenance** for an existing Personal self-hosted goal, or leave **Maintain this app after delivery** checked when starting a new one. API clients can include `"care": true` on new Personal self-hosted goals. Keep the coordinator running with a signed-in subscription provider and independent review enabled. The project keeps its policy across a single verified sequence of updates. A fork or broken chain suspends automatic selection.
+
+- Every 30 seconds the idle, unpaused coordinator considers one due project. It replays the desktop and mobile journey about every six hours against a fresh copy of the verified build with isolated data. A failed interaction must recur at the same step after at least a minute. Browser setup failures and invalid receipts do not start repairs.
+- On the same guest, fresh site recovery reports can trigger a repair after automatic rollback or repeated release-specific failures without a usable fallback. Reports must match the site binding, project, run and delivery fingerprint. The coordinator never copies production records or raw browser messages into the worker request. A manual rollback pauses publication.
+- **Plan improvement** queues a brief of up to 1,000 characters for the next eligible turn. A confirmed site regression takes priority. Superseding the target revision invalidates its queued brief. **Pause maintenance** prevents new maintenance builds and retains a pending brief. It leaves running jobs and the separate web recovery timer alone.
+- Each project family can start one automatic follow-up per rolling 24 hours. Every automatic run has a 20-minute budget and a two-million-token budget. A running model turn can exceed the remaining token budget. The reservation is saved before starting work and survives restarts. A failed launch can consume the reservation. A regression repair is attempted only once per delivered mission. Normal checks and review apply before a bound site's sync timer can publish the result.
+- Home shows the latest status and up to twelve recent maintenance events. Isolated checks alone cannot confirm the live site. A passing startup probe cannot verify authenticated workflows or an external route.
 
 ## Storage and backup
 
@@ -59,7 +86,7 @@ app restore /var/lib/peyton-sites/notes-backup-01 /var/lib/peyton-sites/notes-re
 app status /var/lib/peyton-sites/notes-recovered
 ```
 
-Only restore trusted snapshots. The destination must be new. A snapshot holds plaintext data, release assets and tracking metadata. Store encrypted copies off the guest and preserve private owner permissions. Restore generates a new owner key and clears all sessions and member grants. To switch, stop the sync timer, sync service and site service, retain the original directory, move the verified recovery directory to the original path and restart the site service. Verify the app and reissue access before restarting the timer. The timer may publish newer deliveries once resumed.
+Only restore trusted snapshots. The destination must be new. A snapshot holds plaintext data, release assets and tracking metadata. Store encrypted copies off the guest and preserve private owner permissions. Restore generates a new owner key and clears all sessions and member grants. To switch, stop both the sync and recovery timers, their services and the site service, retain the original directory, move the verified recovery directory to the original path and restart the site service. Verify the app and reissue access before restarting the timers. A restore clears recovery history, so a new healthy check is required to establish a fallback. The sync timer may publish newer deliveries once resumed.
 
 ## PostgreSQL
 
@@ -85,12 +112,12 @@ PEYTON_SITE_POSTGRES=peyton_notes bash /opt/peyton/current/scripts/proxmox/site.
 For an **existing manually provisioned site**, use the `app` function above. Stop all writers first. Check each command before continuing and compare the record count, state revision and active hash before restarting. The final status must identify the expected database under `postgres`.
 
 ```sh
-systemctl stop peyton-sync-notes.timer peyton-sync-notes.service peyton-site-notes.service
+systemctl stop peyton-recover-notes.timer peyton-recover-notes.service peyton-sync-notes.timer peyton-sync-notes.service peyton-site-notes.service
 app status "$site"
 app backup "$site" /var/lib/peyton-sites/notes-before-pg
 app postgres "$site" peyton_notes
 app status "$site"
-systemctl start peyton-site-notes.service peyton-sync-notes.timer
+systemctl start peyton-site-notes.service peyton-sync-notes.timer peyton-recover-notes.timer
 ```
 
 Migration imports the product rows in bounded batches inside one PostgreSQL transaction, verifies the inventories and then commits the SQLite switch. It refuses to overwrite an existing `peyton` schema. If interrupted, inspect `app status` with writers still stopped. A site reporting SQLite retains the authoritative local rows. If PostgreSQL committed before the local switch, retain that unused database for inspection and retry with a fresh one. A site reporting PostgreSQL requires its matching server. Missing or incompatible storage stops data access and release promotion.
