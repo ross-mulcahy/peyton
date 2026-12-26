@@ -84,6 +84,13 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-39** Replan within an authorised goal ticket. For an eligible first browser-only failure, require two fresh full verification passes on the same captured change before review. Route recurring failures to bounded repair. For independently rejected criteria with disjoint file evidence, support two focused repair steps separated by checks. Retain the final independent review and all prerequisite gates.
 
+**GD-40** Plan up to three ranked features for enabled Personal self-hosted projects from verified project context. Require a healthy replay and a bounded subscription-only planner with no tools. Preserve the priority of production recovery, owner requests and quality work. Track delivery evidence, suppress likely duplicates and stop at the end of each cycle.
+
+**GD-41** Adapt eligible plans with reviewed prerequisite tickets before execution and regression gates before final integration following repeated parent failures. Preserve the original scope, downstream dependencies, test floor, review gates, time and token limits across restarts.
+
+**GD-42** Move ownership of a completed Personal self-hosted project between idle trusted coordinators. Bind a move to one recipient, retire the source family, preserve pending work and rolling reservations, and verify the build independently before activation. Keep credentials, deployment permissions and customer records local. Support separate new-project starters with explicit care choices.
+
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

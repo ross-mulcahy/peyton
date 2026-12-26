@@ -15,7 +15,12 @@ function fixture() {
     data: { projects: [project], autopilot: [mission], goalCare: { deck: care }, linuxHost: true }
   };
   const product = Object.assign(new EventTarget(), { value: 'auto' });
-  const hint = { hidden: true };
+  const maintenance = Object.assign(new EventTarget(), { checked: true });
+  const roadmap = {};
+  const hint = {
+    hidden: true,
+    querySelector: selector => ({ '[name="care"]': maintenance, '[name="roadmap"]': roadmap })[selector]
+  };
   const requests = [];
   const ui = createGoalBuild({
     state,
@@ -29,7 +34,7 @@ function fixture() {
     openDialog: (kind, key, title, markup) => (state.dialog = { kind, key, markup })
   });
   const render = (runs = []) => String(ui.view([{ project, mission }], runs));
-  return { ui, state, mission, project, care, render, requests, hint, product };
+  return { ui, state, mission, project, care, render, requests, hint, product, maintenance, roadmap };
 }
 
 test('maintenance is visible by default only when a new Personal self-hosted goal is selected', async () => {
@@ -271,4 +276,162 @@ test('goal plan changes show the repair stage and link only the matching run', (
   assert.match(markup, /#1 &lt;Check&gt; · Review requested changes · Replanned again/);
   assert.match(markup, /data-action="run" data-id="failed">Checks failed<\/button> · Rechecking the repair/);
   assert.doesNotMatch(markup, /data-id="other"/);
+});
+
+test('roadmap defaults on for new maintained Personal server goals and cannot leak from stale form controls', async () => {
+  const { ui, state, requests, product, maintenance, roadmap } = fixture();
+  await ui.handle('goal-build', '');
+  assert.match(state.dialog.markup, /name="roadmap" checked/);
+  assert.match(state.dialog.markup, /3 minutes and 100,000 tokens/);
+  assert.ok(maintenance.disabled && roadmap.disabled);
+  product.value = 'self-hosted';
+  product.dispatchEvent(new Event('change'));
+  assert.ok(!maintenance.disabled && !roadmap.disabled);
+  const send = async (values, key = '') => {
+    await ui.submit(
+      { id: 'goal-build-form' },
+      { product: 'self-hosted', care: 'on', roadmap: 'on', goal: 'Test', maxMinutes: 50, maxTokens: 400000, ...values },
+      { kind: 'goal-build', key }
+    );
+    return requests.at(-1)[1];
+  };
+  assert.equal((await send({})).roadmap, true);
+  const maintenanceOnly = await send({ roadmap: undefined });
+  assert.ok(maintenanceOnly.care && !('roadmap' in maintenanceOnly));
+  maintenance.checked = false;
+  maintenance.dispatchEvent(new Event('change'));
+  assert.ok(roadmap.disabled);
+  assert.ok(!('roadmap' in (await send({ care: undefined }))));
+  assert.ok(!('roadmap' in (await send({ product: 'auto' }))));
+  assert.ok(!('roadmap' in (await send({}, 'deck'))));
+  state.workspace = 'work';
+  await ui.handle('goal-build', '');
+  assert.doesNotMatch(state.dialog.markup, /name="roadmap"/);
+  assert.ok(!('roadmap' in (await send({}))));
+});
+
+test('roadmap history and priorities are escaped, ordered and limited to the project', async () => {
+  const { render, ui, care, requests, state } = fixture();
+  Object.assign(care, {
+    enabled: true,
+    status: 'watching',
+    roadmap: true,
+    roadmapStatus: 'planned',
+    roadmapAt: '2026-10-01T10:00:00Z',
+    roadmapRemaining: 0,
+    roadmapUsage: 101,
+    roadmapArchive: [
+      { title: 'Started first', status: 'started' },
+      { title: '<Finished>', status: 'verified' }
+    ],
+    backlog: [
+      {
+        id: 'p1',
+        kind: 'feature',
+        priority: 1,
+        title: 'Share <notes>',
+        reason: 'Make "sharing" easier',
+        acceptance: '<script>run()</script>'
+      },
+      { id: 'p2', kind: 'feature', priority: 2, title: 'Save dates', reason: 'Never forget' }
+    ]
+  });
+  const markup = render();
+  assert.match(markup, /Feature roadmap · Priorities set · Delivery verified · &lt;Finished&gt;/);
+  assert.match(markup, /Priority 1[\s\S]*Share &lt;notes&gt;[\s\S]*Priority 2[\s\S]*Save dates/);
+  assert.match(markup, /Success criteria.*&lt;script&gt;run\(\)&lt;\/script&gt;/);
+  assert.doesNotMatch(markup, /<script>|<Finished>|<notes>|care-renew/);
+  assert.match(markup, /101 tokens/);
+  assert.match(markup, /Stop roadmap and clear pending features/);
+  await ui.handle('care-dismiss', 'deck:p1');
+  assert.deepEqual(requests[0], ['/api/goals/care', { projectId: 'deck', enabled: true, dismiss: 'p1' }]);
+  state.workspace = 'work';
+  assert.doesNotMatch(render(), /Feature roadmap|Finished|Save dates/);
+  await assert.rejects(ui.handle('care-roadmap-off', 'deck'), /Refresh/);
+});
+
+test('feature controls reject stale clicks, keep maintenance separate and renew only after the cycle ends', async () => {
+  const { render, ui, care, requests } = fixture();
+  Object.assign(care, { enabled: true, status: 'healthy', roadmap: false, roadmapStatus: 'off', roadmapRemaining: 1 });
+  assert.match(render(), /Enable feature roadmap/);
+  await ui.handle('care-roadmap-on', 'deck');
+  Object.assign(care, {
+    roadmap: true,
+    roadmapStatus: 'planning',
+    backlog: [{ id: 'b', kind: 'brief', title: 'Request' }]
+  });
+  assert.doesNotMatch(render(), /care-roadmap-|care-renew|care-plan|care-dismiss/);
+  for (const action of ['care-roadmap-on', 'care-roadmap-off', 'care-plan', 'care-renew'])
+    await assert.rejects(ui.handle(action, 'deck'), /Refresh/);
+  await assert.rejects(ui.handle('care-dismiss', 'deck:b'), /Refresh/);
+  Object.assign(care, { roadmapStatus: 'complete', roadmapRemaining: 0 });
+  assert.doesNotMatch(render(), /care-renew/);
+  await assert.rejects(ui.handle('care-renew', 'deck'), /Refresh/);
+  care.roadmapRemaining = 1;
+  assert.match(render(), /Plan next features/);
+  await ui.handle('care-renew', 'deck');
+  care.inFlight = true;
+  await assert.rejects(ui.handle('care-renew', 'deck'), /Refresh/);
+  care.inFlight = false;
+  care.backlog = [{ id: 'p', kind: 'feature' }];
+  await assert.rejects(ui.handle('care-renew', 'deck'), /Refresh/);
+  await ui.handle('care-roadmap-off', 'deck');
+  assert.deepEqual(
+    requests,
+    [{ roadmap: true }, { roadmap: true, renew: true }, { roadmap: false }].map(fields => [
+      '/api/goals/care',
+      { projectId: 'deck', enabled: true, ...fields }
+    ])
+  );
+});
+
+test('a handoff suppresses stale maintenance and feedback controls, and an imported root can continue development', async () => {
+  const { render, ui, care, project, state, requests } = fixture();
+  Object.assign(care, { enabled: true, status: 'healthy', roadmap: true, roadmapStatus: 'planned' });
+  state.data.guestSites = { deck: 'https://demo.example.test' };
+  await ui.handle('goal-build', 'deck');
+  const dialog = state.dialog;
+  project.goalHandedOff = true;
+  assert.match(render(), /Ownership handed off/);
+  assert.doesNotMatch(render(), /Maintenance ·|Feature roadmap|Give feedback|Open self-hosted app/);
+  await assert.rejects(ui.handle('care-pause', 'deck'), /Refresh/);
+  await assert.rejects(ui.handle('goal-build', 'deck'), /receiving coordinator/);
+  await assert.rejects(ui.submit({ id: 'goal-build-form' }, { goal: 'Update' }, dialog), /receiving coordinator/);
+  assert.equal(requests.length, 0);
+  Object.assign(project, { goalHandedOff: false, goalImported: true });
+  assert.match(render(), /Imported verified build/);
+  assert.match(render(), /Maintenance ·/);
+  assert.match(render(), /Give feedback/);
+});
+
+test('restructured tickets link preparation to integration in the current plan only', () => {
+  const { state, mission, render } = fixture();
+  state.data.tickets = [
+    { id: 'part', title: 'Prepare <feature>' },
+    { id: 'finish', title: 'Integrate' }
+  ];
+  Object.assign(mission, {
+    status: 'running',
+    delivery: null,
+    restructures: [
+      { original: 1, reason: 'roadmap', prepId: 'part', integrationId: 'finish' },
+      { original: 2, reason: 'recovery', prepId: 'stale', integrationId: 'finish' }
+    ],
+    roadmap: { milestones: [{ checkpoint: 'finish', epics: [['part']] }] },
+    progress: {
+      counts: { running: 1, ready: 0, waiting: 1, held: 0, verified: 0 },
+      rows: [
+        { id: 'part', status: 'running', waitingFor: [] },
+        { id: 'finish', status: 'waiting', waitingFor: ['part'] }
+      ],
+      criticalPath: ['part', 'finish'],
+      milestones: [{ verified: 0, total: 2 }]
+    }
+  });
+  const markup = render();
+  assert.match(markup, /Peyton split 1 planned ticket/);
+  assert.match(markup, /Original ticket 1 · Roadmap feature/);
+  assert.match(markup, /Preparation · #1 Prepare &lt;feature&gt; · Running/);
+  assert.match(markup, /Integration · #2 Integrate · Waiting · Needs #1/);
+  assert.doesNotMatch(markup, /Original ticket 2|<feature>/);
 });

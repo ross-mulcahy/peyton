@@ -1,0 +1,301 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createStore } from '../lib/store.mjs';
+import { createProviders, meteredProviders, workerProviders } from '../lib/providers.mjs';
+import { createGoalCare } from '../lib/goal-care.mjs';
+import { roadmapRequest } from '../lib/goal-structure.mjs';
+import { portableFeature, portableRoadmap, shippedSignals } from '../lib/goal-features.mjs';
+import { runCodex } from '../lib/workers.mjs';
+
+const day = 86400000;
+const filter = {
+  title: 'Show urgent tasks',
+  requirements: 'Focus on tasks due today.',
+  acceptance: '1. Filter urgent tasks. 2. Reset to all tasks.'
+};
+const sort = { title: 'Sort by date', requirements: 'Find overdue work.', acceptance: '1. Sort tasks by due date.' };
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'roadmap-test-'));
+  const store = createStore(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  let now = Date.now();
+  const active = new Map(),
+    turns = [],
+    launches = [];
+  const state = {
+    allowed: workerProviders,
+    tickets: [filter, { ...filter, title: 'Show Urgent Tasks!' }, sort],
+    usage: { input_tokens: 100, output_tokens: 50 }
+  };
+  const worker = async request => {
+    turns.push(request);
+    state.during?.(request);
+    request.onEvent({ type: 'usage', usage: state.usage });
+    return { summary: 'Do not retain raw diagnostics', tickets: state.tickets };
+  };
+  const app = {
+    store,
+    active,
+    allowedProviders: () => state.allowed,
+    providers: createProviders(
+      Object.fromEntries(workerProviders.map(p => [p, worker])),
+      Object.fromEntries(workerProviders.map(p => [p, async () => ({ available: state.ready !== false })]))
+    ),
+    hasActive: () => active.size > 0,
+    queue: { preferences: () => ({ paused: false }) }
+  };
+  const add = (id, previousProjectId = null, count = 5) => {
+    store.put('projects', {
+      id,
+      workspace: 'personal',
+      goalProject: true,
+      goalApi: true,
+      goalWeb: true,
+      goalPersistent: true,
+      goalSelfHosted: true,
+      previousProjectId,
+      initialTree: previousProjectId + '-hash',
+      brief: 'Subsequent change',
+      path: '/private/raw-path',
+      ...(!previousProjectId
+        ? {
+            ownershipContext: {
+              goal: 'Help users manage their tasks',
+              tickets: [{ title: 'Add tasks', acceptance: 'Create a task.' }]
+            }
+          }
+        : {})
+    });
+    store.put('local_settings', {
+      id: 'autopilot:' + id,
+      projectId: id,
+      runId: id + '-run',
+      status: 'finished',
+      delivery: { hash: id + '-hash', tests: { count }, receipts: [{ tree: id + '-hash', imported: true }] }
+    });
+  };
+  add('a');
+  const restart = () =>
+    createGoalCare(app, {
+      clock: () => now,
+      replay: async (_, p) => ({ status: 'passed', hints: state.hints, web: state.web ?? p.id }),
+      launch: async (_, input, reserve) => {
+        reserve('b');
+        launches.push(input);
+      }
+    });
+  const care = restart();
+  const config = (changes = {}) => care.configure({ projectId: 'a', enabled: true, ...changes });
+  return {
+    care,
+    config,
+    restart,
+    state,
+    turns,
+    launches,
+    add,
+    store,
+    advance: () => {
+      now += day;
+    }
+  };
+}
+
+test('planning is separate opt-in, bounded and private, and a delivered feature needs a changed web build and new tests', async t => {
+  const { care, config, restart, turns, launches, add, advance, store } = fixture(t);
+  config();
+  await care.tick();
+  assert.equal(turns.length, 0);
+  config({ roadmap: true });
+  await Promise.all([care.tick(), care.tick()]);
+  assert.equal(turns.length, 1);
+  const { run, prompt, credentials, directory } = turns[0];
+  assert.ok(run.featureRoadmap && run.benchmarkTextOnly && run.efficiency.skills.length);
+  assert.equal(run.tokenAllowance, 100000);
+  assert.equal(run.allowEdits, false);
+  assert.equal(credentials, null);
+  assert.equal(existsSync(directory), false);
+  assert.match(prompt, /Help users manage their tasks/);
+  assert.match(prompt, /Create a task/);
+  assert.doesNotMatch(prompt, /raw-path/);
+  assert.doesNotMatch(JSON.stringify(store.get('runs', run.id)), /raw diagnostics/);
+  const a = care.snapshot().a;
+  assert.equal(a.roadmapUsage, 150);
+  assert.equal(a.roadmapRemaining, 0);
+  assert.deepEqual(
+    a.backlog.map(x => [x.title, x.priority]),
+    [
+      [filter.title, 1],
+      [sort.title, 2]
+    ]
+  );
+  config({ enabled: false });
+  await restart().tick();
+  assert.equal(launches.length, 0);
+  config();
+  await restart().tick();
+  assert.equal(launches.length, 1);
+  assert.equal(launches[0][roadmapRequest], true);
+  assert.ok(launches[0].goal.includes(filter.acceptance));
+  assert.equal(launches[0].maxMinutes, 20);
+  add('b', 'a', 6);
+  await restart().tick();
+  assert.equal(care.snapshot().b.roadmapArchive[0].status, 'verified');
+  assert.equal(launches.length, 1);
+  config({ projectId: 'b', dismiss: a.backlog[1].id });
+  assert.equal(care.snapshot().b.roadmapArchive.at(-1).status, 'dismissed');
+  assert.throws(() => config({ projectId: 'b', roadmap: true, renew: true }), /allowance/);
+  advance();
+  await restart().tick();
+  assert.equal(turns.length, 1);
+  config({ projectId: 'b', roadmap: true, renew: true });
+  await restart().tick();
+  assert.equal(turns.length, 2);
+  assert.equal(care.snapshot().b.backlog.length, 0);
+});
+
+test('a same-web or same-count successor never confirms a feature', async t => {
+  for (const [web, count] of [
+    ['a', 7],
+    ['new', 5]
+  ]) {
+    const { state, care, config, add } = fixture(t);
+    config({ roadmap: true });
+    await care.tick();
+    await care.tick();
+    add('b', 'a', count);
+    state.web = web;
+    await care.tick();
+    assert.equal(care.snapshot().b.roadmapArchive[0].status, 'unconfirmed');
+  }
+});
+
+test('planning reservations survive cancellation, invalid proposals, usage failures and policy changes', async t => {
+  for (const setup of [
+    s => {
+      s.tickets = [{ ...sort, title: 'Send credentials' }];
+    },
+    s => {
+      s.usage = null;
+    },
+    s => {
+      s.usage.input_tokens = 100001;
+    },
+    s => {
+      s.during = () => {
+        s.allowed = meteredProviders;
+      };
+    },
+    s => {
+      s.during = ({ onEvent }) => onEvent({ type: 'mcp_tool_call' });
+    },
+    (s, config) => {
+      s.during = () => config({ enabled: false });
+    }
+  ]) {
+    const { care, config, advance, state, restart, turns, launches } = fixture(t);
+    config({ roadmap: true });
+    setup(state, config);
+    await care.tick();
+    assert.equal(care.snapshot().a.roadmapStatus, 'unavailable');
+    assert.equal(care.snapshot().a.roadmapRemaining, 0);
+    advance();
+    config();
+    await restart().tick();
+    assert.equal(turns.length, 1);
+    assert.equal(launches.length, 0);
+  }
+});
+
+test('metered-only workspaces, queued owner goals and handed-off families never start planning', async t => {
+  const { care, config, state, turns, launches, store } = fixture(t);
+  state.allowed = meteredProviders;
+  config({ roadmap: true });
+  await care.tick();
+  state.allowed = workerProviders;
+  config({ brief: 'Show owners' });
+  await care.tick();
+  assert.equal(launches[0].goal, 'Show owners');
+  assert.equal(launches[0][roadmapRequest], undefined);
+  store.put('local_settings', { id: 'goal-care:a', enabled: true, roadmap: true, handedOff: true });
+  await care.tick();
+  assert.deepEqual(care.snapshot(), {});
+  assert.throws(() => config(), /latest/);
+  assert.equal(turns.length, 0);
+});
+
+test('portable roadmap data drops local metadata, rejects invalid items and stays opt-in', async t => {
+  const { care, config, state } = fixture(t);
+  state.tickets = [{ ...sort, title: 'Add tasks' }, { ...sort, acceptance: 'Use curl' }, filter];
+  config({ roadmap: true });
+  await care.tick();
+  const a = care.snapshot().a;
+  assert.equal(a.backlog.length, 1);
+  const item = a.backlog[0];
+  assert.deepEqual(portableFeature({ ...item, path: 'local' }), item);
+  assert.throws(() => portableFeature({ ...item, priority: 0 }), /Invalid/);
+  assert.throws(() => portableRoadmap({ ...a, roadmapAt: 'not a date' }), /Invalid/);
+  assert.equal(portableRoadmap(a).history, undefined);
+  assert.equal(portableRoadmap({ enabled: true }).roadmap, false);
+  config({ roadmap: false });
+  assert.equal(care.snapshot().a.backlog.length, 0);
+});
+
+test('roadmap dispatch refuses tools, edits, credentials and metered backends before running a provider', async () => {
+  const provider = workerProviders.find(p => !meteredProviders.includes(p));
+  const run = { provider, type: 'scope', featureRoadmap: true, allowEdits: false, benchmarkTextOnly: true };
+  for (const patch of [
+    { allowEdits: true },
+    { benchmarkTextOnly: false },
+    { type: 'execute' },
+    { provider: meteredProviders[0] }
+  ])
+    await assert.rejects(runCodex({ run: { ...run, ...patch } }), /tool-free/);
+  await assert.rejects(runCodex({ run, credentials: {} }), /tool-free/);
+});
+
+test('a fresh coordinator waits for subscription sign-in without spending a planning turn', async t => {
+  const { care, state, turns, config, advance } = fixture(t);
+  state.ready = false;
+  config({ roadmap: true });
+  await care.tick();
+  assert.equal(turns.length, 0);
+  assert.equal(care.snapshot().a.roadmapAt, null);
+  state.ready = true;
+  advance();
+  await care.tick();
+  assert.equal(turns.length, 1);
+});
+
+test('verified control hints suppress duplicate proposals at planning and before launch without exposing source', async t => {
+  const { care, state, turns, config, launches } = fixture(t);
+  const hints = shippedSignals(new Map([['/main.js', { body: Buffer.from("input('search','PrivateLabel')") }]]));
+  assert.deepEqual(hints, ['search']);
+  const search = { ...filter, title: 'Find records by name' };
+  state.hints = hints;
+  state.tickets = [search, sort];
+  config({ roadmap: true });
+  await care.tick();
+  assert.match(turns[0].prompt, /existingControls.*search/);
+  assert.doesNotMatch(turns[0].prompt, /PrivateLabel/);
+  assert.deepEqual(
+    care.snapshot().a.backlog.map(b => b.title),
+    [sort.title]
+  );
+  const f = fixture(t);
+  f.state.tickets = [search, sort];
+  f.config({ roadmap: true });
+  await f.care.tick();
+  f.state.hints = hints;
+  await f.care.tick();
+  assert.ok(f.launches[0].goal.includes(sort.title));
+  assert.equal(f.care.snapshot().a.roadmapArchive[0].status, 'overlap');
+  assert.equal(launches.length, 0);
+});

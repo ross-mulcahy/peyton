@@ -25,15 +25,46 @@ const recovery = {
 const limits =
   'Peyton checks the app while idle and plans improvements from repeated failures and gaps in test coverage. Across all versions it can start one maintenance build and one separate production repair per 24 hours. Each uses your subscription with a budget of 20 minutes and 2 million tokens.';
 
+const roadmapLimits =
+  'Peyton uses your goal and delivered work to prioritise up to three new features and build them automatically within the maintenance allowance. One subscription planning turn per 24 hours can use up to 3 minutes and 100,000 tokens.';
+const roadmapStates = {
+  off: 'Off',
+  pending: 'Waiting to plan',
+  planning: 'Planning features',
+  planned: 'Priorities set',
+  building: 'Building a feature',
+  complete: 'Planning cycle complete',
+  unavailable: 'Plan unavailable'
+};
+const outcomes = {
+  started: 'Started',
+  dismissed: 'Dismissed',
+  overlap: 'Skipped possible duplicate',
+  verified: 'Delivery verified',
+  unconfirmed: 'Outcome unconfirmed'
+};
+
 const maxRequests = 5;
 
 function date(value) {
   return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : '';
 }
 
+function canEdit(care) {
+  return care.enabled && !care.inFlight && care.roadmapStatus !== 'planning';
+}
+
 function canQueue(care) {
+  return canEdit(care) && (care.briefCount == null ? !care.briefPending : care.briefCount < maxRequests);
+}
+
+function canRenew(care) {
   return (
-    care.enabled && !care.inFlight && (care.briefCount == null ? !care.briefPending : care.briefCount < maxRequests)
+    canEdit(care) &&
+    care.roadmap &&
+    ['complete', 'unavailable'].includes(care.roadmapStatus) &&
+    care.roadmapRemaining === 1 &&
+    !care.backlog?.some(item => item.kind === 'feature')
   );
 }
 
@@ -45,23 +76,52 @@ function allowance({ enabled, remaining, incidentRemaining }) {
 }
 
 function backlogView(project, care) {
-  const { backlog, enabled, inFlight } = care;
+  const { backlog } = care;
   if (!backlog?.length) return;
+  const editable = canEdit(care);
   return html`<details>
     <summary>Backlog · ${backlog.length} queued · ${backlog[0].title}</summary>
-    <p class="hint">Peyton handles incidents first, then your requests in order, then quality improvements.</p>
-    ${enabled && !inFlight && backlog.some(item => item.kind === 'quality') && html`<p class="hint">Dismissing a quality improvement keeps Peyton from queuing it again.</p>`}
+    <p class="hint">Peyton handles incidents first, then your requests in order, then quality improvements${care.roadmap && ' and finally new features'}.</p>
+    ${editable && backlog.some(item => item.kind === 'quality') && html`<p class="hint">Dismissing a quality improvement keeps Peyton from queuing it again.</p>`}
     <ol>${backlog.map(
-      item => html`<li><strong>${item.title}</strong> · ${item.reason} ${date(item.queuedAt)}
-        ${enabled && !inFlight && html`<button type="button" class="text-button" data-action="care-dismiss" data-id="${project.id}:${item.id}" aria-label="Dismiss ${item.title}">Dismiss</button>`}
+      item => html`<li>${item.kind === 'feature' && html`<span class="badge neutral">Feature · Priority ${item.priority}</span> `}<strong>${item.title}</strong> · ${item.reason} ${date(item.queuedAt)}
+        ${item.kind === 'feature' && item.acceptance && html`<p><strong>Success criteria</strong> · ${item.acceptance}</p>`}
+        ${editable && html`<button type="button" class="text-button" data-action="care-dismiss" data-id="${project.id}:${item.id}" aria-label="Dismiss ${item.title}">Dismiss</button>`}
       </li>`
     )}</ol>
   </details>`;
 }
 
+function featureRoadmap(project, care) {
+  if (typeof care.roadmap !== 'boolean') return;
+  const { roadmap, roadmapStatus, roadmapUsage, roadmapArchive = [] } = care;
+  const last = roadmapArchive.at(-1);
+  const status = !care.enabled && roadmap ? 'Paused' : (roadmapStates[roadmapStatus] ?? 'Off');
+  return html`<details>
+    <summary>Feature roadmap · ${status}${last && html` · ${outcomes[last.status]} · ${last.title}`}</summary>
+    <p class="hint">${roadmapLimits}</p>
+    ${care.roadmapAt && html`<p>Last planning turn · ${date(care.roadmapAt)}${Number.isSafeInteger(roadmapUsage) && html` · ${roadmapUsage.toLocaleString()} tokens`}</p>`}
+    ${roadmap && care.roadmapRemaining === 0 && html`<p class="hint">The planning allowance renews 24 hours after the last turn.</p>`}
+    ${
+      last &&
+      html`<p class="hint">A verified delivery passed the browser journey and added test coverage.</p>
+      <ul>${roadmapArchive.toReversed().map(item => html`<li>${date(item.at)} · <strong>${item.title}</strong> · ${outcomes[item.status]}</li>`)}</ul>`
+    }
+    ${
+      canEdit(care) &&
+      html`<div class="actions">
+      ${canRenew(care) && html`<button type="button" class="button" data-action="care-renew" data-id="${project.id}">Plan next features</button>`}
+      <button type="button" class="text-button" data-action="${roadmap ? 'care-roadmap-off' : 'care-roadmap-on'}" data-id="${project.id}">${roadmap ? 'Stop roadmap and clear pending features' : 'Enable feature roadmap'}</button>
+    </div>`
+    }
+  </details>`;
+}
+
 export function careOption() {
   return html`<label class="checkbox"><input type="checkbox" name="care" checked aria-describedby="care-limits">Maintain this app after delivery</label>
-    <p class="hint" id="care-limits">${limits}</p>`;
+    <p class="hint" id="care-limits">${limits}</p>
+    <label class="checkbox"><input type="checkbox" name="roadmap" checked aria-describedby="roadmap-limits">Plan and build new features automatically</label>
+    <p class="hint" id="roadmap-limits">${roadmapLimits}</p>`;
 }
 
 export function createGoalCare({ state, api, refresh, openDialog, modal, notify }) {
@@ -71,6 +131,7 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
       project?.workspace !== state.workspace ||
       !project.goalSelfHosted ||
       !project.goalProject ||
+      project.goalHandedOff ||
       project.restoredAt ||
       project.deletedAt ||
       mission?.status !== 'finished' ||
@@ -100,6 +161,7 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
       ${next && html`<p>Follow-up · ${next.name}</p>`}
       <p class="hint">${allowance(care)}${briefPending && !care.backlog?.length && ' Improvement queued.'}</p>
       ${backlogView(project, care)}
+      ${featureRoadmap(project, care)}
       ${enabled && care.briefCount >= maxRequests && html`<p class="hint">All ${maxRequests} request slots are full.</p>`}
       ${
         care.history?.length > 0 &&
@@ -125,14 +187,18 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
       !care ||
       care.enabled !== (action !== 'care-enable') ||
       (action === 'care-plan' && !canQueue(care)) ||
-      (action === 'care-dismiss' && (care.inFlight || !dismiss || !care.backlog?.some(item => item.id === dismiss)))
+      (action === 'care-dismiss' && (!canEdit(care) || !dismiss || !care.backlog?.some(item => item.id === dismiss))) ||
+      (action === 'care-renew' && !canRenew(care)) ||
+      (action === 'care-roadmap-on' && (!canEdit(care) || care.roadmap !== false)) ||
+      (action === 'care-roadmap-off' && (!canEdit(care) || care.roadmap !== true))
     )
       throw Error('Refresh this project to see its current maintenance status.');
     return { project, care };
   }
 
   async function handle(action, key) {
-    if (!['care-enable', 'care-pause', 'care-plan', 'care-dismiss'].includes(action)) return false;
+    const planning = ['care-roadmap-on', 'care-roadmap-off', 'care-renew'].includes(action);
+    if (!planning && !['care-enable', 'care-pause', 'care-plan', 'care-dismiss'].includes(action)) return false;
     if (action === 'care-dismiss') {
       const split = typeof key === 'string' ? key.indexOf(':') : -1;
       if (split < 1) throw Error('Refresh this project to see its current maintenance status.');
@@ -145,7 +211,17 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
       return true;
     }
     const { project, care } = current(key, action);
-    if (action === 'care-plan') {
+    if (planning) {
+      const roadmap = action !== 'care-roadmap-off';
+      await api('/api/goals/care', {
+        projectId: key,
+        enabled: true,
+        roadmap,
+        ...(action === 'care-renew' && { renew: true })
+      });
+      await refresh();
+      notify(roadmap ? 'Feature planning queued.' : 'Roadmap stopped. Maintenance remains enabled.');
+    } else if (action === 'care-plan') {
       openDialog(
         action,
         key,
