@@ -84,11 +84,18 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-39** Replan within an authorised goal ticket. For an eligible first browser-only failure, require two fresh full verification passes on the same captured change before review. Route recurring failures to bounded repair. For independently rejected criteria with disjoint file evidence, support two focused repair steps separated by checks. Retain the final independent review and all prerequisite gates.
 
-**GD-40** Plan up to three ranked features for enabled Personal self-hosted projects from verified project context. Require a healthy replay and a bounded subscription-only planner with no tools. Preserve the priority of production recovery, owner requests and quality work. Track delivery evidence, suppress likely duplicates and stop at the end of each cycle.
+**GD-40** Plan up to three ranked features for enabled Personal self-hosted projects from verified project context. Require a healthy replay and a bounded subscription-only planner with no tools. Preserve the priority of production recovery, owner requests and quality work. Track delivery evidence, suppress likely duplicates and stop at the end of each cycle unless renewal is enabled.
 
 **GD-41** Adapt eligible plans with reviewed prerequisite tickets before execution and regression gates before final integration following repeated parent failures. Preserve the original scope, downstream dependencies, test floor, review gates, time and token limits across restarts.
 
 **GD-42** Move ownership of a completed Personal self-hosted project between idle trusted coordinators. Bind a move to one recipient, retire the source family, preserve pending work and rolling reservations, and verify the build independently before activation. Keep credentials, deployment permissions and customer records local. Support separate new-project starters with explicit care choices.
+
+**GD-43** Support renewable Personal self-hosted roadmaps across restarts and ownership transfers. Keep the existing daily reservations. Back off after failed or empty planning cycles and preserve manual and pause controls. Existing projects retain single-cycle behaviour unless renewal is enabled.
+
+**GD-44** Measure aggregate authenticated save outcomes per managed release. Only use matched healthy evidence. Let recurring conflicts focus a planning turn, retain queued requests and compare verified successors against their intended predecessor. Distinguish observed changes from causation and insufficient data.
+
+**GD-45** Allow regression checks before untouched intermediate work in serial and graph plans. Share a prerequisite among eligible siblings with identical direct inputs. Retain all original acceptance criteria, validated completed work, join dependencies, review requirements and budgets across restart.
+
 
 
 ## Purpose and boundaries

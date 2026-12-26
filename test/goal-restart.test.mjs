@@ -11,6 +11,8 @@ import { createApp } from '../server.mjs';
 
 async function fixture(t, boundary = 'review') {
   const pair = boundary === 'pair';
+  const recovery = boundary === 'recovery';
+  let attempts = 0;
   let holdPair = pair;
   const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-restart-');
   const calls = [];
@@ -24,13 +26,20 @@ async function fixture(t, boundary = 'review') {
       connectionOptions: { env: {} },
       verificationOptions: {
         commandImpl: async (argv, { root }) => {
+          if (recovery && attempts < 3) return { passed: false, exitCode: 1, log: 'AssertionError', error: 'Failed' };
           const both =
             pair &&
             (await readFile(join(root, 'README.md'), 'utf8').then(
               () => true,
               () => false
             ));
-          const n = both ? 2 : 1;
+          const cover =
+            recovery &&
+            (await readFile(join(root, 'boundary.test.js'), 'utf8').then(
+              () => true,
+              () => false
+            ));
+          const n = both || cover ? 2 : 1;
           return {
             passed: true,
             exitCode: 0,
@@ -46,7 +55,8 @@ async function fixture(t, boundary = 'review') {
             await t.waitFor(() => assert.equal(calls.filter(c => c === 'review').length, 2), { timeout: 10000 });
             app.store.put('local_settings', { id: 'queue', paused: true });
           }
-          if (run.type === boundary) app.store.put('local_settings', { id: 'queue', paused: true });
+          if (run.type === boundary || (recovery && run.type === 'review' && run.context.ticket.goalPreparation))
+            app.store.put('local_settings', { id: 'queue', paused: true });
           onEvent({ type: 'usage', usage: { input_tokens: 100, output_tokens: 50 }, text: 'synthetic usage' });
           if (run.type === 'review')
             return {
@@ -57,10 +67,11 @@ async function fixture(t, boundary = 'review') {
                 .split('\n')
                 .map((_, i) => ({ id: 'AC' + (i + 1), status: 'met', evidence: 'app.js:1, app.test.js:1' }))
             };
-          const files =
-            run.context.ticket.title === 'Add'
+          const files = run.context.ticket.goalPreparation
+            ? { 'boundary.test.js': "require('node:test')('boundary',()=>require('node:assert').equal(2+0,2));" }
+            : run.context.ticket.title === 'Add'
               ? {
-                  'app.js': 'console.log(2);',
+                  'app.js': recovery ? 'console.log(' + ++attempts + ' - 1);' : 'console.log(2);',
                   'app.test.js': "require('node:test')('two',()=>require('node:assert').equal(1+1,2));"
                 }
               : run.context.ticket.title === 'Other'
@@ -108,7 +119,8 @@ async function fixture(t, boundary = 'review') {
       calls.push('scope');
       const result = {
         summary: 'Plan',
-        tickets: (pair ? ['Add', 'Other', 'Describe'] : ['Add', 'Describe']).map(title => ({
+        tickets: (pair || recovery ? ['Add', 'Other', 'Describe'] : ['Add', 'Describe']).map((title, i) => ({
+          ...(recovery ? { dependsOn: i ? [i] : [] } : {}),
           ...(pair && title !== 'Describe'
             ? { concurrent: { paths: title === 'Add' ? ['app.js', 'app.test.js'] : ['other.js', 'other.test.js'] } }
             : {}),
@@ -148,7 +160,7 @@ async function fixture(t, boundary = 'review') {
     workspace: 'personal',
     goal: 'Print two.',
     maxMinutes: 10,
-    maxTokens: 4000
+    maxTokens: recovery ? 1000000 : 4000
   });
   const state = () => app.store.get('local_settings', 'autopilot:' + projectId);
   const jobs = () => app.store.where('queue', 'projectId', projectId);
@@ -165,10 +177,10 @@ async function fixture(t, boundary = 'review') {
     // Trigger the normal change feed without opening a listening socket.
     app.store.put('local_settings', { id: 'fixture' });
   };
-  if (boundary === 'review' || pair) {
+  if (boundary === 'review' || pair || recovery) {
     await restart();
     await t.waitFor(
-      () => assert.equal(jobs().filter(j => j.status === 'completed').length, pair ? 2 : 1, diagnostic()),
+      () => assert.equal(jobs().filter(j => j.status === 'completed').length, pair || recovery ? 2 : 1, diagnostic()),
       { timeout: 20000 }
     );
     app.store.put('local_settings', { id: 'queue', paused: false });
@@ -326,4 +338,26 @@ test('restart revalidates both sides of a completed pair and runs only integrati
   assert.deepEqual(current.delivery.receipts[2].dependencies, current.ticketIds.slice(0, 2));
   assert.deepEqual(f.calls, ['scope', 'execute', 'execute', 'review', 'review', 'execute', 'review']);
   assert.equal(current.report.tokens, 1050);
+});
+
+test('restart resumes after a verified intermediate gate without duplicating repairs or changing the budget', async t => {
+  const f = await fixture(t, 'recovery');
+  const initial = f.saved;
+  const [first, gate, next, last] = initial.ticketIds;
+  assert.deepEqual(initial.restructures, [{ original: 2, reason: 'recovery', prepId: gate, integrationId: next }]);
+  const executed = f.calls.length;
+  await f.restart();
+  await f.settle();
+  const state = f.state();
+  assert.equal(state.status, 'finished', f.diagnostic());
+  assert.equal(state.restart.completed, 2);
+  assert.deepEqual(state.restructures, initial.restructures);
+  assert.deepEqual(
+    state.delivery.receipts.map(r => r.dependencies),
+    [[], [first], [gate], [next]]
+  );
+  assert.equal(state.delivery.receipts.at(-1).ticketId, last);
+  assert.deepEqual(state.budget, initial.budget);
+  assert.deepEqual(state.limits, initial.limits);
+  assert.deepEqual(f.calls.slice(executed), ['execute', 'review', 'execute', 'review']);
 });

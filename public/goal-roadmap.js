@@ -4,7 +4,7 @@ const labels = { ready: 'Ready', waiting: 'Waiting', held: 'Held', running: 'Run
 const splitReasons = {
   large: 'Large change',
   roadmap: 'Roadmap feature',
-  recovery: 'Recovery work'
+  recovery: 'Regression check after repeated failures'
 };
 const recoveryStages = {
   repair: 'Repair planned',

@@ -16,10 +16,12 @@ function fixture() {
   };
   const product = Object.assign(new EventTarget(), { value: 'auto' });
   const maintenance = Object.assign(new EventTarget(), { checked: true });
-  const roadmap = {};
+  const roadmap = Object.assign(new EventTarget(), { checked: true });
+  const continuous = {};
   const hint = {
     hidden: true,
-    querySelector: selector => ({ '[name="care"]': maintenance, '[name="roadmap"]': roadmap })[selector]
+    querySelector: selector =>
+      ({ '[name="care"]': maintenance, '[name="roadmap"]': roadmap, '[name="continuous"]': continuous })[selector]
   };
   const requests = [];
   const ui = createGoalBuild({
@@ -34,7 +36,7 @@ function fixture() {
     openDialog: (kind, key, title, markup) => (state.dialog = { kind, key, markup })
   });
   const render = (runs = []) => String(ui.view([{ project, mission }], runs));
-  return { ui, state, mission, project, care, render, requests, hint, product, maintenance, roadmap };
+  return { ui, state, mission, project, care, render, requests, hint, product, maintenance, roadmap, continuous };
 }
 
 test('maintenance is visible by default only when a new Personal self-hosted goal is selected', async () => {
@@ -279,35 +281,140 @@ test('goal plan changes show the repair stage and link only the matching run', (
 });
 
 test('roadmap defaults on for new maintained Personal server goals and cannot leak from stale form controls', async () => {
-  const { ui, state, requests, product, maintenance, roadmap } = fixture();
+  const { ui, state, requests, product, maintenance, roadmap, continuous } = fixture();
   await ui.handle('goal-build', '');
   assert.match(state.dialog.markup, /name="roadmap" checked/);
+  assert.match(state.dialog.markup, /name="continuous" checked/);
   assert.match(state.dialog.markup, /3 minutes and 100,000 tokens/);
-  assert.ok(maintenance.disabled && roadmap.disabled);
+  assert.ok(maintenance.disabled && roadmap.disabled && continuous.disabled);
   product.value = 'self-hosted';
   product.dispatchEvent(new Event('change'));
-  assert.ok(!maintenance.disabled && !roadmap.disabled);
+  assert.ok(!maintenance.disabled && !roadmap.disabled && !continuous.disabled);
+  roadmap.checked = false;
+  roadmap.dispatchEvent(new Event('change'));
+  assert.equal(continuous.disabled, true);
+  roadmap.checked = true;
+  roadmap.dispatchEvent(new Event('change'));
+  assert.equal(continuous.disabled, false);
   const send = async (values, key = '') => {
     await ui.submit(
       { id: 'goal-build-form' },
-      { product: 'self-hosted', care: 'on', roadmap: 'on', goal: 'Test', maxMinutes: 50, maxTokens: 400000, ...values },
+      {
+        product: 'self-hosted',
+        care: 'on',
+        roadmap: 'on',
+        continuous: 'on',
+        goal: 'Test',
+        maxMinutes: 50,
+        maxTokens: 400000,
+        ...values
+      },
       { kind: 'goal-build', key }
     );
     return requests.at(-1)[1];
   };
-  assert.equal((await send({})).roadmap, true);
+  const auto = await send({});
+  assert.ok(auto.roadmap && auto.continuous);
+  const once = await send({ continuous: undefined });
+  assert.ok(once.roadmap && !('continuous' in once));
   const maintenanceOnly = await send({ roadmap: undefined });
-  assert.ok(maintenanceOnly.care && !('roadmap' in maintenanceOnly));
+  assert.ok(maintenanceOnly.care && !('roadmap' in maintenanceOnly) && !('continuous' in maintenanceOnly));
   maintenance.checked = false;
   maintenance.dispatchEvent(new Event('change'));
-  assert.ok(roadmap.disabled);
+  assert.ok(roadmap.disabled && continuous.disabled);
   assert.ok(!('roadmap' in (await send({ care: undefined }))));
   assert.ok(!('roadmap' in (await send({ product: 'auto' }))));
   assert.ok(!('roadmap' in (await send({}, 'deck'))));
   state.workspace = 'work';
   await ui.handle('goal-build', '');
-  assert.doesNotMatch(state.dialog.markup, /name="roadmap"/);
+  assert.doesNotMatch(state.dialog.markup, /name="roadmap"|name="continuous"/);
   assert.ok(!('roadmap' in (await send({}))));
+});
+
+test('continuous renewal retains the current queue and ignores stale or inactive controls', async () => {
+  const { render, ui, care, requests } = fixture();
+  Object.assign(care, {
+    enabled: true,
+    roadmap: true,
+    roadmapStatus: 'planned',
+    continuous: false,
+    cycleCount: 2,
+    backlog: [{ id: 'one', kind: 'feature', priority: 1, title: 'Manage inventory', target: 'saveSuccess' }]
+  });
+  assert.match(render(), /Renew roadmap automatically/);
+  assert.match(render(), /Target.*share of successful saves/);
+  assert.doesNotMatch(render(), /Next automatic cycle|care-continuous-off/);
+  await ui.handle('care-continuous-on', 'deck');
+  care.continuous = true;
+  care.renewAt = '2026-10-10T12:00:00Z';
+  assert.match(render(), /Auto-renewal on/);
+  assert.match(render(), /Planning cycles · 2/);
+  assert.match(render(), /Next automatic cycle eligible from/);
+  assert.match(render(), /seven days/);
+  assert.match(render(), /Turn off auto-renewal/);
+  await assert.rejects(ui.handle('care-continuous-on', 'deck'), /Refresh/);
+  await ui.handle('care-continuous-off', 'deck');
+  for (const change of [
+    { inFlight: true },
+    { enabled: false },
+    { roadmap: false },
+    { roadmapStatus: 'planning' },
+    { continuous: undefined }
+  ]) {
+    const before = { ...care };
+    Object.assign(care, change);
+    assert.doesNotMatch(render(), /care-continuous-/);
+    for (const action of ['care-continuous-on', 'care-continuous-off'])
+      await assert.rejects(ui.handle(action, 'deck'), /Refresh/);
+    Object.assign(care, before);
+  }
+  assert.deepEqual(
+    requests,
+    [true, false].map(continuous => [
+      '/api/goals/care',
+      { projectId: 'deck', enabled: true, roadmap: true, continuous }
+    ])
+  );
+});
+
+test('save outcomes distinguish delivery verification from release-wide evidence and handle missing samples', () => {
+  const { render, care, state } = fixture();
+  Object.assign(care, {
+    enabled: true,
+    roadmap: true,
+    roadmapStatus: 'complete',
+    roadmapArchive: [{ status: 'verified', title: 'Save safely' }]
+  });
+  assert.doesNotMatch(render(), /Save success/);
+  care.productSignal = {
+    metric: 'saveSuccess',
+    current: { attempts: 2, succeeded: 1, conflicts: 1, days: 1 },
+    previous: null,
+    signal: 'insufficient',
+    changePp: null
+  };
+  assert.match(render(), /Gathering evidence/);
+  assert.match(render(), /five save attempts on each release/);
+  assert.doesNotMatch(render(), /Previous release|percentage points/);
+  care.productSignal.previous = { attempts: 10, succeeded: 9, conflicts: 1, days: 3 };
+  Object.assign(care.productSignal, {
+    current: { attempts: 5, succeeded: 3, conflicts: 2, days: 2 },
+    signal: 'declined',
+    changePp: -30
+  });
+  care.productOutcome = { title: 'Save <draft>', status: 'improved', changePp: 10 };
+  assert.match(render(), /Save success · Declined · -30 percentage points/);
+  assert.match(render(), /3 of 5 saves succeeded · 2 conflicts/);
+  assert.match(render(), /9 of 10 saves succeeded · 1 conflict/);
+  assert.match(render(), /Save &lt;draft&gt;.*Improved · \+10 percentage points/);
+  assert.match(render(), /Delivery verified/);
+  assert.doesNotMatch(render(), /<draft>/);
+  care.productSignal = null;
+  care.productOutcome = { title: 'Another feature', status: 'inconclusive', changePp: null };
+  assert.match(render(), /Another feature.*Inconclusive/);
+  assert.doesNotMatch(render(), /Gathering evidence/);
+  state.workspace = 'work';
+  assert.doesNotMatch(render(), /Save success|Another feature/);
 });
 
 test('roadmap history and priorities are escaped, ordered and limited to the project', async () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { structureGoal, checkExecutionPlan, identifyChanges } from '../lib/goal-structure.mjs';
+import { structureGoal, checkExecutionPlan, identifyChanges, proposeSplit } from '../lib/goal-structure.mjs';
 import { goalDraft, goalDependencies } from '../lib/goal-plan.mjs';
 
 const project = { brief: 'Build a working app', goalWeb: true };
@@ -82,4 +82,38 @@ test('existing assignments, risk, invalid plans, long contracts and budget limit
   assert.equal(run(chain(5)).length, 4);
   assert.equal(run(chain(63)).length, 1);
   assert.equal(run(chain(64)).length, 0);
+});
+
+test('a live join gate shares only identical eligible inputs and preserves existing later split IDs', () => {
+  const plan = runFor([
+    draft([]),
+    draft([]),
+    draft([1, 2]),
+    draft([2, 1]),
+    draft([2]),
+    { ...draft([1, 2]), riskFirst: 'Inspect first' },
+    draft([3, 4, 5, 6], 10)
+  ]);
+  const initial = structureGoal(plan, project, 150);
+  const old = identifyChanges(initial.changes, ['a', 'b', 'c', 'd', 'e', 'f', 'slice', 'sink']);
+  const { tickets, changes } = proposeSplit(plan, project, old.restructures, 3, 'recovery', 500, 2);
+  assert.deepEqual(
+    tickets.map(t => t.dependsOn),
+    [[], [], [1, 2], [3], [3], [2], [1, 2], [4, 5, 6, 7], [8]]
+  );
+  const ids = ['a', 'b', 'gate', 'c', 'd', 'e', 'f', 'slice', 'sink'];
+  const state = identifyChanges(changes, ids);
+  assert.deepEqual(state.restructures, [
+    { original: 3, reason: 'recovery', prepId: 'gate', integrationId: 'c' },
+    ...old.restructures
+  ]);
+  assert.deepEqual(checkExecutionPlan({ ...plan, ...state, importedTicketIds: ids }, state, project), tickets);
+  assert.equal(proposeSplit(plan, project, changes, 4, 'recovery', 500, 2), undefined);
+  assert.equal(proposeSplit(plan, project, changes, 6, 'recovery', 500, 2), undefined);
+  assert.equal(proposeSplit(plan, project, changes, 2, 'recovery', 500, 2), undefined);
+  assert.equal(
+    proposeSplit(plan, project, old.restructures, 3, 'recovery', plan.goal.maxTokens - 699999, 2),
+    undefined
+  );
+  assert.deepEqual(plan.result.tickets[6].dependsOn, [3, 4, 5, 6]);
 });

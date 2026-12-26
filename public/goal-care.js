@@ -26,7 +26,9 @@ const limits =
   'Peyton checks the app while idle and plans improvements from repeated failures and gaps in test coverage. Across all versions it can start one maintenance build and one separate production repair per 24 hours. Each uses your subscription with a budget of 20 minutes and 2 million tokens.';
 
 const roadmapLimits =
-  'Peyton uses your goal and delivered work to prioritise up to three new features and build them automatically within the maintenance allowance. One subscription planning turn per 24 hours can use up to 3 minutes and 100,000 tokens.';
+  'Peyton chooses up to three features per cycle and builds them within the maintenance allowance. One subscription planning turn per 24 hours can use up to 3 minutes and 100,000 tokens.';
+const renewalLimits =
+  'When the queue clears, Peyton plans another cycle. If planning fails or finds no work, the wait between attempts grows to a maximum of seven days.';
 const roadmapStates = {
   off: 'Off',
   pending: 'Waiting to plan',
@@ -39,6 +41,7 @@ const roadmapStates = {
 const outcomes = {
   started: 'Started',
   dismissed: 'Dismissed',
+  retired: 'Retired after reassessment',
   overlap: 'Skipped possible duplicate',
   verified: 'Delivery verified',
   unconfirmed: 'Outcome unconfirmed'
@@ -68,6 +71,38 @@ function canRenew(care) {
   );
 }
 
+function canSetRenewal(care) {
+  return canEdit(care) && care.roadmap === true && typeof care.continuous === 'boolean';
+}
+
+function comparison(status, changePp) {
+  if (status === 'inconclusive') return 'Inconclusive';
+  const label = { improved: 'Improved', stable: 'Stable', declined: 'Declined' };
+  if (!Object.hasOwn(label, status) || !Number.isFinite(changePp)) return 'Gathering evidence';
+  return html`${label[status]} · ${changePp > 0 && '+'}${changePp} percentage ${Math.abs(changePp) === 1 ? 'point' : 'points'}`;
+}
+
+function saveCounts(label, sample) {
+  if (!sample) return;
+  const { succeeded, attempts, conflicts, days } = sample;
+  return html`<li>${label} · ${succeeded} of ${attempts} saves succeeded · ${conflicts} ${conflicts === 1 ? 'conflict' : 'conflicts'} · ${days} active ${days === 1 ? 'day' : 'days'}</li>`;
+}
+
+function productEvidence({ productSignal, productOutcome }) {
+  const saves = productSignal?.metric === 'saveSuccess' && productSignal.current ? productSignal : null;
+  if (!saves && !productOutcome) return;
+  return html`<details>
+    <summary>Save success · ${saves ? comparison(saves.signal, saves.changePp) : 'Last feature outcome'}</summary>
+    ${
+      saves &&
+      html`<ul>${saveCounts('Current release', saves.current)}${saveCounts('Previous release', saves.previous)}</ul>
+    ${saves.signal === 'insufficient' && html`<p class="hint">A comparison needs at least five save attempts on each release.</p>`}`
+    }
+    ${productOutcome && html`<p>Latest feature measured · <strong>${productOutcome.title}</strong> · ${comparison(productOutcome.status, productOutcome.changePp)}</p>`}
+    <p class="hint">Peyton counts successful saves, conflicts and full storage across the signed-in app. A rate change alone cannot show whether a particular feature caused it.</p>
+  </details>`;
+}
+
 function allowance({ enabled, remaining, incidentRemaining }) {
   if (!enabled) return limits;
   const maintenance = remaining ? 'One maintenance build available.' : 'Maintenance build limit reached.';
@@ -86,6 +121,7 @@ function backlogView(project, care) {
     <ol>${backlog.map(
       item => html`<li>${item.kind === 'feature' && html`<span class="badge neutral">Feature · Priority ${item.priority}</span> `}<strong>${item.title}</strong> · ${item.reason} ${date(item.queuedAt)}
         ${item.kind === 'feature' && item.acceptance && html`<p><strong>Success criteria</strong> · ${item.acceptance}</p>`}
+        ${item.kind === 'feature' && item.target === 'saveSuccess' && html`<p><strong>Target</strong> · Increase the share of successful saves.</p>`}
         ${editable && html`<button type="button" class="text-button" data-action="care-dismiss" data-id="${project.id}:${item.id}" aria-label="Dismiss ${item.title}">Dismiss</button>`}
       </li>`
     )}</ol>
@@ -98,10 +134,19 @@ function featureRoadmap(project, care) {
   const last = roadmapArchive.at(-1);
   const status = !care.enabled && roadmap ? 'Paused' : (roadmapStates[roadmapStatus] ?? 'Off');
   return html`<details>
-    <summary>Feature roadmap · ${status}${last && html` · ${outcomes[last.status]} · ${last.title}`}</summary>
+    <summary>Feature roadmap · ${status}${roadmap && care.enabled && care.continuous && ' · Auto-renewal on'}${last && html` · ${outcomes[last.status]} · ${last.title}`}</summary>
     <p class="hint">${roadmapLimits}</p>
+    ${roadmap && care.continuous && html`<p class="hint">${renewalLimits}</p>`}
+    ${care.cycleCount > 0 && html`<p>Planning cycles · ${care.cycleCount}</p>`}
     ${care.roadmapAt && html`<p>Last planning turn · ${date(care.roadmapAt)}${Number.isSafeInteger(roadmapUsage) && html` · ${roadmapUsage.toLocaleString()} tokens`}</p>`}
-    ${roadmap && care.roadmapRemaining === 0 && html`<p class="hint">The planning allowance renews 24 hours after the last turn.</p>`}
+    ${
+      roadmap &&
+      care.enabled &&
+      (care.continuous && date(care.renewAt)
+        ? html`<p>Next automatic cycle eligible from ${date(care.renewAt)}</p>`
+        : care.roadmapRemaining === 0 &&
+          html`<p class="hint">The planning allowance renews 24 hours after the last turn.</p>`)
+    }
     ${
       last &&
       html`<p class="hint">A verified delivery passed the browser journey and added test coverage.</p>
@@ -111,6 +156,7 @@ function featureRoadmap(project, care) {
       canEdit(care) &&
       html`<div class="actions">
       ${canRenew(care) && html`<button type="button" class="button" data-action="care-renew" data-id="${project.id}">Plan next features</button>`}
+      ${canSetRenewal(care) && html`<button type="button" class="text-button" data-action="${care.continuous ? 'care-continuous-off' : 'care-continuous-on'}" data-id="${project.id}">${care.continuous ? 'Turn off auto-renewal' : 'Renew roadmap automatically'}</button>`}
       <button type="button" class="text-button" data-action="${roadmap ? 'care-roadmap-off' : 'care-roadmap-on'}" data-id="${project.id}">${roadmap ? 'Stop roadmap and clear pending features' : 'Enable feature roadmap'}</button>
     </div>`
     }
@@ -121,7 +167,9 @@ export function careOption() {
   return html`<label class="checkbox"><input type="checkbox" name="care" checked aria-describedby="care-limits">Maintain this app after delivery</label>
     <p class="hint" id="care-limits">${limits}</p>
     <label class="checkbox"><input type="checkbox" name="roadmap" checked aria-describedby="roadmap-limits">Plan and build new features automatically</label>
-    <p class="hint" id="roadmap-limits">${roadmapLimits}</p>`;
+    <p class="hint" id="roadmap-limits">${roadmapLimits}</p>
+    <label class="checkbox"><input type="checkbox" name="continuous" checked aria-describedby="continuous-limits">Renew roadmap automatically</label>
+    <p class="hint" id="continuous-limits">${renewalLimits}</p>`;
 }
 
 export function createGoalCare({ state, api, refresh, openDialog, modal, notify }) {
@@ -161,6 +209,7 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
       ${next && html`<p>Follow-up · ${next.name}</p>`}
       <p class="hint">${allowance(care)}${briefPending && !care.backlog?.length && ' Improvement queued.'}</p>
       ${backlogView(project, care)}
+      ${productEvidence(care)}
       ${featureRoadmap(project, care)}
       ${enabled && care.briefCount >= maxRequests && html`<p class="hint">All ${maxRequests} request slots are full.</p>`}
       ${
@@ -189,6 +238,8 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
       (action === 'care-plan' && !canQueue(care)) ||
       (action === 'care-dismiss' && (!canEdit(care) || !dismiss || !care.backlog?.some(item => item.id === dismiss))) ||
       (action === 'care-renew' && !canRenew(care)) ||
+      (action === 'care-continuous-on' && (!canSetRenewal(care) || care.continuous)) ||
+      (action === 'care-continuous-off' && (!canSetRenewal(care) || !care.continuous)) ||
       (action === 'care-roadmap-on' && (!canEdit(care) || care.roadmap !== false)) ||
       (action === 'care-roadmap-off' && (!canEdit(care) || care.roadmap !== true))
     )
@@ -197,7 +248,8 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
   }
 
   async function handle(action, key) {
-    const planning = ['care-roadmap-on', 'care-roadmap-off', 'care-renew'].includes(action);
+    const renewal = action === 'care-continuous-on' || action === 'care-continuous-off';
+    const planning = renewal || ['care-roadmap-on', 'care-roadmap-off', 'care-renew'].includes(action);
     if (!planning && !['care-enable', 'care-pause', 'care-plan', 'care-dismiss'].includes(action)) return false;
     if (action === 'care-dismiss') {
       const split = typeof key === 'string' ? key.indexOf(':') : -1;
@@ -217,10 +269,17 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
         projectId: key,
         enabled: true,
         roadmap,
+        ...(renewal && { continuous: action === 'care-continuous-on' }),
         ...(action === 'care-renew' && { renew: true })
       });
       await refresh();
-      notify(roadmap ? 'Feature planning queued.' : 'Roadmap stopped. Maintenance remains enabled.');
+      if (renewal)
+        notify(
+          action === 'care-continuous-on'
+            ? 'Automatic renewal enabled.'
+            : 'Automatic renewal off. Queued work continues.'
+        );
+      else notify(roadmap ? 'Feature planning queued.' : 'Roadmap stopped. Maintenance remains enabled.');
     } else if (action === 'care-plan') {
       openDialog(
         action,

@@ -1,3 +1,4 @@
+import { saveOutcome } from '../lib/hosted-outcomes.mjs';
 import { createGoalCare } from '../lib/goal-care.mjs';
 import { recoveryReports } from '../lib/guest-sites.mjs';
 import test from 'node:test';
@@ -643,4 +644,130 @@ test('unknown predecessor does not qualify and simultaneous checks cannot double
   assert.deepEqual(both.map(s => s.status).sort(), ['changed', 'suspect']);
   assert.equal((await sample()).status, 'blocked');
   assert.equal(site.pointer().active, hash);
+});
+
+test('healthy managed releases measure authenticated saves without exposing application or session data', async t => {
+  const f = await boundFixture(t);
+  const { site, dir, add, data } = f;
+  let served = await start(f);
+  const first = await add();
+  const sync = () => syncSite(site, first.id, dir);
+  const monitor = () => recoverSite(site, f.port, { inspect: async () => null });
+  const report = () => recoveryReports(dir).get(first.id);
+  const release = await sync();
+  await monitor();
+  const { code } = await site.admin('session', {});
+  const auth = await served('/api/unlock', { method: 'POST', headers: { origin }, body: { code } });
+  const headers = { cookie: auth.headers['set-cookie'][0].split(';')[0], origin };
+  const row = '/api/records/private-topic/private-item';
+  const save = (revision, path = row) =>
+    served(path, { method: 'PUT', headers, body: { revision, data: { value: 'private-value' } } });
+  assert.equal(
+    (await served(row, { method: 'PUT', headers: { origin }, body: { revision: 0, data: {} } })).status,
+    401
+  );
+  assert.equal((await served(row, { method: 'PUT', headers, body: {} })).status, 400);
+  assert.equal((await served('/api/access', { headers })).status, 200);
+  assert.equal((await save(0, '/api/state')).status, 200);
+  assert.equal((await save(0)).status, 200);
+  assert.equal((await save(1)).status, 200);
+  assert.equal((await save(0)).status, 409);
+  assert.equal((await save(0)).status, 409);
+  const baseline = { attempts: 5, succeeded: 3, conflicts: 2, days: 1 };
+  assert.deepEqual(report().outcome, {
+    metric: 'saveSuccess',
+    current: baseline,
+    previous: null,
+    changePp: null,
+    signal: 'insufficient'
+  });
+  const delayed = site.observeSave(release);
+  const next = await add(first);
+  await sync();
+  delayed(200);
+  assert.equal(report(), undefined);
+  await monitor();
+  assert.equal(report().hash, next.hash);
+  assert.equal(report().outcome.previousHash, first.hash);
+  assert.deepEqual(report().outcome.previous, baseline);
+  served = await start(f);
+  for (let n = 2; n < 6; n++) assert.equal((await save(n)).status, 200);
+  assert.equal(report().outcome.signal, 'insufficient');
+  assert.equal(
+    (
+      await served(row, {
+        method: 'DELETE',
+        headers: { ...headers, 'content-length': Buffer.byteLength(JSON.stringify({ revision: 6 })) },
+        body: { revision: 6 }
+      })
+    ).status,
+    200
+  );
+  assert.deepEqual(report().outcome, {
+    metric: 'saveSuccess',
+    current: { attempts: 5, succeeded: 5, conflicts: 0, days: 1 },
+    previous: baseline,
+    previousHash: first.hash,
+    changePp: 40,
+    signal: 'improved'
+  });
+  const db = new DatabaseSync(join(data, 'site.sqlite'));
+  f.cleanup.defer(() => db.close());
+  const stored = JSON.stringify(db.prepare('SELECT * FROM save_outcomes').all());
+  for (const secret of ['private-topic', 'private-item', 'private-value', code, headers.cookie])
+    assert.ok(!stored.includes(secret));
+  for (let i = 0; i < 5; i++) assert.equal((await save(0)).status, 409);
+  assert.equal(report().outcome.changePp, -10);
+  assert.equal(report().outcome.signal, 'declined');
+  const copy = join(dir, 'saved');
+  await site.backup(copy);
+  const snapshot = new DatabaseSync(join(copy, 'site.sqlite'), { readOnly: true });
+  assert.equal(snapshot.prepare("SELECT name FROM sqlite_schema WHERE name='save_outcomes'").get(), undefined);
+  snapshot.close();
+  db.exec('DROP TABLE save_outcomes');
+  assert.equal((await save(7)).status, 200);
+  assert.equal(report().status, 'healthy');
+  assert.equal(report().outcome, undefined);
+});
+
+test('save counters bound to a single current receipt expire and cannot follow a pointer across rollbacks', async t => {
+  const f = await boundFixture(t);
+  const { site, dir, add, data } = f;
+  const first = await add();
+  const sync = () => syncSite(site, first.id, dir);
+  const release = await sync();
+  const pointer = site.pointer();
+  const db = new DatabaseSync(join(data, 'site.sqlite'));
+  f.cleanup.defer(() => db.close());
+  const today = Math.floor(Date.now() / 86400000);
+  const sample = (date = today) => saveOutcome(db, site.pointer(), date * 86400000);
+  const observe = site.observeSave(release);
+  observe(507);
+  assert.deepEqual(sample().current, { attempts: 1, succeeded: 0, conflicts: 0, days: 1 });
+  db.exec('DELETE FROM save_outcomes');
+  for (let offset = 16; offset >= 0; offset--) {
+    db.prepare('INSERT INTO save_outcomes VALUES(?,?,?,1,1,1)').run(release, pointer.tracking, today - offset);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM save_outcomes').get().n, 14);
+  assert.deepEqual(sample().current, { attempts: 21, succeeded: 7, conflicts: 7, days: 7 });
+  assert.equal(sample(today + 7).current.attempts, 0);
+  const second = await add(first, 'personal', first.page);
+  assert.equal(await sync(), release);
+  observe(409);
+  assert.equal(sample().current.attempts, 0);
+  assert.equal(sample().previous, null);
+  site.observeSave(release)(200);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM save_outcomes').get().n, 1);
+  assert.equal(sample().current.succeeded, 1);
+  await add(second);
+  const newer = await sync();
+  assert.equal(sample().previousHash, second.hash);
+  assert.equal(sample(today + 14).previous, null);
+  const late = site.observeSave(newer);
+  await site.activate();
+  assert.equal(site.observeSave(release), undefined);
+  assert.equal(sample(), undefined);
+  await site.activate();
+  late(200);
+  assert.equal(sample().current.attempts, 0);
 });
