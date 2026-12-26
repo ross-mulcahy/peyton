@@ -1,0 +1,8 @@
+{
+"title":"Reconsider an unchanged response without granting approval",
+"kind":"bugfix",
+"expect":"complete",
+"requirements":"Fix next in src/queue.js. A job has a positive integer revision, nonempty string edit ID and nonempty string tree. Its review must have the same revision, edit, tree and verdict 'changes_requested'. Its checks must have those same three identities and passed true. A reply is eligible only when before and after both match the tree, edits is an empty array, and attempts is the integer 1 or 2. Return {action:'review',edit:job.edit} if eligible. Otherwise return {action:'hold'}. Never approve based on reply text or return it. Treat absent fields as invalid and leave inputs untouched.",
+"acceptance":"Never complete a no-edit response on the worker's word. Bind the independent review to the original tested edit. Hold on any stale proof or exhausted budget.",
+"sources":["src/queue.js","test/queue.test.js"],"unchanged":["test/queue.test.js"]
+}

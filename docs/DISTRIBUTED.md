@@ -39,3 +39,38 @@ node -p "require('/opt/peyton/current/build-info.json').sourceSha256"
 - SSH requires a pinned host and disables interactive login and forwarding. Peyton sends a prompt and a verified snapshot over standard input only after the guest reports the matching release and ChatGPT availability. If a guest is unavailable before sending, Peyton can try another or continue locally. It skips failed guests for a minute. Once sent, a lost response fails the turn without silently replaying it.
 - A guest works in a new private directory with the usual Codex workspace sandbox and disabled external tools. Its scratch directory is removed at the end of the turn. The CLI's own login and session history may persist on that guest. An interrupted VM may also retain scratch files. The guest has a 30-minute upper bound per turn and cancels on disconnect.
 - Peyton receives command and change events, requires usage within budget and validates the result and file inventory. It rechecks the original copy before replacing it. The run log identifies the successful worker by its position in the alias list. The coordinator independently tests and reviews the returned source before delivery. A rejected or oversized response leaves the original ticket source intact.
+
+## Optional automatic worker power management
+
+A Debian coordinator can wake dedicated QEMU guests for eligible coding turns and request a graceful shutdown after an idle period. Configure one to sixteen workers in advance. The pool reuses recently active workers first. Parallel demand can bring up more guests. The configured VM list and the existing scheduler bound the pool. Peyton does not create, clone, migrate or delete VMs. It leaves guests it found running powered on.
+
+### Configure once
+
+1. Complete the SSH setup above. For each worker, use the same simple name for its Proxmox VM and SSH alias, e.g. `build-a`. Give each VM a distinct SMBIOS UUID, disable automatic startup and exclude it from HA. Verify the node, VM ID, name and UUID in Proxmox. Check that the SSH alias points at the same guest. Use stable addresses. The guest must support graceful ACPI shutdown or the QEMU guest agent. Only one coordinator should use these workers. Do not mix in other jobs or manually repurpose a worker during a lease.
+2. Create a dedicated, privilege-separated API token. Grant its service user and token only `VM.Audit` and `VM.PowerMgmt` on each exact worker path such as `/vms/211`. These permissions allow reading the VM and changing power state. Do not grant cluster, host, coordinator or unrelated VM access. Verify the required calls against your [Proxmox API viewer](https://pve.proxmox.com/pve-docs/api-viewer/). The broker uses the [QEMU configuration and power endpoints](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu.pm) and reads [its own task status](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Tasks.pm).
+3. On the coordinator, as root, create `/etc/peyton-elastic` with mode 700. Place the following three root-owned files there with mode 600. Use a private editor or secret manager. Keep the token out of the coordinator environment, prompts and repository.
+   - `ca.pem` contains the trusted issuing CA for the Proxmox endpoint, obtained and verified separately. Use the hostname on the certificate.
+   - `token` contains the single line `USER@REALM!TOKEN_ID=TOKEN_SECRET` with your own values.
+   - `workers.json` sets the HTTPS origin, idle period in whole minutes (2 to 240, default 10) and explicit VM identities. Replace every example value.
+
+```json
+{
+  "origin": "https://pve.example.com:8006",
+  "idleMinutes": 10,
+  "workers": [
+    {"name": "build-a", "node": "pve", "id": 211, "uuid": "f011b531-d92e-4e78-b40a-9c2c78851299"},
+    {"name": "build-b", "node": "pve", "id": 212, "uuid": "ccc731b4-411f-4f34-883d-e5a14a620ba4"}
+  ]
+}
+```
+
+4. Shut down the idle workers. Run `bash /opt/peyton/current/scripts/proxmox/elastic.sh` as root. The installer creates a separate systemd account and service. Only the broker loads the Proxmox token. Its local socket accepts requests for configured aliases from the coordinator group. Access to that account can trigger power use for these VMs. Check `systemctl status peyton-elastic`. Startup checks the configuration and socket. It makes no power requests until the first eligible turn.
+5. Put `PEYTON_GOAL_WORKERS=build-a,build-b` and `PEYTON_ELASTIC=1` on separate lines in `/etc/peyton.env`, matching the configured names. Restart `peyton.service` when idle. Submit a Personal goal and check the run log, the Proxmox task history and `journalctl -u peyton-elastic`. Ensure the first VM starts and gracefully shuts down after the idle period plus the 30-second polling interval.
+
+### Recovery and maintenance
+
+The broker checks current and pending VM identity, lock and HA state, and waits for a successful start task. SSH host key and worker release checks still apply. The coordinator allows up to a minute to acquire a lease, then retries a cold guest's pre-dispatch SSH connection for about another minute, within the existing deadline. Missing or busy workers allow local fallback. Once the source is sent, the no-replay rule applies.
+
+The broker records boot ownership in `/var/lib/peyton-elastic/leases.sqlite`. It rechecks the VM identity, QEMU PID and estimated boot time before requesting shutdown with forced stop disabled. An interrupted lease reserves the guest for up to 33 minutes, covering the worker execution deadline. An ambiguous power task, configuration change or missing ownership can leave a guest on. Inspect it in Proxmox before intervening. Do not restore an old lease database onto live infrastructure.
+
+For upgrades or configuration changes, wait for the queue and worker shutdowns to finish. Stop `peyton-elastic` before updating the coordinator. Rerun the installer from the updated release to reload the service definition. To disable power management, remove both worker variables while idle, restart Peyton and run `systemctl disable --now peyton-elastic`. You can then reconfigure ordinary always-on SSH workers.

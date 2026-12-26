@@ -56,6 +56,14 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-25** Merge disjoint nested JSON object changes from a verified base within depth and comparison bounds. Treat competing array and leaf edits as conflicts. Only permit independent descriptive metadata edits on an existing named root package manifest. Block automatic integration of disputed dependency, script, lockfile or policy changes.
 
+**GD-26** Allow an optional power broker to start explicitly assigned Proxmox QEMU guests for eligible coding turns. Restrict its credential to the service. Require the configured identity and verified start task, keep one active reservation per worker, protect uncertain turns on disconnect or restart and request graceful shutdown only for a matching broker-started boot after idle time. Never clone, delete or force-stop a guest.
+
+**GD-27** Plan acceptance criteria that an independent reviewer can inspect. Include observed current and previous delivered test counts where available. A no-edit response to rejected goal work may resubmit only the same tested change for another independent decision, within the original retry budget. Keep the receipt on the original edit. Refuse stale or unrelated checks and never substitute worker prose for approval.
+
+**GD-28** Allow an operator to migrate a stopped self-hosted site to a dedicated local PostgreSQL database over a peer-authenticated Unix socket. Preserve record versions, access checks and release identity, reject mismatched databases and keep portable backup and restore available. Maintain SQLite for site control and as the default storage engine. Offer one-time creation of the reserved databases on a fresh PostgreSQL cluster.
+
+**GD-29** Allow an operator to reserve up to eight public sites under a chosen Cloudflare suffix. Create missing A records for the configured IP only. Reject conflicts, protect credentials from workers and leave certificate issuance and renewal to Caddy. Show a managed link only with recent matching DNS, trusted HTTPS, release identity and anonymous access rejection. Never expose the coordinator through this proxy.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

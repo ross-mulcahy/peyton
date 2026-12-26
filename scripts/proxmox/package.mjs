@@ -12,7 +12,14 @@ if (!info.sourceSha256 || info.sourceSha256 !== sourceSha256)
 if (process.argv[2] === 'verify') {
   console.log(info.build + '-' + sourceSha256.slice(0, 12));
 } else {
-  files.push('build-info.json', 'LICENSE', 'docs/PROXMOX.md', 'docs/SELF_HOSTED_APPS.md', 'docs/DISTRIBUTED.md');
+  files.push(
+    'build-info.json',
+    'LICENSE',
+    'docs/PROXMOX.md',
+    'docs/SELF_HOSTED_APPS.md',
+    'docs/DISTRIBUTED.md',
+    'docs/INGRESS.md'
+  );
   for (const path of files) {
     const absolute = join(root, path);
     if (
