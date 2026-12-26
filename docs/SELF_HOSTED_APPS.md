@@ -1,6 +1,6 @@
 # Host a Peyton app on a Debian guest
 
-Peyton can run a finished web app on the [Proxmox coordinator](PROXMOX.md) while your Mac is off. Each site has a loopback listener, its own SQLite database and a dedicated HTTPS origin. A systemd timer checks for new verified deliveries every minute. The app keeps serving its current release while Peyton builds an update.
+Peyton can run a finished web app on the [Proxmox coordinator](PROXMOX.md) while your Mac is off. Each site has a loopback listener, its own database and a dedicated HTTPS origin. SQLite is the default. [PostgreSQL](#postgresql) is available for application data. A systemd timer checks for new verified deliveries every minute. The app keeps serving its current release while Peyton builds an update.
 
 ## Reserve a site before starting a project
 
@@ -22,7 +22,7 @@ notes.example.com {
 ```
 
 4. On the coordinator, start a **Personal** goal and select **Self-hosted web app · private SQL on your server**. Only this mode supports automatic publication to your guest. A local-only build, a public cloud goal, a restored project or a Work project is ineligible. Each automatic timer claims the oldest unclaimed eligible root that was created after registration and has a finished delivery. A failed or cancelled goal without a delivery leaves the address available. Claims are exclusive across sites. The order in which the timers run determines which hostname is assigned. A project that predates all available slots needs an explicit UUID binding.
-5. Once the first delivery finishes, verify that `https://notes.example.com/api/health` returns the active release hash and anonymous `/api/state` returns HTTP 401. A waiting project can be registered before delivery. The host returns HTTP 503 for the app and data API until a verified release exists. Sign in using the owner command below. Site setup creates no DNS records, firewall rules or certificates.
+5. Once the first delivery finishes, verify that `https://notes.example.com/api/health` returns the active release hash and anonymous `/api/state` returns HTTP 401. A waiting project can be registered before delivery. The host returns HTTP 503 for the app and data API until a verified release exists. Sign in using the owner command below. This manual setup leaves DNS, firewall and certificates to the operator.
 
 **Binding scope.** Run the status command below to see the assigned project ID in `binding.rootId`. An unclaimed site has a null root ID. Once claimed, a site stays assigned across publication or feedback failures, deletion, restart and rollback. It never silently switches to the next project. The site host strips browser-supplied workspace keys and enforces owner, editor and viewer access with secure cookies. It never runs uploaded server code.
 
@@ -60,6 +60,42 @@ app status /var/lib/peyton-sites/notes-recovered
 ```
 
 Only restore trusted snapshots. The destination must be new. A snapshot holds plaintext data, release assets and tracking metadata. Store encrypted copies off the guest and preserve private owner permissions. Restore generates a new owner key and clears all sessions and member grants. To switch, stop the sync timer, sync service and site service, retain the original directory, move the verified recovery directory to the original path and restart the site service. Verify the app and reissue access before restarting the timer. The timer may publish newer deliveries once resumed.
+
+## PostgreSQL
+
+The optional PostgreSQL backend stores the state document, its revision history, records and archives. Release assets, binding metadata and access grants stay in the private SQLite control file on the same VM. Application limits and the browser API stay the same. Each data mutation takes a transaction lock on the site's identity row, checks the revision and commits before returning success. Different sites use separate databases. This mode targets a dedicated coordinator with a local PostgreSQL cluster using peer authentication on `/var/run/postgresql` port 5432. It does not expose a database port, accept database URLs or manage replicas.
+
+For a new [public pool](INGRESS.md), install PostgreSQL and use `bash /opt/peyton/current/scripts/proxmox/postgres.sh 2` as root on a fresh dedicated PostgreSQL 17 cluster. Replace 2 with the configured slot count. This creates a nonadministrative role and one database per slot. It refuses to modify an existing role or pool. If provisioning stops midway, inspect the existing role and databases first. Create only the remaining missing databases manually, revoke public access and confirm peer login to each before starting sites.
+
+For manual setup on a new Debian coordinator install the server and create the unprivileged login once. On an existing server first verify that the role is dedicated to Peyton and has no administrative privileges. For each new site create a fresh database. Use the prefix `peyton_` followed by a lowercase letter and up to 54 lowercase letters, digits or underscores.
+
+```sh
+apt-get install postgresql
+runuser -u postgres -- createuser --no-createdb --no-createrole --no-superuser peyton
+runuser -u postgres -- createdb -O peyton peyton_notes
+runuser -u peyton -- psql -X -h /var/run/postgresql -d peyton_notes -c 'SELECT current_user'
+```
+
+For a **new site**, replace the manual provisioning command above with the following. The host migrates the empty site before it can accept deliveries. For a managed ingress pool, prepare one database per slot using `peyton_edge_1`, `peyton_edge_2` and so on, then enable `postgres` in the pool configuration.
+
+```sh
+PEYTON_SITE_POSTGRES=peyton_notes bash /opt/peyton/current/scripts/proxmox/site.sh notes https://notes.example.com auto 4320 25000
+```
+
+For an **existing manually provisioned site**, use the `app` function above. Stop all writers first. Check each command before continuing and compare the record count, state revision and active hash before restarting. The final status must identify the expected database under `postgres`.
+
+```sh
+systemctl stop peyton-sync-notes.timer peyton-sync-notes.service peyton-site-notes.service
+app status "$site"
+app backup "$site" /var/lib/peyton-sites/notes-before-pg
+app postgres "$site" peyton_notes
+app status "$site"
+systemctl start peyton-site-notes.service peyton-sync-notes.timer
+```
+
+Migration imports the product rows in bounded batches inside one PostgreSQL transaction, verifies the inventories and then commits the SQLite switch. It refuses to overwrite an existing `peyton` schema. If interrupted, inspect `app status` with writers still stopped. A site reporting SQLite retains the authoritative local rows. If PostgreSQL committed before the local switch, retain that unused database for inspection and retry with a fresh one. A site reporting PostgreSQL requires its matching server. Missing or incompatible storage stops data access and release promotion.
+
+**Recovery.** The same `app backup` command exports a portable SQLite snapshot including PostgreSQL product data. Use a fresh path for each successful snapshot and verify it with `app restore` and `app status`. The control file alone cannot restore the app. A web release rollback leaves the current database in place. To return to SQLite, stop writers, take a **current** portable backup and follow the restore procedure above. Restores revoke existing access. To resume on PostgreSQL, migrate the restored site into another fresh database before serving it. Never replay a pre-migration snapshot over newer data. Keep separate database and VM backups for infrastructure recovery.
 
 ## Deploy an existing static build independently
 

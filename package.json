@@ -1,6 +1,6 @@
 {
   "name": "peyton",
-  "version": "0.117.0",
+  "version": "0.118.0",
   "private": true,
   "type": "module",
   "description": "A local project board with bounded Codex and DeepSeek workers",
@@ -27,6 +27,7 @@
     "release:publish": "node scripts/release-publish.mjs"
   },
   "dependencies": {
+    "pg": "8.23.1",
     "playwright-core": "1.65.2"
   },
   "devDependencies": {

@@ -12,7 +12,7 @@ A local-first AI project manager for Work and Personal. Plan projects, review ti
 
 ## Always-on development
 
-[Deploy to a private Debian 13 VM on Proxmox](docs/PROXMOX.md) to keep Peyton working when your Mac is off. The guest supports sandboxed goal checks, [additional coding workers](docs/DISTRIBUTED.md) and [automatic self-hosted web deployments](docs/SELF_HOSTED_APPS.md) with separate SQLite databases.
+[Deploy to a private Debian 13 VM on Proxmox](docs/PROXMOX.md) to keep Peyton working when your Mac is off. The guest supports sandboxed goal checks, [on-demand worker VMs](docs/DISTRIBUTED.md) and [self-hosted web deployments](docs/SELF_HOSTED_APPS.md) with SQLite or PostgreSQL. For public apps, you can reserve a pool of [automatic DNS and HTTPS sites](docs/INGRESS.md).
 
 ## Quick start
 

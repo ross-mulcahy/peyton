@@ -15,6 +15,7 @@ async function run([action, dir, ...args]) {
     ['login', [0]],
     ['status', [0]],
     ['backup', [1]],
+    ['postgres', [1]],
     ['restore', [1]],
     ['members', [0]],
     ['invite', [2]],
@@ -50,6 +51,8 @@ async function run([action, dir, ...args]) {
         return await site.activate();
       case 'backup':
         return await site.backup(args[0]);
+      case 'postgres':
+        return await site.migrate(args[0]);
       case 'status':
         return await site.status();
       case 'members':
@@ -68,7 +71,7 @@ async function run([action, dir, ...args]) {
       }
     }
   } finally {
-    site.close();
+    await site.close();
   }
 }
 

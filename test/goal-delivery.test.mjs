@@ -61,7 +61,25 @@ async function fixture(t, options = {}) {
               phases: ['Build']
             }))
           };
-        if (run.type === 'review') options.onReview?.(prompt);
+        if (run.type === 'review') {
+          options.onReview?.(prompt);
+          if (options.reconsider && (options.reconsider === 'always' || calls.filter(c => c === 'review').length === 1))
+            return {
+              verdict: 'changes_requested',
+              summary: 'Check this proof.',
+              findings: [
+                {
+                  severity: 'blocker',
+                  breaks: 'AC1',
+                  file: 'app.test.js',
+                  line: 1,
+                  issue: 'Missing assertion.',
+                  fix: 'Show that the exact result is checked.'
+                }
+              ],
+              criteria: [{ id: 'AC1', status: 'not_met', evidence: 'Missing assertion.' }]
+            };
+        }
         if (run.type === 'review')
           return {
             summary: 'Matches product',
@@ -73,6 +91,18 @@ async function fixture(t, options = {}) {
           };
         assert.equal(run.type, 'execute');
         if (options.run) await options.run(signal);
+        if (options.reconsider && calls.includes('review')) {
+          assert.match(prompt, /reviewer cannot see your reply/);
+          return {
+            outcome: 'completed',
+            summary: 'Untrusted builder explanation',
+            deliverables: [],
+            questions: [],
+            blocker: null,
+            permissionRequest: null,
+            evidence: { criteria: [], filesChanged: [], commandsRun: [] }
+          };
+        }
         const commandsRun = [];
         if (options.mismatch && run.context.ticket.title === 'Function') {
           const correction = prompt.includes('CORRECTION (one retry)');
@@ -95,6 +125,7 @@ async function fixture(t, options = {}) {
                 'app.test.js': "require('node:test')('two',()=>require('node:assert').equal(require('./app.js')(),2));"
               }
             : { 'README.md': 'Run node example.js', 'example.js': "console.log(require('./app.js')());" };
+        if (options.reconsider) files['README.md'] = 'Run node --test';
         if (run.context.ticket.title === 'Update') {
           assert.equal(await readFile(join(directory, 'README.md'), 'utf8'), 'Run node example.js');
           files['README.md'] = 'Run node example.js to print two.';
@@ -764,4 +795,28 @@ test('self-hosting selects the signed-in SQL contract and never requests public 
   assert.equal(p.cloudRoot, undefined);
   assert.equal(p.cloudTeam, undefined);
   await assert.rejects(f.settled(projectId), /End fixture/);
+});
+
+test('a no-edit response to a goal rejection returns the exact tested change to independent review', async t => {
+  const reviews = [];
+  const f = await fixture(t, { titles: ['Function'], reconsider: 'once', onReview: prompt => reviews.push(prompt) });
+  const { projectId } = await f.post();
+  const delivery = await f.settled(projectId);
+  assert.deepEqual(f.calls, ['scope', 'execute', 'review', 'execute', 'review']);
+  const runs = f.app.store.where('runs', 'projectId', projectId);
+  assert.equal(runs.filter(r => r.type === 'verification').length, 1);
+  assert.equal(delivery.receipts[0].buildRunId, runs.find(r => r.type === 'execute').id);
+  assert.equal(delivery.receipts[0].reviewRunId, runs.at(-1).id);
+  assert.match(reviews[1], /Current ticket passed 1 tests?/);
+  assert.match(reviews[1], /Missing assertion/);
+  assert.doesNotMatch(reviews[1], /Untrusted builder/);
+});
+
+test('repeated no-edit objections exhaust review attempts without delivering', async t => {
+  const f = await fixture(t, { titles: ['Function'], reconsider: 'always' });
+  const { projectId } = await f.post();
+  await until(() => f.status(projectId)?.status === 'stopped');
+  assert.equal(f.calls.filter(c => c === 'review').length, 3);
+  assert.ok(!f.status(projectId).delivery);
+  assert.ok(!f.app.store.where('tickets', 'projectId', projectId)[0].verified);
 });
