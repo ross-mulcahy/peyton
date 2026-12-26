@@ -58,7 +58,7 @@ async function fixture(t, options = {}) {
               acceptance:
                 (options.empty || (options.correct && calls.length === 1)) && i
                   ? ''
-                  : (options.acceptance ?? 'AC1: ' + title + ' returns two.'),
+                  : (options.acceptanceByTicket?.[i] ?? options.acceptance ?? 'AC1: ' + title + ' returns two.'),
               riskFirst: '',
               phases: ['Build']
             }))
@@ -1007,3 +1007,74 @@ for (const repeat of [false, true])
       );
     }
   );
+
+test('a large dependency becomes two verified tickets without changing its original acceptance contract', async t => {
+  const criteria = Array.from({ length: 9 }, (_, i) => 'AC' + (i + 1) + ': Two is returned for input ' + i + '.').join(
+    '\n'
+  );
+  const f = await fixture(t, {
+    dependencies: [[], [1]],
+    acceptanceByTicket: [criteria],
+    files: ticket =>
+      ticket.title.startsWith('First slice')
+        ? {
+            'app.js': 'module.exports = () => 2;',
+            'app.test.js': "require('node:test')('two',()=>require('node:assert').equal(require('./app.js')(0),2));"
+          }
+        : ticket.title === 'Function'
+          ? {
+              'cases.test.js':
+                "require('node:test')('two for every input',()=>{ for(let i=0;i<9;i++)require('node:assert').equal(require('./app.js')(i),2); });"
+            }
+          : { 'README.md': 'Run node example.js', 'example.js': "console.log(require('./app.js')(1));" }
+  });
+  const { projectId } = await f.post();
+  const delivery = await f.settled(projectId);
+  const state = f.status(projectId);
+  const [first, second] = state.ticketIds;
+  assert.deepEqual(state.restructures, [{ original: 1, reason: 'large', prepId: first, integrationId: second }]);
+  assert.deepEqual(
+    delivery.receipts.map(r => r.dependencies),
+    [[], [first], [second]]
+  );
+  assert.equal(f.app.store.get('tickets', second).acceptance, criteria);
+  assert.equal(f.app.store.get('runs', state.goalRunId).result.tickets.length, 2);
+  assert.equal(f.calls.filter(c => c === 'review').length, 3);
+  assert.equal(delivery.tests.count, 2);
+});
+
+test('two failed builds on a recovered graph parent insert a reviewed regression gate before the untouched sink', async t => {
+  const failure = { passed: false, exitCode: 1, log: 'AssertionError', error: 'Failed' };
+  const f = await fixture(t, {
+    dependencies: [[], [1]],
+    checkResponses: [failure, failure],
+    files: (ticket, folder, checks) =>
+      ticket.title === 'Function'
+        ? {
+            'app.js': 'module.exports = () => ' + checks + ';',
+            'app.test.js': "require('node:test')('two',()=>require('node:assert').equal(require('./app.js')(),2));"
+          }
+        : ticket.title.startsWith('Regression coverage')
+          ? {
+              'boundary.test.js':
+                "require('node:test')('boundary',()=>require('node:assert').equal(require('./app.js')(null),2));"
+            }
+          : { 'README.md': 'Run node example.js', 'example.js': "console.log(require('./app.js')());" }
+  });
+  const { projectId } = await f.post();
+  const delivery = await f.settled(projectId);
+  const state = f.status(projectId);
+  const [first, second, last] = state.ticketIds;
+  assert.deepEqual(state.restructures, [{ original: 2, reason: 'recovery', prepId: second, integrationId: last }]);
+  assert.deepEqual(
+    delivery.receipts.map(r => r.dependencies),
+    [[], [first], [second]]
+  );
+  assert.deepEqual(state.roadmap.milestones, [{ checkpoint: last, epics: [[first, second]] }]);
+  assert.equal(delivery.tests.count, 2);
+  assert.equal(f.calls.filter(c => c === 'review').length, 3);
+  const plan = f.app.store.get('runs', state.goalRunId);
+  assert.deepEqual(plan.result.tickets[1].dependsOn, [1]);
+  assert.equal(plan.startedAt, state.budget.startedAt);
+  assert.equal(plan.goal.maxTokens, state.limits.maxTokens);
+});

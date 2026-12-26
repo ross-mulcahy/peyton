@@ -1,6 +1,11 @@
 import { html } from './html.js';
 
 const labels = { ready: 'Ready', waiting: 'Waiting', held: 'Held', running: 'Running', verified: 'Verified' };
+const splitReasons = {
+  large: 'Large change',
+  roadmap: 'Roadmap feature',
+  recovery: 'Recovery work'
+};
 const recoveryStages = {
   repair: 'Repair planned',
   checks: 'Rechecking the repair',
@@ -18,8 +23,12 @@ export function goalRoadmapView(mission, byId, runs) {
   const complete = milestones.filter(m => m.verified === m.total).length;
   const lead = steps.get(criticalPath[0]);
   const replans = mission.progress.replans ?? [];
+  const splits = (mission.restructures ?? []).filter(
+    ({ prepId, integrationId }) => steps.has(prepId) && steps.has(integrationId)
+  );
   const summary = html`<p class="hint">${complete} of ${milestones.length} ${milestones.length === 1 ? 'milestone' : 'milestones'} verified${lead && html` · ${counts.running} running · ${counts.ready} ready · ${counts.waiting} waiting · ${counts.held} held`}</p>
     ${lead && html`<p class="hint">Critical path · ${criticalPath.length} ${criticalPath.length === 1 ? 'ticket' : 'tickets'} · ${labels[lead.status]} · ${lead.number} ${byId.get(lead.id)?.title}</p>`}
+    ${splits.length > 0 && html`<p class="hint">Peyton split ${splits.length} planned ${splits.length === 1 ? 'ticket' : 'tickets'} into preparation and integration work.</p>`}
     ${replans.length > 0 && html`<p class="hint">${replans.length} automatic ${replans.length === 1 ? 'replan' : 'replans'} · ${replans.filter(r => r.stage === 'verified').length} verified</p>`}
     ${mission.progress.contained && html`<p class="hint">New tickets wait while Peyton repairs repeated failures.</p>`}`;
   function replan({ id, trigger, stage, runId, split, checkpoint, replay }) {
@@ -47,6 +56,20 @@ export function goalRoadmapView(mission, byId, runs) {
     return html`${number(id)} ${byId.get(id)?.title} · ${labels[status]}${waitingFor.length > 0 && html` · Needs ${waitingFor.map(number).join(', ')}`}${reason && html` · ${reason}`}`;
   }
   const details = html`${lead && html`<p><strong>Critical path</strong> · ${criticalPath.map(number).join(' → ')}</p>`}
+    ${
+      splits.length > 0 &&
+      html`<h4>Ticket changes</h4>
+      <p class="hint">Integration keeps the original acceptance criteria.</p>
+      <ul>${splits.map(
+        ({
+          original,
+          reason,
+          prepId,
+          integrationId
+        }) => html`<li>Original ticket ${original} · ${splitReasons[reason] ?? 'Split work'}
+        <ol><li>Preparation · ${item(prepId)}</li><li>Integration · ${item(integrationId)}</li></ol></li>`
+      )}</ul>`
+    }
     ${replans.length > 0 && html`<h4>Plan changes</h4><ol>${replans.map(replan)}</ol>`}
     ${mission.roadmap.milestones.map(({ checkpoint, epics }, index) => {
       const progress = milestones[index];

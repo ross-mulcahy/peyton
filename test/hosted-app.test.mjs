@@ -246,6 +246,7 @@ test('automatic sync verifies a Personal delivery and linear feedback, pauses on
   const sync = () => syncSite(site, first.id, dir);
   for (const ineligible of [
     { goalSelfHosted: false },
+    { goalHandedOff: true },
     { goalPersistent: false },
     { goalApi: false },
     { goalCloud: true },
@@ -254,7 +255,8 @@ test('automatic sync verifies a Personal delivery and linear feedback, pauses on
     store.put('projects', { ...first.project, ...ineligible });
     await assert.rejects(sync(), /continuous/);
   }
-  store.put('projects', first.project);
+  // A named slot may bind a verified import. Unassigned slots must ignore it.
+  store.put('projects', { ...first.project, goalImported: true });
   store.put('local_settings', { ...first.mission, status: 'running' });
   assert.deepEqual(await sync(), { waiting: true });
   assert.equal((await site.status()).active, null);
@@ -350,6 +352,8 @@ test('auto slots claim distinct future Personal self-hosted roots across timer p
   for (const attributes of [
     { goalCloud: true },
     { goalSelfHosted: false },
+    { goalImported: true },
+    { goalHandedOff: true },
     { workspace: 'work' },
     { previousProjectId: randomUUID() },
     { restoredAt: 'yes' },

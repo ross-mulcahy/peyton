@@ -154,6 +154,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
       state.workspace === 'personal' &&
       project.workspace === state.workspace &&
       !project.deletedAt &&
+      !project.goalHandedOff &&
       !project.restoredAt &&
       mission?.projectId === project.id &&
       mission.status === 'finished' &&
@@ -202,7 +203,9 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
    ${total > 0 && html`<progress aria-label="Tickets verified" max="${total}" value="${verified}"></progress>`}
    ${roadmap?.summary}
    ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy.${checkedWeb && ' Desktop and mobile checks passed.'} ${preview ? 'Preview in Chrome for 10 minutes. Preview data is temporary.' : 'Start with README.md.'}</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? activity : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
-   ${project.goalSelfHosted && html`<p class="hint">Self-hosted project <code>${project.id}</code>. Local previews are temporary. A configured server checks new builds before switching releases.</p>`}
+   ${project.goalHandedOff && html`<p class="notice">Ownership handed off. Continue maintenance and feedback on the receiving coordinator.</p>`}
+   ${project.goalImported && !project.goalHandedOff && html`<p>Imported verified build. Earlier ticket history stays on the previous coordinator.</p>`}
+   ${project.goalSelfHosted && !project.goalHandedOff && html`<p class="hint">Self-hosted project <code>${project.id}</code>. Local previews are temporary. A configured server checks new builds before switching releases.</p>`}
    ${activeRelease && html`<p><a class="button primary" href="${site}" target="_blank" rel="noopener noreferrer">Open self-hosted app</a> ${site}</p>`}
    ${care.view(project, mission)}
    ${publication(project, mission)}
@@ -217,7 +220,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
        );
      })}</ol>`
    }</details></div>
-   <div class="actions">${checkedWeb && deployment?.status !== 'starting' && html`<button type="button" class="button" data-action="${online ? 'goal-offline' : 'goal-deploy'}" data-id="${project.id}">${online ? 'Stop local app' : 'Start local app'}</button>`}${preview && html`<button type="button" class="button" data-action="goal-preview" data-id="${project.id}">Preview app</button>`}${delivery && html`${!state.data.linuxHost && html`<button type="button" class="button" data-action="goal-reveal" data-id="${project.id}">Show in Finder</button>`}<button type="button" class="button primary" data-action="goal-build" data-id="${project.id}" ${!available && 'disabled'}>Give feedback</button>`}${(planning || building) && html`<button type="button" class="button" data-action="goal-stop" data-id="${project.id}">Stop</button>`}</div></article>`;
+   <div class="actions">${checkedWeb && deployment?.status !== 'starting' && html`<button type="button" class="button" data-action="${online ? 'goal-offline' : 'goal-deploy'}" data-id="${project.id}">${online ? 'Stop local app' : 'Start local app'}</button>`}${preview && html`<button type="button" class="button" data-action="goal-preview" data-id="${project.id}">Preview app</button>`}${delivery && !state.data.linuxHost && html`<button type="button" class="button" data-action="goal-reveal" data-id="${project.id}">Show in Finder</button>`}${delivery && !project.goalHandedOff && html`<button type="button" class="button primary" data-action="goal-build" data-id="${project.id}" ${!available && 'disabled'}>Give feedback</button>`}${(planning || building) && html`<button type="button" class="button" data-action="goal-stop" data-id="${project.id}">Stop</button>`}</div></article>`;
   })}</section>`;
   }
   async function handle(action, key) {
@@ -247,6 +250,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
       });
       await refresh();
     } else if (action === 'goal-build') {
+      if (previous?.goalHandedOff) throw Error('Give feedback on the receiving coordinator.');
       const update = !!currentRelease(previous);
       const personal = !previous && state.workspace === 'personal';
       const offerCloud = personal && !state.data.linuxHost;
@@ -269,9 +273,16 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
       const note = personal && modal.querySelector?.('#self-hosted-hint');
       if (note) {
         const selector = modal.querySelector('[name="product"]');
-        selector.addEventListener('change', () => {
+        const maintenance = note.querySelector?.('[name="care"]');
+        const roadmap = note.querySelector?.('[name="roadmap"]');
+        const sync = () => {
           note.hidden = selector.value !== 'self-hosted';
-        });
+          if (maintenance) maintenance.disabled = note.hidden;
+          if (roadmap) roadmap.disabled = note.hidden || !maintenance?.checked;
+        };
+        selector.addEventListener('change', sync);
+        maintenance?.addEventListener('change', sync);
+        sync();
       }
     } else if (action === 'goal-deploy' || action === 'goal-offline') {
       const deployment = await api('/api/goals/' + key + '/deployment', {
@@ -298,6 +309,8 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     if (form.id === 'goal-care-form') return care.submit(form, values, dialog);
     if (await members.submit(form, values, dialog)) return true;
     if (form.id !== 'goal-build-form') return false;
+    if (dialog.key && state.data.projects.find(p => p.id === dialog.key)?.goalHandedOff)
+      throw Error('Give feedback on the receiving coordinator.');
     const updating = dialog.key && values.product === 'persistent';
     if (updating && !currentRelease(state.data.projects.find(p => p.id === dialog.key && p.goalProject)))
       throw Error('Refresh the current hosted release.');
@@ -310,7 +323,9 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
       workspace: state.workspace,
       goal: values.goal,
       ...(product ? { product } : {}),
-      ...(product === 'self-hosted' && state.workspace === 'personal' && values.care === 'on' ? { care: true } : {}),
+      ...(product === 'self-hosted' && state.workspace === 'personal' && values.care === 'on'
+        ? { care: true, ...(values.roadmap === 'on' && { roadmap: true }) }
+        : {}),
       ...(cloud ? { cloudTeam } : {}),
       previousProjectId: dialog.key || undefined,
       maxMinutes: Number(values.maxMinutes),
