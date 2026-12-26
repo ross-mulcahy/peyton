@@ -22,11 +22,25 @@ export function goalRoadmapView(mission, byId, runs) {
     ${lead && html`<p class="hint">Critical path · ${criticalPath.length} ${criticalPath.length === 1 ? 'ticket' : 'tickets'} · ${labels[lead.status]} · ${lead.number} ${byId.get(lead.id)?.title}</p>`}
     ${replans.length > 0 && html`<p class="hint">${replans.length} automatic ${replans.length === 1 ? 'replan' : 'replans'} · ${replans.filter(r => r.stage === 'verified').length} verified</p>`}
     ${mission.progress.contained && html`<p class="hint">New tickets wait while Peyton repairs repeated failures.</p>`}`;
-  function replan({ id, trigger, stage, runId }) {
+  function replan({ id, trigger, stage, runId, split, checkpoint, replay }) {
     const source = trigger === 'review' ? 'Review requested changes' : 'Checks failed';
     const run = runs?.get(runId);
     const linked = run?.ticketId === id && run?.projectId === mission.projectId;
-    return html`<li>${number(id)} ${byId.get(id)?.title} · ${linked ? html`<button type="button" class="text-button" data-action="run" data-id="${runId}">${source}</button>` : source} · ${recoveryStages[stage]}</li>`;
+    const tasks = split
+      ? 'Split repair · ' +
+        split[0].join(', ') +
+        (checkpoint ? ' checked, then ' : ' → checks → ') +
+        split[1].join(', ')
+      : replay
+        ? replay.first
+          ? stage === 'verified' || stage === 'review'
+            ? 'Two clean browser replays'
+            : stage === 'superseded'
+              ? 'Browser confirmation failed'
+              : 'First browser replay passed'
+          : 'Replay browser checks before editing'
+        : '';
+    return html`<li>${number(id)} ${byId.get(id)?.title} · ${linked ? html`<button type="button" class="text-button" data-action="run" data-id="${runId}">${source}</button>` : source} · ${recoveryStages[stage]}${tasks && html`<br>${tasks}`}</li>`;
   }
   function item(id) {
     const { status, waitingFor, reason } = steps.get(id);

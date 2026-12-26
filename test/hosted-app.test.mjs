@@ -477,7 +477,8 @@ test('recovery survives a restart and an intervening rollout, retains the proven
   assert.equal(launched.length, 1);
   assert.equal(launched[0].previousProjectId, next.id);
   assert.match(launched[0].goal, /uncaught JavaScript/);
-  assert.equal(care.snapshot()[next.id].remaining, 0);
+  assert.equal(care.snapshot()[next.id].incidentRemaining, 0);
+  assert.equal(care.snapshot()[next.id].remaining, 1);
   assert.ok(care.snapshot()[next.id].history.some(e => e.detail.includes('rolled back')));
   await care.close();
   assert.equal(incident.runId, next.mission.runId);
@@ -493,12 +494,95 @@ test('recovery survives a restart and an intervening rollout, retains the proven
   assert.equal(recoveryReports(dir).get(first.id).status, 'rolled_back');
   const duplicate = await add(next, 'personal', next.page);
   await assert.rejects(sync(), /corrected/);
-  const fix = await add(duplicate);
+  const faulty = await add(duplicate);
+  assert.deepEqual(await sync(), { staged: true });
+  const staged = site.protection().candidate.release;
+  assert.equal(site.pointer().active, good);
+  await monitor(async release => (release.hash === staged ? 'javascript' : null));
+  assert.deepEqual(await sync(), { held: true });
+  assert.equal(recoveryReports(dir).get(first.id).phase, 'held');
+  assert.equal(site.pointer().active, good);
+  const fix = await add(faulty);
+  assert.deepEqual(await sync(), { staged: true });
+  assert.equal(recoveryReports(dir).get(first.id).phase, 'verifying');
+  assert.deepEqual(await sync(), { staged: true });
+  assert.equal((await monitor(inspect)).candidate.state, 'passed');
   const updated = await sync();
+  assert.equal(typeof updated, 'string');
   assert.notEqual(updated, good);
   assert.equal(site.pointer().previous, good);
   assert.equal(JSON.parse(site.pointer().tracking).id, fix.id);
   assert.equal((await monitor(inspect)).failed, null);
+  assert.equal(recoveryReports(dir).get(first.id).status, 'waiting');
+  assert.equal(
+    (
+      await monitor(async () => {
+        throw Error('offline');
+      })
+    ).status,
+    'unavailable'
+  );
+  assert.equal((await monitor(inspect)).confirmations, 1);
+  assert.equal(recoveryReports(dir).get(first.id).phase, 'verifying');
+  assert.equal((await monitor(inspect)).confirmations, 2);
+  assert.equal(recoveryReports(dir).get(first.id).phase, 'resolved');
+  assert.deepEqual((await served(row, { headers })).json().data, data);
+  await add(fix, 'personal', next.page);
+  await assert.rejects(sync(), /corrected/);
+});
+
+test('a correction without a fallback needs a sandbox pass, current delivery and available host across restarts', async t => {
+  const f = await boundFixture(t);
+  const { site, dir, add } = f;
+  await start(f);
+  const bad = await add();
+  const sync = () => syncSite(site, bad.id, dir);
+  const active = await sync();
+  const inspect = async release => (release.hash === active ? 'empty_page' : null);
+  const check = async (probe = inspect) => {
+    const timer = openSite(f.data);
+    try {
+      return await recoverSite(timer, f.port, { inspect: probe });
+    } finally {
+      await timer.close();
+    }
+  };
+  await check();
+  assert.equal((await check()).status, 'blocked');
+  const fix = await add(bad);
+  assert.deepEqual(await sync(), { staged: true });
+  assert.equal((await check()).candidate.state, 'passed');
+  const snapshot = join(dir, 'private-snapshot');
+  await site.backup(snapshot);
+  const db = new DatabaseSync(join(snapshot, 'site.sqlite'), { readOnly: true });
+  try {
+    assert.deepEqual(
+      db
+        .prepare('SELECT hash FROM releases')
+        .all()
+        .map(row => row.hash),
+      [active]
+    );
+  } finally {
+    db.close();
+  }
+  await writeFile(fix.file, '<main>unreviewed</main>');
+  await assert.rejects(sync());
+  await writeFile(fix.file, fix.page);
+  await check(async () => {
+    throw Error('offline');
+  });
+  assert.deepEqual(await sync(), { waiting: true });
+  assert.equal(site.pointer().active, active);
+  await check();
+  assert.deepEqual(await sync(), { waiting: true });
+  await check();
+  const hash = await sync();
+  assert.equal(hash, site.pointer().active);
+  assert.notEqual(hash, active);
+  assert.equal((await check()).confirmations, 1);
+  assert.equal((await check()).confirmations, 2);
+  assert.equal(recoveryReports(dir).get(bad.id).phase, 'resolved');
 });
 
 test('outages, failed fallback and concurrent changes cannot promote a different release', async t => {

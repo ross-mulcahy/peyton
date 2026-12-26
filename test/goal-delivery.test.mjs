@@ -22,6 +22,7 @@ async function fixture(t, options = {}) {
     verificationOptions: options.native
       ? {}
       : {
+          browserImpl: options.browserImpl,
           commandImpl: async (argv, { root }) => {
             checks++;
             if (options.checkResponses?.[checks - 1]) return options.checkResponses[checks - 1];
@@ -57,13 +58,14 @@ async function fixture(t, options = {}) {
               acceptance:
                 (options.empty || (options.correct && calls.length === 1)) && i
                   ? ''
-                  : 'AC1: ' + title + ' returns two.',
+                  : (options.acceptance ?? 'AC1: ' + title + ' returns two.'),
               riskFirst: '',
               phases: ['Build']
             }))
           };
         if (run.type === 'review') {
           options.onReview?.(prompt);
+          if (options.rejection && calls.filter(c => c === 'review').length === 1) return options.rejection;
           if (options.reconsider && (options.reconsider === 'always' || calls.filter(c => c === 'review').length === 1))
             return {
               verdict: 'changes_requested',
@@ -93,8 +95,8 @@ async function fixture(t, options = {}) {
         assert.equal(run.type, 'execute');
         options.onExecute?.(prompt);
         if (options.run) await options.run(signal);
-        if (options.reconsider && calls.includes('review')) {
-          assert.match(prompt, /reviewer cannot see your reply/);
+        if ((options.reconsider && calls.includes('review')) || (options.noEdit && checks === 2)) {
+          if (options.reconsider) assert.match(prompt, /reviewer cannot see your reply/);
           return {
             outcome: 'completed',
             summary: 'Untrusted builder explanation',
@@ -884,3 +886,124 @@ test('repeated no-edit objections exhaust review attempts without delivering', a
   assert.ok(!f.status(projectId).delivery);
   assert.ok(!f.app.store.where('tickets', 'projectId', projectId)[0].verified);
 });
+
+for (const noEdit of [false, true])
+  test(
+    'review subtasks preserve the intermediate check and independent review ' +
+      (noEdit ? 'on a second turn with no edit' : 'after a second edit'),
+    async t => {
+      const prompts = [];
+      const f = await fixture(t, {
+        titles: ['Function'],
+        noEdit,
+        acceptance: 'AC1: Return two.\nAC2: Show an example.',
+        rejection: {
+          verdict: 'changes_requested',
+          summary: 'Two separate issues',
+          criteria: ['AC1', 'AC2'].map(id => ({ id, status: 'not_met', evidence: 'Missing.' })),
+          findings: ['app.js', 'example.js'].map((file, i) => ({
+            severity: 'blocker',
+            file,
+            line: 1,
+            breaks: 'AC' + (i + 1),
+            issue: 'Return two.',
+            fix: 'Show the expected value.'
+          }))
+        },
+        onExecute: p => prompts.push(p),
+        files: async (_, dir, round) =>
+          round === 0
+            ? {
+                'app.js': 'module.exports = () => 1;',
+                'example.js': noEdit ? "console.log(require('./app.js')());" : 'console.log(1)',
+                'app.test.js':
+                  "require('node:test')('number',()=>require('node:assert').equal(typeof require('./app.js')(),'number'));",
+                'README.md': 'Run node example.js'
+              }
+            : round === 1
+              ? { 'app.js': 'module.exports = () => 2;' }
+              : { 'example.js': "console.log(require('./app.js')());" }
+      });
+      const { projectId } = await f.post();
+      const delivery = await f.settled(projectId);
+      assert.match(prompts[1], /Part 1 of 2. Address AC1/);
+      assert.match(prompts[2], /Part 2 of 2.*Address AC2/);
+      const runs = f.app.store.where('runs', 'projectId', projectId);
+      assert.deepEqual(
+        runs.map(r => r.type),
+        [
+          'scope',
+          'execute',
+          'verification',
+          'review',
+          'execute',
+          'verification',
+          'execute',
+          ...(noEdit ? [] : ['verification']),
+          'review'
+        ]
+      );
+      const mission = (await f.api('GET', '/api/state')).autopilot.find(m => m.projectId === projectId);
+      const [step] = mission.progress.replans;
+      assert.equal(step.stage, 'verified');
+      assert.deepEqual(step.split, [['AC1'], ['AC2']]);
+      assert.equal(step.checkpoint.checkId, runs[5].id);
+      assert.equal(delivery.receipts[0].checksRunId, runs[noEdit ? 5 : 7].id);
+      assert.equal(delivery.receipts[0].reviewRunId, runs.at(-1).id);
+      assert.equal((await exec(process.execPath, ['example.js'], { cwd: delivery.path })).stdout, '2\n');
+    }
+  );
+for (const repeat of [false, true])
+  test(
+    'browser-only failure ' +
+      (repeat ? 'replaces failed confirmation with a repair' : 'requires two clean checks before review'),
+    async t => {
+      let count = 0;
+      const f = await fixture(t, {
+        titles: ['Web app'],
+        browserImpl: async config => {
+          count++;
+          const passed = count !== 1 && (!repeat || count !== 3);
+          return {
+            passed,
+            viewports: config.viewports.map(v => ({ ...v, passed })),
+            checks: config.viewports.map(v => ({ viewport: v.name, passed })),
+            evidenceFiles: []
+          };
+        },
+        files: async (_, dir, round) => {
+          await mkdir(join(dir, 'web'), { recursive: true });
+          const index = '<button data-testid="go" onclick="this.textContent=2">Show</button>';
+          if (round) return { 'web/index.html': index + '\n' };
+          return {
+            'web/index.html': index,
+            'app.test.js':
+              "require('node:test')('entry',()=>require('node:assert').match(require('node:fs').readFileSync('web/index.html','utf8'),/Show/));",
+            'README.md': 'Open web/index.html',
+            'peyton.browser.json': JSON.stringify({
+              steps: [
+                { action: 'click', testId: 'go' },
+                { action: 'text', testId: 'go', value: '2' }
+              ]
+            })
+          };
+        }
+      });
+      const { projectId } = await f.post({ goal: 'Build a static web app that displays two.' });
+      const delivery = await f.settled(projectId);
+      const checks = f.app.store.where('runs', 'projectId', projectId).filter(r => r.type === 'verification');
+      assert.deepEqual(
+        checks.map(r => r.status),
+        repeat ? ['failed', 'succeeded', 'failed', 'succeeded'] : ['failed', 'succeeded', 'succeeded']
+      );
+      assert.equal(new Set(checks.slice(0, 3).map(r => r.postBuild.buildRunId)).size, 1);
+      assert.equal(delivery.receipts[0].checksRunId, checks.at(-1).id);
+      assert.equal(f.calls.filter(c => c === 'execute').length, repeat ? 2 : 1);
+      const mission = (await f.api('GET', '/api/state')).autopilot.find(m => m.projectId === projectId);
+      assert.equal(mission.progress.replans[0].replay.first, checks[1].id);
+      assert.deepEqual(
+        mission.progress.replans.map(step => step.stage),
+        repeat ? ['superseded', 'verified'] : ['verified']
+      );
+    }
+  );

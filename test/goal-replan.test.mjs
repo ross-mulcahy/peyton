@@ -138,3 +138,29 @@ test('a repaired input changes actual dispatch order, without moving unrelated w
   assert.deepEqual(order(parent), [consumer, other, next]);
   assert.deepEqual(order(parent, [{ ...queue[4], runIds: ['extra'] }]), [next, other, consumer]);
 });
+
+test('split work accepts only ticket criterion IDs and distinct locations on the first review', () => {
+  const subject = { ...plan[1], acceptance: 'First\nSecond', phases: [{ ...plan[1].phases[0], reviewFailures: 1 }] };
+  const findings = [
+    { severity: 'major', file: 'one.js', breaks: 'AC1' },
+    { severity: 'blocker', file: 'two.js', breaks: 'AC2' }
+  ];
+  const criteria = findings.map(f => ({ id: f.breaks, status: 'not_met' }));
+  const review = {
+    ...run,
+    type: 'review',
+    status: 'succeeded',
+    reviewOf: { checksRunId: 'check' },
+    review: { verdict: 'changes_requested', criteria, findings }
+  };
+  const split = (item = review, t = subject) => goalRepairPlan(active, t, item, mission).goalReplans[0].split;
+  assert.deepEqual(split(), [['AC2'], ['AC1']]);
+  assert.equal(split({ ...review, reviewOf: { ...review.reviewOf, truncated: true } }), undefined);
+  assert.equal(split(review, { ...subject, phases: [{ ...subject.phases[0], reviewFailures: 2 }] }), undefined);
+  for (const patch of [{ file: 'one.js' }, { severity: 'minor' }, { breaks: 'AC9' }, { breaks: 'arbitrary' }]) {
+    assert.equal(
+      split({ ...review, review: { ...review.review, findings: [findings[0], { ...findings[1], ...patch }] } }),
+      undefined
+    );
+  }
+});
