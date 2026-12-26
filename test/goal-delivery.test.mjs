@@ -503,9 +503,9 @@ test('browser recipes cannot redirect checks, mock results or omit meaningful ev
 test('large plan limit applies only to delegated goals and rejects oversized plans before import', async () => {
   const { validateResult } = await import('../lib/workers.mjs');
   const row = { title: 'Slice', requirements: 'Implement this slice', acceptance: 'AC1: It starts', phases: ['Build'] };
-  const plan = { summary: 'Implement product', tickets: Array(32).fill(row) };
+  const plan = { summary: 'Implement product', tickets: Array(64).fill(row) };
   assert.throws(() => validateResult(plan, 'scope'));
-  assert.equal(validateResult(plan, 'scope', { brief: 'Build it.' }).tickets.length, 32);
+  assert.equal(validateResult(plan, 'scope', { brief: 'Build it.' }).tickets.length, 64);
   assert.throws(() => validateResult({ ...plan, tickets: [...plan.tickets, row] }, 'scope', { brief: 'Build it.' }));
 });
 
@@ -588,13 +588,15 @@ test('verified siblings overlap in private copies and join only after both revie
   assert.ok(runs[0].tokenAllowance + runs[1].tokenAllowance <= 30000000 - 450);
 });
 
-test('eight independent workers feed asymmetric joins and a single checked product', async t => {
-  t.mock.method(os, 'availableParallelism', () => 12);
-  t.mock.method(os, 'totalmem', () => 32 * 2 ** 30);
-  t.mock.method(process, 'availableMemory', () => 16 * 2 ** 30);
+test('sixteen independent workers feed asymmetric joins and a single checked product', async t => {
+  t.mock.method(os, 'availableParallelism', () => 24);
+  t.mock.method(os, 'totalmem', () => 64 * 2 ** 30);
+  t.mock.method(process, 'availableMemory', () => 32 * 2 ** 30);
   const starts = new Map();
-  const titles = ['Base', 'Left', 'Right', 'North', 'South', 'Red', 'Blue', 'Green', 'Gold', 'East', 'West', 'Join'];
-  const dependencies = [[], [1], [1], [1], [1], [1], [1], [1], [1], [3, 4], [4, 5], [2, 6, 7, 8, 9, 10, 11]];
+  const extra = Array.from({ length: 12 }, (_, i) => 'Module' + i);
+  const branches = ['Left', 'Right', 'North', 'South', ...extra];
+  const titles = ['Base', ...branches, 'East', 'West', 'Join'];
+  const dependencies = [[], ...branches.map(() => [1]), [3, 4], [4, 5], [2, ...extra.map((_, i) => i + 6), 18, 19]];
   const f = await fixture(t, {
     titles,
     assigned,
@@ -604,8 +606,8 @@ test('eight independent workers feed asymmetric joins and a single checked produ
       assert.equal(starts.has(key), false);
       starts.set(key, dir);
       if (key === 'Base') return unitFiles('base', 2);
-      if (titles.slice(1, 9).includes(key)) {
-        await until(() => starts.size >= 9, 1500);
+      if (branches.includes(key)) {
+        await until(() => starts.size >= 17, 1500);
         // The next ready node should start without waiting for the
         // unrelated branches to finish or for a whole batch to settle.
         if (key === 'Left' || key === 'South') await until(() => starts.has('East'), 1500);
@@ -631,7 +633,7 @@ test('eight independent workers feed asymmetric joins and a single checked produ
   assert.equal(new Set(starts.values()).size, titles.length);
   assert.deepEqual(
     d.receipts.map(r => r.tests),
-    [1, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 12]
+    [1, ...branches.map(() => 2), 4, 4, 20]
   );
   assert.deepEqual(
     d.receipts.map(r => r.dependencies),
@@ -639,7 +641,8 @@ test('eight independent workers feed asymmetric joins and a single checked produ
   );
   const runs = f.app.store.where('runs', 'projectId', projectId).filter(r => r.type === 'execute');
   assert.equal(runs.length, titles.length);
-  const wave = runs.slice(1, 9);
+  const wave = runs.slice(1, 17);
+  assert.equal(wave.length, 16);
   assert.ok(wave.every(a => wave.every(b => a.startedAt < b.endedAt)));
   assert.ok(wave.reduce((sum, r) => sum + r.tokenAllowance, 0) <= 30000000 - 450);
   assert.equal((await exec(process.execPath, ['main.js'], { cwd: d.path })).stdout, '2\n');

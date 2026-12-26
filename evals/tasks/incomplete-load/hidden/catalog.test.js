@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createCatalog} from '../src/catalog.js';
+const fail=async()=>{throw Error('offline')};
+test('failure and retry',async()=>{
+ const catalog=createCatalog();
+ assert.equal(catalog.add('A'),false);
+ await assert.rejects(catalog.reload(fail),/offline/);
+ assert.equal(catalog.add('B'),false);
+ const data=Object.freeze(['Existing']);
+ await catalog.reload(async()=>data);
+ assert.equal(catalog.add('New'),true);
+ await assert.rejects(catalog.reload(fail),/offline/);
+ assert.equal(catalog.add('Missing'),false);
+ assert.deepEqual(catalog.list(),['Existing','New']);
+});
+test('stale requests cannot roll back a retry',async()=>{
+ const c=createCatalog(),first=Promise.withResolvers(),second=Promise.withResolvers();
+ const a=c.reload(()=>first.promise);
+ await assert.rejects(c.reload(fail),/offline/);
+ first.resolve(['old']);
+ await a;
+ assert.equal(c.add('draft'),false);
+ const b=c.reload(()=>second.promise);
+ await c.reload(async()=>[]);
+ second.reject(Error('offline'));
+ await assert.rejects(b,/offline/);
+ assert.equal(c.add('status'),true);
+ assert.deepEqual(c.list(),['status']);
+});

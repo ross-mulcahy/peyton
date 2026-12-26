@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createGoalHealth } from '../lib/goal-health.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
@@ -47,6 +48,7 @@ async function fixture(t) {
     autopilot: { status: id => settings.get('autopilot:' + id) },
     store: {
       atomic: op => op(),
+      all: table => [...(table === 'projects' ? projects : settings).values()],
       get: (table, id) => (table === 'projects' ? projects : settings).get(id),
       put: (_, row) => settings.set(row.id, row)
     }
@@ -126,7 +128,7 @@ async function fixture(t) {
     if (site.bad === site.live) throw Error('rejected');
     const revision = site.reset === site.live ? 0 : 7;
     if (site.externalChange) site.live = site.externalChange;
-    return revision;
+    return { revision, records: site.lostRecords === site.live ? 0 : 4 };
   };
   const options = { client, probe, delays: [0] };
   const deploy = async project => {
@@ -136,7 +138,7 @@ async function fixture(t) {
   };
   const act = (id, action, expectedVersion) =>
     manageRelease(app, id, { action, workspace: 'personal', expectedVersion }, options);
-  return { app, add, deploy, site, act, events };
+  return { app, add, deploy, site, act, events, options };
 }
 
 test('verified release links allow rollback and reactivation, never to an arbitrary or stale version', async t => {
@@ -220,4 +222,113 @@ test('persistent deployment check proves isolated storage and rejects publicly r
     ),
     /storage/
   );
+});
+test('a replacement missing records fails verification even if the state revision stayed current', async t => {
+  const { add, deploy, site } = await fixture(t);
+  await deploy(await add('one'));
+  site.lostRecords = 'ver_2';
+  assert.equal((await deploy(await add('two', 'one'))).status, 'rolled-back');
+  assert.equal(site.live, 'ver_1');
+});
+test('member actions return ephemeral links only for the current authorized deployment', async t => {
+  const { app, add, deploy, site, options } = await fixture(t);
+  const cloud = await deploy(await add('one'));
+  const details = {
+    id: 'synthetic',
+    name: 'Test',
+    role: 'viewer',
+    status: 'invited',
+    expiresAt: new Date(Date.now() + 600000).toISOString()
+  };
+  const code = 'a'.repeat(64);
+  let calls = 0;
+  const request = async (address, opts) => {
+    calls++;
+    assert.equal(address.href, new URL('/api/members', cloud.url).href);
+    assert.equal(opts.headers['X-Workspace'], await ownerKey(app.dataDir, 'one'));
+    assert.equal(opts.redirect, 'error');
+    return Response.json({ member: details, code });
+  };
+  const invite = () =>
+    manageRelease(
+      app,
+      'one',
+      { action: 'invite', role: 'viewer', name: 'Test', workspace: 'personal', expectedVersion: cloud.versionId },
+      { ...options, request }
+    );
+  assert.deepEqual(await invite(), { member: details, url: new URL('/_peyton#' + code, cloud.url).href });
+  assert.ok(!JSON.stringify(app.store.all('local_settings')).includes(code));
+  site.live = 'ver_other';
+  await assert.rejects(invite());
+  assert.equal(calls, 1);
+});
+test('monitor persists watermarks, groups consecutive failures, alerts on recovery and skips changed releases', async t => {
+  const { app, add, deploy } = await fixture(t);
+  const first = await deploy(await add('one'));
+  const notices = [];
+  app.notifyUpdate = x => notices.push(x);
+  let time = Date.parse(first.checkedAt);
+  let checks = 0,
+    records = 6;
+  const monitor = createGoalHealth(app, {
+    clock: () => time,
+    inspect: async () => {
+      checks++;
+      return { minimumRevision: 9, minimumRecords: records };
+    }
+  });
+  const later = () => {
+    time += 300000;
+    return monitor.tick();
+  };
+  await monitor.tick();
+  assert.equal(checks, 0);
+  await Promise.all([later(), monitor.tick()]);
+  assert.equal(checks, 1);
+  assert.equal(productionRelease(app, 'one').cloud.minimumRecords, 6);
+  records = 5;
+  assert.equal((await later()).status, 'degraded');
+  assert.equal((await later()).status, 'degraded');
+  assert.equal((await later()).status, 'unavailable');
+  await later();
+  assert.equal(notices.length, 1);
+  records = 7;
+  assert.equal((await later()).status, 'healthy');
+  assert.deepEqual(
+    notices.map(n => n.kind),
+    ['attention', 'complete']
+  );
+  await monitor.close();
+  await later();
+  assert.equal(checks, 6);
+  const stale = createGoalHealth(app, {
+    clock: () => time,
+    inspect: async () => {
+      const saved = app.autopilot.status('one');
+      app.store.put('local_settings', { ...saved, cloud: { ...saved.cloud, versionId: 'ver_new', health: undefined } });
+      return { minimumRevision: 10, minimumRecords: 10 };
+    }
+  });
+  await stale.tick();
+  assert.equal(productionRelease(app, 'one').cloud.health, undefined);
+  await stale.close();
+});
+test('a confirmed outage permits explicit rollback with the last known data counts, never to a mismatched version', async t => {
+  const { app, add, deploy, site, act, events } = await fixture(t);
+  await deploy(await add('one'));
+  await deploy(await add('two', 'one'));
+  site.bad = 'ver_2';
+  await assert.rejects(act('two', 'rollback', 'ver_2'));
+  const saved = app.autopilot.status('two');
+  app.store.put('local_settings', {
+    ...saved,
+    cloud: { ...saved.cloud, health: { status: 'unavailable', failures: 3 } }
+  });
+  site.live = 'ver_other';
+  await assert.rejects(act('two', 'rollback', 'ver_2'));
+  assert.ok(!events.includes('rollback'));
+  site.live = 'ver_2';
+  await act('two', 'rollback', 'ver_2');
+  assert.equal(site.live, 'ver_1');
+  assert.equal(productionRelease(app, 'one').cloud.minimumRecords, 4);
 });

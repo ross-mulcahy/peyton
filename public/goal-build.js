@@ -1,10 +1,16 @@
 import { html } from './html.js';
+import { createGoalMembers, hostedHealth, sharingDetails } from './goal-members.js';
 
 const teamSlug = /^[a-z0-9](?:(?:[a-z0-9]|-){0,61}[a-z0-9])?$/;
 const siteURL = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:space\.fast|spacefast\.com)\/?$/;
 
-const hostedDetails =
+const legacyDetails =
   'The app files are public. Only the owner can access the SQL data. Each update can be up to 24 KiB. Data has no expiry and the three previous states are retained. The owner key stays protected on this Mac. Browser sessions last 30 days.';
+
+const hostedDetails =
+  'The app files are public. The owner controls access to the private SQL data. Storage includes 1,024 records of up to 8 KiB each and a 24 KiB state document with no expiry. ' +
+  sharingDetails +
+  ' The owner key stays protected on this Mac. Browser sessions last up to 30 days.';
 
 function liveRelease(project, mission) {
   const cloud = mission?.cloud;
@@ -38,6 +44,7 @@ function liveRelease(project, mission) {
 function releaseControls(project, cloud) {
   return html`<div class="actions">
     <button type="button" class="button primary" data-action="goal-open" data-id="${project.id}">Open hosted app</button>
+    ${cloud.protocol === 2 && html`<button type="button" class="button" data-action="goal-members" data-id="${project.id}">Manage members</button>`}
     ${cloud.previousProjectId && html`<button type="button" class="button" data-action="goal-rollback" data-id="${project.id}">Roll back to previous version</button>`}
     ${cloud.nextProjectId && html`<button type="button" class="button" data-action="goal-restore" data-id="${project.id}">Restore next version</button>`}
    </div>
@@ -55,7 +62,9 @@ function publication(project, mission) {
   const cloud = mission.cloud ?? {};
   const live = liveRelease(project, mission);
   const status = live
-    ? 'Live on Spacefast'
+    ? cloud.protocol === 2 && ['unavailable', 'degraded'].includes(cloud.health?.status)
+      ? 'Published on Spacefast'
+      : 'Live on Spacefast'
     : cloud.status === 'publishing'
       ? 'Publishing to Spacefast'
       : cloud.status === 'blocked'
@@ -68,8 +77,9 @@ function publication(project, mission) {
   const audience = cloud.audience || 'Public';
   return html`<p><strong>${status}</strong> · Audience: ${audience}</p>
    ${live && (project.goalPersistent ? releaseControls(project, cloud) : html`<p><a class="button" target="_blank" rel="noopener noreferrer" href="${cloud.url}">Open public app</a> ${cloud.url}</p>`)}
+   ${live && project.goalPersistent && cloud.protocol === 2 && hostedHealth(cloud)}
    ${cloud.reason && html`<p class="prewrap">${cloud.reason}</p>`}
-   <p class="hint">${project.goalPersistent ? hostedDetails : 'Use fictional, non-sensitive data only. The public demo allows 24 KiB per anonymous workspace.'}</p>`;
+   <p class="hint">${project.goalPersistent ? (cloud.protocol === 2 ? hostedDetails : legacyDetails) : 'Use fictional, non-sensitive data only. The public demo allows 24 KiB per anonymous workspace.'}</p>`;
 }
 
 function cloudOptions(update) {
@@ -118,7 +128,9 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     const mission = state.data.autopilot?.find(m => m.projectId === project.id);
     if (liveRelease(project, mission)) return mission.cloud;
   }
+  const members = createGoalMembers({ state, api, openDialog, modal, currentRelease });
   function view(progress, runs) {
+    members.check();
     const builds = progress.filter(row => row.project.goalProject).toReversed();
     const available = state.data.goalAvailable?.[state.workspace] !== false;
     return html`<section class="panel"><div class="toolbar"><h2>Build from a goal</h2><button class="button primary" type="button" data-action="goal-build" ${!available && 'disabled'}>Build from goal</button></div>
@@ -184,6 +196,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
   })}</section>`;
   }
   async function handle(action, key) {
+    if (await members.handle(action, key)) return true;
     const release = ['goal-open', 'goal-rollback', 'goal-restore'].includes(action);
     if (
       !release &&
@@ -220,7 +233,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     ${!previous && html`<div class="field"><label for="goal-product">Product</label><select id="goal-product" name="product"><option value="auto">Choose from the goal · local</option><option value="node">Node.js</option><option value="python">Python 3</option><option value="web">Static web app · Node.js and Chrome</option>${offerCloud && html`<option value="cloud">Web app + managed JSON API · public Spacefast site</option><option value="persistent">Hosted web app · public files and private SQL data</option>`}</select></div>`}
     ${update && html`<div class="field"><label for="goal-product">Delivery</label><select id="goal-product" name="product"><option value="">Local revision only</option><option value="persistent">Update the existing hosted app</option></select></div>`}
     ${(offerCloud || update) && cloudOptions(update)}
-    <details><summary>Build options</summary><div class="field"><label>Minutes<input name="maxMinutes" type="number" min="1" max="1440" required value="720"></label><label>Tokens<input name="maxTokens" type="number" min="1000" max="90000000" required value="30000000"></label></div><p class="hint">Peyton assigns up to 8 workers as independent tickets become ready. Peyton checks and combines their work across up to 32 tickets. All workers share the budget. A running model turn can exceed the remaining token budget.</p></details>
+    <details><summary>Build options</summary><div class="field"><label>Minutes<input name="maxMinutes" type="number" min="1" max="1440" required value="720"></label><label>Tokens<input name="maxTokens" type="number" min="1000" max="90000000" required value="30000000"></label></div><p class="hint">Peyton assigns up to 16 workers as independent tickets become ready. Peyton checks and combines their work across up to 64 tickets. All workers share the budget. A running model turn can exceed the remaining token budget.</p></details>
     <div class="form-footer"><button class="button primary" type="submit">Start build</button></div></form>`),
         previous?.name || 'Autonomous development'
       );
@@ -247,6 +260,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     return true;
   }
   async function submit(form, values, dialog) {
+    if (await members.submit(form, values, dialog)) return true;
     if (form.id !== 'goal-build-form') return false;
     const updating = dialog.key && values.product === 'persistent';
     if (updating && !currentRelease(state.data.projects.find(p => p.id === dialog.key && p.goalProject)))

@@ -1,4 +1,5 @@
 import { createPreview } from './lib/preview.mjs';
+import { createGoalHealth } from './lib/goal-health.mjs';
 import { createGoalDeployments } from './lib/goal-deployment.mjs';
 import { allowGoalOverlap } from './lib/goal-schedule.mjs';
 import { createRoutines } from './lib/routines.mjs';
@@ -156,10 +157,12 @@ export function createApp(
 
   app.preview = createPreview(app);
   app.deployments = createGoalDeployments(app);
+  const hostedHealth = createGoalHealth(app);
   app.routines = createRoutines(app);
   const server = (app.server = createHttpServer(app, createApi(app)));
   server.once('listening', () => {
     app.deployments.start();
+    hostedHealth.start();
     app.autopilot.kick();
     app.routines.schedule();
     app.cloud.start();
@@ -170,6 +173,7 @@ export function createApp(
     app.closing = true;
     app.projectRecovery?.controller.abort();
     app.routines.close();
+    await hostedHealth.close();
     await app.deployments.close();
     await app.preview.close();
     app.appChecks.manager.close();
