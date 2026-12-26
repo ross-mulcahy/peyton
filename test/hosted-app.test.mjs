@@ -86,6 +86,9 @@ test('loopback host binds a single HTTPS origin, enforces browser roles and surv
   const owner = { cookie: response.headers['set-cookie'][0].split(';')[0], origin, 'X-Workspace': 'c'.repeat(64) };
   const { code: invite, member } = await site.admin('members', { action: 'invite', role: 'viewer', name: 'Observer' });
   const viewer = { cookie: (await unlock(invite)).headers['set-cookie'][0].split(';')[0], origin };
+  assert.equal((await send('/api/observations')).status, 401);
+  assert.deepEqual((await send('/api/observations', { headers: viewer })).json(), { enabled: false });
+  assert.equal((await send('/api/observations', { method: 'POST', headers: owner })).status, 405);
   const row = '/api/records/notes/id1';
   const create = { revision: 0, data: { subject: 'First' } };
   const put = (headers, path = row, body = create) => send(path, { method: 'PUT', headers, body });

@@ -56,13 +56,21 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-25** Merge disjoint nested JSON object changes from a verified base within depth and comparison bounds. Treat competing array and leaf edits as conflicts. Only permit independent descriptive metadata edits on an existing named root package manifest. Block automatic integration of disputed dependency, script, lockfile or policy changes.
 
-**GD-26** Allow an optional power broker to start explicitly assigned Proxmox QEMU guests for eligible coding turns. Restrict its credential to the service. Require the configured identity and verified start task, keep one active reservation per worker, protect uncertain turns on disconnect or restart and request graceful shutdown only for a matching broker-started boot after idle time. Never clone, delete or force-stop a guest.
+**GD-26** Allow an optional power broker to start explicitly assigned Proxmox QEMU guests for eligible coding turns. Restrict its credential to the service. Require the configured identity and verified start task, keep one active reservation per worker, protect uncertain turns on disconnect or restart and request graceful shutdown only for a matching broker-started boot after idle time. Only clone under GD-32. Never delete or force-stop a guest.
 
 **GD-27** Plan acceptance criteria that an independent reviewer can inspect. Include observed current and previous delivered test counts where available. A no-edit response to rejected goal work may resubmit only the same tested change for another independent decision, within the original retry budget. Keep the receipt on the original edit. Refuse stale or unrelated checks and never substitute worker prose for approval.
 
 **GD-28** Allow an operator to migrate a stopped self-hosted site to a dedicated local PostgreSQL database over a peer-authenticated Unix socket. Preserve record versions, access checks and release identity, reject mismatched databases and keep portable backup and restore available. Maintain SQLite for site control and as the default storage engine. Offer one-time creation of the reserved databases on a fresh PostgreSQL cluster.
 
 **GD-29** Allow an operator to reserve up to eight public sites under a chosen Cloudflare suffix. Create missing A records for the configured IP only. Reject conflicts, protect credentials from workers and leave certificate issuance and renewal to Caddy. Show a managed link only with recent matching DNS, trusted HTTPS, release identity and anonymous access rejection. Never expose the coordinator through this proxy.
+
+**GD-30** Derive milestones and parallel branches from each imported goal graph. Show ticket status, unmet dependencies, verified progress and the longest remaining dependency path. Prefer ready tickets on longer paths within a new goal, retaining arrival order for ties and every fourth new start. Preserve repair, review, verification and unrelated queue positions.
+
+**GD-31** During a goal repair, compare failures from the same mission, job, phase and revision. Give guidance specific to the check and distinguish unchanged work from repeated or changing failures. Retry a transient test process launch failure once only if the process never started. Preserve budgets, verification and independent review requirements.
+
+**GD-32** Optionally create a full worker VM on demand from a pinned, operator-supplied Proxmox template in a reserved slot. Persist the reservation before submission. Resume known clone tasks after restart. Require verified template and destination identities, refuse ambiguous outcomes and never automatically delete guests. Require separate trusted guest enrollment.
+
+**GD-33** Provide optional read-only monitoring snapshots to authenticated members of a configured self-hosted site. Include collection time, host metrics, configured local health checks, available cluster inventory and release pointers. Isolate monitoring credentials from sites and workers. A browser request cannot trigger a probe or infrastructure change.
 
 ## Purpose and boundaries
 
