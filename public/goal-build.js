@@ -148,6 +148,16 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     const checkedWeb =
       delivery && project.goalWeb && delivery.viewports?.includes('desktop') && delivery.viewports.includes('mobile');
     const site = project.goalSelfHosted && state.data.guestSites?.[project.id];
+    const activeRelease =
+      typeof site === 'string' &&
+      /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(site) &&
+      state.workspace === 'personal' &&
+      project.workspace === state.workspace &&
+      !project.deletedAt &&
+      !project.restoredAt &&
+      mission?.projectId === project.id &&
+      mission.status === 'finished' &&
+      !!delivery?.hash;
     const hasApi = project.goalApi || project.goalCloud;
     const preview = checkedWeb && !hasApi && !state.data.linuxHost;
     const deployment = delivery && project.goalWeb && state.data.goalDeployments?.[project.id];
@@ -157,11 +167,13 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     const planning = plan?.status === 'running';
     const building = mission?.status === 'running';
     const status = delivery
-      ? online
-        ? 'Deployed locally'
-        : project.goalCloud
-          ? 'Local build ready'
-          : 'Delivered'
+      ? activeRelease
+        ? 'Active server release'
+        : online
+          ? 'Deployed locally'
+          : project.goalCloud || project.goalSelfHosted
+            ? 'Local build ready'
+            : 'Delivered'
       : planning
         ? 'Planning'
         : building
@@ -186,12 +198,12 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
         : team
           ? 'Two programmers are working on this ticket'
           : active?.phaseName || 'Working through the plan';
-    return html`<article class="home-row"><div><p class="hint">${product && product + ' · '}${status}${total > 0 && html` · ${verified} of ${total} tickets verified`}</p><h3>${project.name}</h3>
+    return html`<article class="home-row"><div><p class="hint">${product && product + ' · '}${status}${total > 0 && html` · ${verified} of ${total} ${total === 1 ? 'ticket' : 'tickets'} verified`}</p><h3>${project.name}</h3>
    ${total > 0 && html`<progress aria-label="Tickets verified" max="${total}" value="${verified}"></progress>`}
    ${roadmap?.summary}
    ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy.${checkedWeb && ' Desktop and mobile checks passed.'} ${preview ? 'Preview in Chrome for 10 minutes. Preview data is temporary.' : 'Start with README.md.'}</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? activity : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
-   ${project.goalSelfHosted && html`<p class="hint">Self-hosted project <code>${project.id}</code>. Local previews are temporary. A configured server follows verified feedback builds automatically.</p>`}
-   ${site && /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(site) && html`<p><a class="button primary" href="${site}" target="_blank" rel="noopener noreferrer">Open self-hosted app</a> ${site}</p>`}
+   ${project.goalSelfHosted && html`<p class="hint">Self-hosted project <code>${project.id}</code>. Local previews are temporary. A configured server checks new builds before switching releases.</p>`}
+   ${activeRelease && html`<p><a class="button primary" href="${site}" target="_blank" rel="noopener noreferrer">Open self-hosted app</a> ${site}</p>`}
    ${care.view(project, mission)}
    ${publication(project, mission)}
    ${online ? html`<p><a class="button" target="_blank" rel="noopener noreferrer" href="${deployment.url}">${hasApi ? 'Open local app' : 'Open app'}</a> ${deployment.url}</p><p class="hint">${state.data.linuxHost ? 'Forward this app’s port over SSH before opening it from another device.' : 'Available on this Mac while Peyton is open.'} ${hasApi ? 'Local API data is held in memory and resets when the app restarts.' : 'Data saved in your browser stays with this address.'}</p>` : deployment && deployment.status !== 'offline' && html`<p>${deployment.status === 'starting' ? 'Starting local app…' : deployment.reason || 'Local app unavailable. See README.md.'}</p>`}

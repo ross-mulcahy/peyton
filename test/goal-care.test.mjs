@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { journeyMeasures } from '../lib/goal-backlog.mjs';
 import { createGoalCare } from '../lib/goal-care.mjs';
 
 function fixture() {
-  const rows = { projects: new Map(), local_settings: new Map() };
+  const rows = { projects: new Map(), local_settings: new Map(), queue: new Map(), runs: new Map() };
   const store = {
+    get: (table, id) => rows[table].get(id),
+    where: (table, k, v) => [...rows[table].values()].filter(r => r[k] === v),
     all: table => [...rows[table].values()],
     put: (table, row) => rows[table].set(row.id, structuredClone(row))
   };
@@ -46,7 +49,7 @@ function fixture() {
         },
         launch: async (app, input, commit) => {
           state.beforeCommit?.();
-          commit('pending');
+          commit(state.nextId ?? 'pending');
           launches.push(input);
         }
       }
@@ -183,4 +186,215 @@ test('browser environment errors do not spend a repair and stale worker output n
   }
   assert.equal(launches.length, 0);
   assert.equal(engine.snapshot().a.status, 'unavailable');
+});
+const siteFor = (id, status, phase = null) => ({ id, hash: id + '-hash', runId: id + '-run', status, phase });
+
+test('one production reservation survives a spent improvement budget and a repair waits for a verified redeploy', async () => {
+  const { config, launches, engine, restart, state, advance, add } = fixture();
+  config({ brief: 'First change' });
+  config({ brief: 'Second change', append: true });
+  await engine.tick();
+  add('pending', 'a');
+  state.nextId = 'repair';
+  state.sites.set('a', siteFor('pending', 'rolled_back', 'incident'));
+  await restart().tick();
+  assert.equal(launches.length, 2);
+  assert.match(launches[1].goal, /signed-out startup.*401/);
+  const first = engine.snapshot().pending;
+  assert.equal(first.incidentRemaining, 0);
+  assert.equal(first.remaining, 0);
+  assert.equal(first.briefCount, 1);
+  add('repair', 'pending');
+  await restart().tick();
+  assert.equal(engine.snapshot().repair.recoveryPhase, 'verifying');
+  assert.equal(engine.snapshot().repair.status, 'waiting');
+  state.sites.clear();
+  advance(day);
+  await engine.tick();
+  assert.equal(launches.length, 2);
+  for (const [status, phase] of [
+    ['blocked', 'held'],
+    ['waiting', 'verifying'],
+    ['healthy', 'verifying']
+  ]) {
+    state.sites.set('a', siteFor('repair', status, phase));
+    await restart().tick();
+    assert.equal(launches.length, 2);
+    assert.equal(engine.snapshot().repair.recoveryPhase, phase);
+  }
+  state.sites.set('a', siteFor('repair', 'healthy', 'resolved'));
+  state.nextId = 'final';
+  await restart().tick();
+  assert.equal(launches.length, 3);
+  assert.equal(launches.at(-1).previousProjectId, 'repair');
+  assert.equal(launches.at(-1).goal, 'Second change');
+  assert.equal(engine.snapshot().repair.recoveryPhase, 'resolved');
+  assert.ok(engine.snapshot().repair.history.some(e => e.detail.includes('two healthy checks')));
+});
+test('a late incident preempts an owner request, and the same family never receives a second daily incident reservation', async () => {
+  const { config, engine, restart, state, launches, add } = fixture();
+  config({ brief: 'pending user request' });
+  state.beforeCommit = () => state.sites.set('a', siteFor('a', 'rolled_back', 'incident'));
+  await engine.tick();
+  assert.equal(launches.length, 0);
+  assert.equal(engine.snapshot().a.briefCount, 1);
+  await restart().tick();
+  assert.equal(launches.length, 1);
+  assert.equal(engine.snapshot().a.remaining, 1);
+  assert.equal(engine.snapshot().a.incidentRemaining, 0);
+  add('pending', 'a');
+  state.sites.set('a', siteFor('pending', 'rolled_back', 'incident'));
+  await restart().tick();
+  assert.equal(launches.length, 1);
+  assert.equal(engine.snapshot().pending.briefCount, 1);
+  assert.equal(engine.snapshot().pending.status, 'rolled_back');
+});
+
+test('private FIFO requests migrate, deduplicate, survive pause and can only be removed by current item ID', async () => {
+  const { config, rows, restart, engine, launches } = fixture();
+  rows.local_settings.set('goal-care:a', {
+    id: 'goal-care:a',
+    enabled: true,
+    briefFor: 'a',
+    brief: 'private request',
+    generation: 2
+  });
+  assert.throws(() => config({ append: true, brief: 'PRIVATE   request  ' }), /queued/);
+  for (let i = 1; i <= 4; i++) config({ append: true, brief: 'Request ' + i });
+  assert.throws(() => config({ append: true, brief: 'overflow' }), /full/);
+  config({ enabled: false });
+  const queue = restart().snapshot().a;
+  assert.equal(queue.briefCount, 5);
+  assert.equal(queue.backlog.length, 5);
+  assert.doesNotMatch(JSON.stringify(queue), /private request|Request 1/);
+  const dismiss = queue.backlog[1].id;
+  assert.throws(() => config({ dismiss, brief: 'anything' }));
+  config({ dismiss });
+  assert.throws(() => config({ dismiss }), /no longer/);
+  assert.equal(engine.snapshot().a.briefCount, 4);
+  await restart().tick();
+  assert.equal(launches[0].goal, 'private request');
+  assert.equal(engine.snapshot().a.briefCount, 3);
+});
+test('multiple sampled steps rank ahead of quality evidence, retain no raw values and retire permanently on dismissal', async () => {
+  const { config, engine, restart, advance, state, launches } = fixture();
+  const measures = journeyMeasures(
+    [{ action: 'text', value: 'PRIVATE' }, { action: 'reload' }],
+    [
+      {
+        layout: [
+          { step: 1, overflow: 3 },
+          { step: 2, overflow: 2 },
+          { step: 2, overflow: 8 }
+        ]
+      }
+    ]
+  );
+  assert.deepEqual(measures, { overflow: 2, measured: false, reloadVerified: false, unverifiedReload: true });
+  state.result = { status: 'passed', measures };
+  config({ brief: 'requested first' });
+  await engine.tick();
+  assert.equal(launches[0].goal, 'requested first');
+  const { backlog } = restart().snapshot().a;
+  assert.match(backlog[0].title, /overflow/);
+  assert.match(backlog[1].title, /reload/);
+  assert.doesNotMatch(JSON.stringify(backlog), /PRIVATE/);
+  config({ dismiss: backlog[0].id });
+  await restart().tick();
+  assert.equal(engine.snapshot().a.backlog[0].id, backlog[1].id);
+  advance(day);
+  await restart().tick();
+  assert.match(launches[1].goal, /after the final reload/);
+  advance(day);
+  await restart().tick();
+  assert.equal(launches.length, 2);
+});
+function evidence(rows, category) {
+  const mission = rows.local_settings.get('autopilot:a');
+  mission.delivery.receipts = [{ ticketId: 'ticket', revision: 1, checksRunId: 'check', reviewRunId: 'review' }];
+  mission.delivery.tests = { count: 11 };
+  const common = { projectId: 'a', missionId: mission.runId, ticketId: 'ticket' };
+  const job = { ...common, id: 'job', status: 'completed', runIds: ['one', 'two', 'check', 'review'], goalReplans: [] };
+  for (const id of ['one', 'two']) {
+    const broken =
+      category === 'review'
+        ? { type: 'review', status: 'succeeded', review: { verdict: 'changes_requested', reason: 'PRIVATE' } }
+        : {
+            type: 'verification',
+            status: 'failed',
+            postBuild: true,
+            report: {
+              passed: false,
+              checks: [
+                category === 'tests'
+                  ? { kind: 'test', exitCode: 1, passed: false }
+                  : { kind: 'browser-ui', passed: false, checks: [{ passed: false, name: 'PRIVATE' }] }
+              ]
+            }
+          };
+    job.goalReplans.push({
+      revision: 1,
+      runId: id,
+      phaseId: 'phase',
+      trigger: category === 'review' ? 'review' : 'checks'
+    });
+    rows.runs.set(id, { ...common, ...broken, id, revision: 1, phaseId: 'phase', queueId: 'job' });
+  }
+  rows.queue.set('job', job);
+}
+test('only recurring failures for delivered revisions launch bounded product work with measured follow-up', async () => {
+  for (const category of ['review', 'browser', 'tests']) {
+    const { config, rows, launches, engine, add, restart, advance } = fixture();
+    evidence(rows, category);
+    config();
+    await engine.tick();
+    assert.equal(launches.length, 1);
+    assert.doesNotMatch(launches[0].goal, /PRIVATE/);
+    assert.match(launches[0].goal, /offline/);
+    add('pending', 'a');
+    rows.local_settings.get('autopilot:pending').delivery.tests = { count: category === 'review' ? 11 : 12 };
+    advance(day);
+    await restart().tick();
+    assert.equal(launches.length, 1);
+    const event = engine.snapshot().pending.history.find(e => e.detail.includes('Improvement target'));
+    assert.match(event.detail, category === 'review' ? /unconfirmed/ : /verified/);
+  }
+});
+
+test('missing, stale and duplicate evidence, setup errors and unrelated runs never generate improvements', async () => {
+  for (const change of [
+    rows => (rows.runs.get('two').queueId = 'other'),
+    rows => (rows.runs.get('two').missionId = 'other'),
+    rows => rows.runs.delete('two'),
+    rows => (rows.queue.get('job').goalReplans.at(-1).runId = 'one'),
+    rows => (rows.queue.get('job').goalReplans.at(-1).revision = 2),
+    rows => (rows.runs.get('two').report.checks[0].spawnFailure = 'TEMP'),
+    rows => (rows.queue.get('job').status = 'paused')
+  ]) {
+    const { config, rows, engine, launches } = fixture();
+    evidence(rows, 'tests');
+    change(rows);
+    config();
+    await engine.tick();
+    assert.equal(launches.length, 0);
+    assert.equal(engine.snapshot().a.status, 'healthy');
+  }
+});
+test('a queued quality item survives a managed successor and starts exactly when the rolling allowance renews', async () => {
+  const { config, rows, launches, engine, add, restart, advance, state } = fixture();
+  evidence(rows, 'browser');
+  config({ brief: 'First change' });
+  await engine.tick();
+  assert.equal(launches[0].goal, 'First change');
+  const item = engine.snapshot().a.backlog[0];
+  add('pending', 'a');
+  advance(day - 60000);
+  await restart().tick();
+  assert.equal(engine.snapshot().pending.backlog[0].id, item.id);
+  assert.equal(launches.length, 1);
+  state.nextId = 'next';
+  advance(60000);
+  await restart().tick();
+  assert.equal(launches.length, 2);
+  assert.match(launches[1].goal, /mounted offline regression/);
 });

@@ -120,6 +120,130 @@ test('one-time improvement submissions reject stale, duplicate and invalid brief
   assert.deepEqual(requests, [['/api/goals/care', { projectId: 'deck', enabled: true, brief: 'Add a filter.' }]]);
 });
 
+test('only the matching active server delivery gets a site link and active label', () => {
+  const { state, mission, project, render } = fixture();
+  assert.match(render(), /Local build ready/);
+  state.data.guestSites = { deck: 'https://deck.example.test' };
+  assert.match(render(), /Active server release/);
+  assert.match(render(), /Open self-hosted app/);
+  for (const change of [
+    () => (state.data.guestSites.deck = 'http://deck.example.test'),
+    () => {
+      state.data.guestSites.deck = 'https://deck.example.test';
+      mission.projectId = 'previous';
+    },
+    () => {
+      mission.projectId = 'deck';
+      project.restoredAt = 'today';
+    },
+    () => {
+      delete project.restoredAt;
+      state.workspace = 'work';
+    }
+  ]) {
+    change();
+    assert.doesNotMatch(render(), /Active server release|Open self-hosted app/);
+  }
+});
+
+test('maintenance distinguishes production recovery from isolated checks and tracks each allowance', () => {
+  const { care, render, state } = fixture();
+  Object.assign(care, {
+    enabled: true,
+    status: 'healthy',
+    detail: 'Isolated checks passed.',
+    incidentRemaining: 1,
+    remaining: 0
+  });
+  assert.doesNotMatch(render(), /Production recovery/);
+  assert.match(render(), /Maintenance build limit reached\. One production repair available\./);
+  Object.assign(care, {
+    remaining: 1,
+    incidentRemaining: 0,
+    status: 'repairing',
+    inFlight: true,
+    followUpId: 'repair',
+    recoveryPhase: 'incident'
+  });
+  state.data.projects.push({ id: 'repair', workspace: 'personal', previousProjectId: 'deck', name: 'Repair <site>' });
+  assert.match(render(), /Production failure confirmed/);
+  assert.match(render(), /Follow-up · Repair &lt;site&gt;/);
+  assert.match(render(), /One maintenance build available\. Production repair limit reached\./);
+  care.recoveryPhase = 'verifying';
+  assert.match(render(), /Two successful checks are required/);
+  assert.doesNotMatch(render(), /passed both/);
+  care.recoveryPhase = 'held';
+  assert.match(render(), /Deployment is on hold/);
+  care.recoveryPhase = 'resolved';
+  assert.match(render(), /passed both production checks/);
+  state.workspace = 'work';
+  assert.doesNotMatch(render(), /Production recovery|Follow-up ·/);
+});
+
+test('backlog follows server priority and dismissals target a current pending item by stable ID', async () => {
+  const { ui, care, render, requests } = fixture();
+  Object.assign(care, {
+    enabled: true,
+    status: 'watching',
+    briefCount: 1,
+    briefPending: true,
+    backlog: [
+      {
+        id: 'one',
+        kind: 'brief',
+        title: 'Requested improvement 1',
+        reason: 'Queued',
+        queuedAt: '2026-03-11T12:00:00Z',
+        brief: 'private instructions'
+      },
+      { id: 'quality:2', kind: 'quality', title: 'Check "reload"', reason: 'Missing <evidence>' }
+    ]
+  });
+  const markup = render();
+  assert.match(markup, /Backlog · 2 queued · Requested improvement 1/);
+  assert.ok(markup.includes(new Date(care.backlog[0].queuedAt).toLocaleString()));
+  assert.match(
+    markup,
+    /<strong>Requested improvement 1<\/strong>[\s\S]*Check &quot;reload&quot;.*Missing &lt;evidence&gt;/
+  );
+  assert.doesNotMatch(markup, /private instructions/);
+  assert.match(markup, /data-id="deck:quality:2" aria-label="Dismiss Check &quot;reload&quot;"/);
+  const dismiss = (key = 'deck:quality:2') => ui.handle('care-dismiss', key);
+  await assert.rejects(dismiss('other:quality:2'), /Refresh/);
+  await assert.rejects(dismiss('deck'), /Refresh/);
+  care.inFlight = true;
+  assert.doesNotMatch(render(), /care-dismiss|care-plan/);
+  await assert.rejects(dismiss(), /Refresh/);
+  Object.assign(care, { inFlight: false, enabled: false });
+  assert.match(render(), /Backlog · 2 queued/);
+  assert.doesNotMatch(render(), /care-dismiss|care-plan/);
+  await assert.rejects(dismiss(), /Refresh/);
+  care.enabled = true;
+  care.backlog.shift();
+  await assert.rejects(dismiss('deck:one'), /Refresh/);
+  await dismiss();
+  assert.deepEqual(requests, [['/api/goals/care', { projectId: 'deck', enabled: true, dismiss: 'quality:2' }]]);
+});
+
+test('requests append to the backlog until all request slots are full', async () => {
+  const { ui, care, state, requests, render } = fixture();
+  Object.assign(care, { enabled: true, status: 'watching', briefCount: 4, briefPending: true });
+  assert.match(render(), /Plan improvement/);
+  await ui.handle('care-plan', 'deck');
+  assert.match(state.dialog.markup, /4 of 5 requests queued/);
+  const submit = () => ui.submit({ id: 'goal-care-form' }, { brief: '  Test backups. ' }, state.dialog);
+  care.briefCount = 5;
+  assert.match(render(), /All 5 request slots are full/);
+  assert.doesNotMatch(render(), /Plan improvement/);
+  await assert.rejects(submit(), /Refresh/);
+  await assert.rejects(ui.handle('care-plan', 'deck'), /Refresh/);
+  care.briefCount = 4;
+  await submit();
+  assert.deepEqual(requests, [
+    ['/api/goals/care', { projectId: 'deck', enabled: true, brief: 'Test backups.', append: true }]
+  ]);
+});
+
 test('goal plan changes show the repair stage and link only the matching run', () => {
   const { state, mission, render } = fixture();
   state.data.tickets = [{ id: 'one', title: '<Check>' }];

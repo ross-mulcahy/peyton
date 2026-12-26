@@ -1,4 +1,5 @@
 import { createGoalCare } from './lib/goal-care.mjs';
+import { recoveryReports } from './lib/guest-sites.mjs';
 import { createPreview } from './lib/preview.mjs';
 import { createGoalHealth } from './lib/goal-health.mjs';
 import { createGoalDeployments } from './lib/goal-deployment.mjs';
@@ -46,6 +47,7 @@ export function createApp(
     cloudOptions,
     verificationOptions = {},
     goalRoot = undefined,
+    siteRoot = undefined,
     recoveryGrants = [],
     benchmarkOptions = {},
     context7Options = {},
@@ -62,6 +64,7 @@ export function createApp(
    *   cloudOptions?: object,
    *   verificationOptions?: object,
    *   goalRoot?: string,
+   *   siteRoot?: string,
    *   recoveryGrants?: object[],
    *   benchmarkOptions?: object,
    *   context7Options?: object,
@@ -159,7 +162,7 @@ export function createApp(
   app.preview = createPreview(app);
   app.deployments = createGoalDeployments(app);
   const hostedHealth = createGoalHealth(app);
-  app.goalCare = createGoalCare(app);
+  app.goalCare = createGoalCare(app, siteRoot ? { readSites: () => recoveryReports(siteRoot) } : {});
   app.routines = createRoutines(app);
   const server = (app.server = createHttpServer(app, createApi(app)));
   server.once('listening', () => {
