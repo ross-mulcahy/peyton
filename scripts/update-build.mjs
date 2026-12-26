@@ -2,6 +2,38 @@ import { readFile, readdir, writeFile, rename, open, unlink } from 'node:fs/prom
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+export async function releaseSource(root) {
+  const files = ['package.json', 'server.mjs'];
+  try {
+    await readFile(join(root, 'package-lock.json'));
+    files.push('package-lock.json');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const walk = async directory => {
+    for (const entry of (await readdir(join(root, directory), { withFileTypes: true })).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )) {
+      const path = `${directory}/${entry.name}`;
+      if (entry.isDirectory()) await walk(path);
+      else if (entry.isFile()) files.push(path);
+    }
+  };
+  for (const directory of ['lib', 'public', 'scripts']) await walk(directory);
+  try {
+    await walk('skills');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const hash = createHash('sha256');
+  for (const file of files.sort()) {
+    hash.update(file + '\0');
+    hash.update(await readFile(join(root, file)));
+    hash.update('\0');
+  }
+  const sourceSha256 = hash.digest('hex');
+  return { sourceSha256, files };
+}
 export async function updateBuild(root, clock = () => new Date()) {
   const lockPath = join(root, '.build-update.lock');
   const lock = await open(lockPath, 'wx', 0o600);
@@ -22,35 +54,7 @@ export async function updateBuild(root, clock = () => new Date()) {
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
-    const files = ['package.json', 'server.mjs'];
-    try {
-      await readFile(join(root, 'package-lock.json'));
-      files.push('package-lock.json');
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    const walk = async directory => {
-      for (const entry of (await readdir(join(root, directory), { withFileTypes: true })).sort((a, b) =>
-        a.name.localeCompare(b.name)
-      )) {
-        const path = `${directory}/${entry.name}`;
-        if (entry.isDirectory()) await walk(path);
-        else if (entry.isFile()) files.push(path);
-      }
-    };
-    for (const directory of ['lib', 'public', 'scripts']) await walk(directory);
-    try {
-      await walk('skills');
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    const hash = createHash('sha256');
-    for (const file of files.sort()) {
-      hash.update(file + '\0');
-      hash.update(await readFile(join(root, file)));
-      hash.update('\0');
-    }
-    const sourceSha256 = hash.digest('hex');
+    const { sourceSha256 } = await releaseSource(root);
     if (previous.sourceSha256 === sourceSha256 && previous.version === version) return { ...previous, unchanged: true };
     const info = {
       version,

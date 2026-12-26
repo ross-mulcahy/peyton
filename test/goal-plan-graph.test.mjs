@@ -26,6 +26,8 @@ const prompt = (draft, dependencies, final = false) =>
 
 test('goal scope exposes nullable one-based dependencies and prioritises independent tickets', () => {
   const schema = codexResultSchema({ type: 'scope', goal: { maxTokens: 6000000 } });
+  assert.equal(schema.properties.tickets.maxItems, 64);
+  assert.equal(schema.properties.tickets.minItems, 1);
   const items = schema.properties.tickets.items;
   assert.ok(items.required.includes('dependsOn'));
   const [none, array] = items.properties.dependsOn.anyOf;
@@ -39,7 +41,8 @@ test('goal scope exposes nullable one-based dependencies and prioritises indepen
   const text = buildPrompt({ type: 'scope', project, brief: project.brief });
   assert.ok(text.includes(JSON.stringify(schema)));
   assert.match(text, /dependsOn=\[\]/);
-  assert.match(text, /up to eight independent/);
+  assert.match(text, /up to 16 independent/);
+  assert.match(text, /Plan 1–64 runnable tickets/);
   assert.match(text, /separate files/);
 });
 

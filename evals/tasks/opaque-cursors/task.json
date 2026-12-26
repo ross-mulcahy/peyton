@@ -1,0 +1,8 @@
+{
+"title":"Follow opaque cursors through an ordered inbox",
+"kind":"bugfix",
+"expect":"complete",
+"requirements":"Fix collect in src/pages.js. Call load(null) for the first page. Every valid page returns {items,next}. Items have unique nonempty string IDs and arrive in priority order, including across page boundaries. Preserve the server order without sorting or comparing IDs. next is null at the end or an opaque nonempty string to pass unchanged to load, independent of IDs. Allow empty pages. Reject malformed pages, duplicate IDs and repeated cursors with Error('Invalid page') before issuing any further request. Propagate loader errors. Keep existing tests unchanged.",
+"acceptance":"Cursor order and item IDs need not increase.\nStop after the first invalid page.\nDetect cycles of any length."
+,"sources":["src/pages.js","test/pages.test.js"],"unchanged":["test/pages.test.js"]
+}

@@ -231,7 +231,7 @@ test('owner probes write and read a single isolated slot and fail closed on a di
   const db = database(t);
   const api = cloudHandler(db, 'v1', await ownerDigest());
   const check = () => api(request(undefined, probe));
-  assert.deepEqual(await read(await check()), { release: 'v1', ok: true });
+  assert.deepEqual(await read(await check()), { release: 'v1', ok: true, schema: 1, revision: 0 });
   assert.deepEqual(await read(await api(request())), { revision: 0, data: null });
   const bytes = 24576 - Buffer.byteLength(JSON.stringify(write(0, '')));
   for (let revision = 0; revision < 4; revision++) {
@@ -241,7 +241,7 @@ test('owner probes write and read a single isolated slot and fail closed on a di
   const snapshot = () => db.db.prepare('SELECT * FROM wp_peyton_owner').get();
   const before = snapshot();
   const first = db.db.prepare('SELECT write_tag FROM wp_peyton_probe').get().write_tag;
-  assert.deepEqual(await read(await check()), { release: 'v1', ok: true });
+  assert.deepEqual(await read(await check()), { release: 'v1', ok: true, schema: 1, revision: 4 });
   assert.notEqual(db.db.prepare('SELECT write_tag FROM wp_peyton_probe').get().write_tag, first);
   assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM wp_peyton_probe').get().n, 1);
   assert.ok(db.log.every(([sql, args]) => Buffer.byteLength(sql + JSON.stringify(args)) < 65536));

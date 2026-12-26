@@ -213,7 +213,9 @@ test('each worker holds only its unspent share, including streamed usage and une
 
 test('capacity follows CPU and memory headroom, with a serial fallback for unreliable readings', t => {
   const readings = machine(t, 64);
-  assert.equal(goalWorkerCapacity(), 8);
+  readings.total = 64;
+  readings.available = 32;
+  assert.equal(goalWorkerCapacity(), 16);
   readings.total = 10;
   assert.equal(goalWorkerCapacity(), 5);
   readings.cores = 4;
@@ -240,7 +242,7 @@ test('only ready tickets share unreserved capacity and pressure during launch wa
     );
   assert.equal(allowance(400000), 200000);
   demand = 16;
-  assert.equal(allowance(400000), 50000);
+  assert.equal(allowance(400000), 33333);
   assert.equal(allowance(99999), 33333);
   assert.equal(allowance(1), 1);
   demand = 1;
@@ -320,4 +322,134 @@ test('multi-way joins require verified copies from the same graph and retain eve
   assert.throws(floor, /verified regression/);
   checks.delete('a');
   assert.throws(floor, /verified regression/);
+});
+
+test('a 64-ticket goal scales down under pressure and joins all 63 verified branches exactly once', async t => {
+  const readings = machine(t, 32);
+  readings.total = 64;
+  readings.available = 32;
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-full-graph-');
+  const store = createStore(dir);
+  cleanup.defer(() => store.close());
+  const ids = Array.from({ length: 64 }, (_, i) => 'module' + (i + 1));
+  const drafts = ids.map((id, i) => draft(id, i === 63 ? Array.from({ length: 63 }, (_, k) => k + 1) : []));
+  const state = { ...mission, ticketIds: ids, limits: { ...mission.limits, maxTokens: 1600000 } };
+  const scope = { ...plan, importedTicketIds: ids, result: checkGoalPlan({ tickets: drafts }, project) };
+  store.put('projects', project);
+  store.put('local_settings', state);
+  store.put('runs', scope);
+  let peerReads = 0;
+  const app = {
+    active: new Map(),
+    autopilot: { status: () => state },
+    store: {
+      ...store,
+      get(table, id) {
+        if (table === 'runs' && id.startsWith('build-')) peerReads++;
+        return store.get(table, id);
+      }
+    }
+  };
+  const started = [];
+  const queue = createQueue({
+    store,
+    canRun: job => !app.active.size || allowGoalOverlap(app, job.ticketId, job.id),
+    notify: () => {},
+    quote: async () => assert.fail(),
+    startRun: async input => {
+      const ticket = store.get('tickets', input.ticketId);
+      const tokenAllowance = goalTurnBudget(state, store.all('runs'), ticket, input.type, app);
+      const run = {
+        ...input,
+        tokenAllowance,
+        id: 'build-' + ticket.id,
+        missionId: state.runId,
+        projectId: project.id,
+        status: 'running',
+        startedAt: state.startedAt
+      };
+      started.push(ticket.id);
+      store.put('runs', run);
+      app.active.set(run.id, true);
+      return run;
+    }
+  });
+  app.queue = queue;
+  cleanup.defer(() => queue.close());
+  for (const [i, id] of ids.entries()) {
+    const last = i === 63;
+    store.put('tickets', {
+      ...store.newTicket(project, goalDraft(drafts[i], last, project), id),
+      status: 'ready',
+      goalRunId: state.goalRunId,
+      goalGraph: true,
+      goalFinal: last,
+      dependencies: goalDependencies(drafts, ids, i)
+    });
+    store.put('queue', { ...queue.enqueue({ ticketId: id }), missionId: state.runId });
+  }
+  function finish(runId) {
+    const run = { ...store.get('runs', runId), status: 'succeeded', usage: { inputTokens: 150 } };
+    const ticket = store.get('tickets', run.ticketId);
+    const tree = 'a'.repeat(64),
+      checkId = 'check-' + ticket.id;
+    ticket.status = 'review';
+    ticket.phases[0].status = 'completed';
+    ticket.workCopy = { status: 'active', path: '/copy/' + ticket.id };
+    ticket.verified = { revision: 1, tree, checksRunId: checkId };
+    store.put('tickets', ticket);
+    store.put('runs', run);
+    store.put('runs', {
+      id: checkId,
+      ticketId: ticket.id,
+      projectId: project.id,
+      revision: 1,
+      type: 'verification',
+      status: 'succeeded',
+      report: {
+        tree,
+        passed: true,
+        checks: [{ kind: 'test', passed: true, tests: { status: 'observed', count: ticket.goalFinal ? 64 : 1 } }]
+      }
+    });
+    app.active.delete(runId);
+    queue.onRunFinished(run);
+  }
+  async function waitForWorkers(n) {
+    await t.waitFor(() => assert.equal(app.active.size, n), { interval: 10, timeout: 10000 });
+    await setImmediate();
+    assert.equal(app.active.size, n);
+    const runs = store.all('runs');
+    assert.ok(
+      runs.reduce((n, r) => n + (r.status === 'running' ? r.tokenAllowance : (r.usage?.inputTokens ?? 0)), 0) <=
+        state.limits.maxTokens
+    );
+  }
+  await waitForWorkers(16);
+  assert.equal(started.length, 16);
+  assert.equal(queue.goalDemand(state), 47);
+  finish('build-module1');
+  peerReads = 0;
+  for (const id of ids.slice(16, 25)) assert.ok(allowGoalOverlap(app, id, queue.current(id).id));
+  assert.equal(peerReads, 15);
+  // Drop to a serial host without cancelling existing workers or admitting
+  // a replacement while above the new ceiling.
+  readings.available = 1;
+  for (const runId of [...app.active.keys()].slice(1)) finish(runId);
+  await waitForWorkers(1);
+  assert.equal(started.length, 16);
+  readings.available = 5;
+  queue.kick();
+  await waitForWorkers(4);
+  assert.equal(started.length, 19);
+  readings.available = 32;
+  for (const n of [16, 16, 12, 1]) {
+    for (const runId of [...app.active.keys()]) finish(runId);
+    await waitForWorkers(n);
+  }
+  assert.deepEqual(started, ids);
+  assert.equal(goalTestFloor(store, project, store.get('tickets', ids.at(-1))), 63);
+  finish('build-module64');
+  await setImmediate();
+  assert.ok(queue.list().every(j => j.status === 'completed'));
 });

@@ -1,0 +1,54 @@
+# Run Peyton in a Proxmox VM
+
+Use a **dedicated Debian 13 VM** with systemd. The coordinator stays available when your Mac sleeps. It runs one private Peyton workspace, including planning, ticket scheduling, integration, verification and deployment. The guest has no need for Proxmox API tokens, access to the hypervisor filesystem or access to other guests.
+
+## First installation
+
+1. Create a 64-bit Debian 13 VM on a trusted network. Start with 4 vCPUs, 8 GiB RAM and 64 GiB of persistent local disk. These are starting sizes. Increase them for concurrent goals, browser checks and artifacts. Enable startup at boot in Proxmox. Use a private administrative SSH connection and a firewall. Keep the guest dedicated to this operator. All local users able to reach the coordinator have access to its dashboard. Keep port 4311 on loopback. Do not proxy it to a public or shared network.
+2. Transfer the release archive and its checksum to a new directory in the guest. The release includes the runtime source and guides. It excludes your Mac database, provider credentials, SSH keys, packaged desktop app and project files. Use the same release for every worker. To generate the archive from a trusted release checkout, run `npm run guest:package` on your Mac. Compare the archive hash with one obtained from a trusted source.
+3. On the guest, as root in that directory, run the following. The installer targets a fresh VM. It downloads Debian packages, pinned Node 26 and Gitleaks binaries verified by SHA-256, the pinned Codex CLI and locked production dependencies. It reserves the peyton account and the node, npm, codex and gitleaks names in /usr/local/bin.
+
+```sh
+sha256sum -c peyton-guest-*.tar.gz.sha256
+tar -xzf peyton-guest-*.tar.gz
+bash scripts/proxmox/install.sh coordinator
+runuser -u peyton -- /usr/local/bin/codex login --device-auth
+runuser -u peyton -- /usr/local/bin/codex login status
+systemctl is-enabled peyton
+curl -fsS http://127.0.0.1:4311/api/build
+```
+
+Sign in with the ChatGPT account you intend to use for coding on this guest. Follow the [Codex authentication guide](https://developers.openai.com/codex/auth/) if device login is unavailable. The dashboard and tests work without sending a model request. Goal execution requires a signed-in subscription provider and independent review enabled.
+
+4. On your computer, use [SSH local forwarding](https://manpages.debian.org/trixie/openssh-client/ssh.1.en.html) with the guest's private SSH destination. Keep the local port number identical so browser origin checks stay intact.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:4311:127.0.0.1:4311 admin@peyton-vm
+```
+
+Open [the guest dashboard](http://127.0.0.1:4311). Closing the SSH tunnel leaves Peyton running. The Mac app on port 4310 uses a separate workspace. Do not share a live SQLite volume between the two systems. A temporary app preview has its own loopback port. Forward that number the same way, or use the deployed site.
+
+## From a goal to a site
+
+For automatic deployment, [reserve one or more site addresses](SELF_HOSTED_APPS.md) before creating the first project. Configure DNS and TLS once per address, for example behind an internal HTTPS proxy. The coordinator stays private. Anyone who can reach a site can view its web files. SQL data requires sign-in.
+
+Choose **Personal → Build from goal → Self-hosted web app** and describe the result. Peyton uses its supplied SQL contract for the product and tests the UI locally. Each free automatic site follows one future verified project and its feedback builds. An active release shows a site link after the dashboard refreshes. The link reflects the guest's database pointer. Check external DNS and HTTPS independently. The operator issues private access links using the [site CLI](SELF_HOSTED_APPS.md). A goal with no reserved address still delivers a checked local build. Use a specific UUID to bind it later. Ordinary local builds and Work projects never take these slots.
+
+The coordinator can work alone. Add [trusted private workers](DISTRIBUTED.md) to move eligible coding turns to other guests. The planner, verification and integration authority stay on the coordinator. Up to 16 workers share one budget across a maximum of 64 tickets. Resource limits can reduce parallelism. A 4-vCPU coordinator reserves one CPU even when remote workers are available.
+
+## Operations and recovery
+
+- Inspect `systemctl status peyton`, `journalctl -u peyton -n 50` and the dashboard. The [systemd service](https://manpages.debian.org/trixie/systemd/systemd.service.5.en.html) starts on boot and restarts on failure. A restart can leave interrupted work held until its receipts and remaining budget allow recovery. Finish active goals before planned maintenance. A previously repaired JSON join may now resolve automatically to different bytes and fail an old receipt check.
+- Only host-selected Node and Python goal regressions use the Linux [Bubblewrap sandbox](https://manpages.debian.org/trixie/bubblewrap/bwrap.1.en.html). It requires unprivileged user namespaces. The project is mounted read-only and tests run in a separate network namespace. Browser journeys use sandboxed Debian Chromium. The coordinator runs Python, Node and Chromium startup checks under its own systemd restrictions. If startup fails, inspect the service journal. Missing isolation blocks checks. Do not disable sandboxing. macOS signing, Finder, native UI automation and arbitrary macOS command profiles remain desktop features.
+- The guest keeps its workspace and builds in `/var/lib/peyton`. The service refuses to initialize replacement state during startup. The account home `/var/lib/peyton-home` stores separate sign-in and SSH configuration. The site services use `/var/lib/peyton-sites`, including a shared private `.bindings` registry. Protect all three with encrypted, off-host backups. Prefer coordinated stopped-VM backups and practice recovery in an isolated guest with networking restricted. Never run two copies with the same production identities.
+- Before a coordinator upgrade, confirm no work is active. Stop any site sync timers and wait for sync jobs to finish. Back up the entire VM. The following optional **offline coordinator copy** verifies SQLite and file contents. It includes private workspace data and excludes the separate account home, site data and external project folders. Store the copy on protected storage. These commands create a fresh backup and a separate recovery rehearsal.
+
+```sh
+systemctl stop peyton
+install -d -o peyton -g peyton -m 700 /var/backups/peyton
+tool=/opt/peyton/current/scripts/proxmox/backup.mjs
+runuser -u peyton -- node "$tool" backup /var/backups/peyton/before-update
+runuser -u peyton -- node "$tool" restore /var/backups/peyton/before-update /var/backups/peyton/rehearsal
+```
+
+To resume without upgrading, start Peyton again. To upgrade, extract the trusted new archive in a fresh directory, then run `bash scripts/proxmox/install.sh coordinator upgrade` there. It requires the existing service to be inactive and preserves state. Upgrade idle workers with `bash scripts/proxmox/install.sh worker upgrade` from their new archives. Restart site services and timers after verifying the guest release. For coordinator recovery, retain the failed state, restore the verified copy at the original absolute path with the matching release and verify history before resuming. Use a whole-VM recovery if account or site state was lost. [Site rollback and database recovery](SELF_HOSTED_APPS.md) are independent of coordinator upgrades.
