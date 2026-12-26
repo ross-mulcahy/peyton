@@ -3,56 +3,121 @@ import { html } from './html.js';
 const teamSlug = /^[a-z0-9](?:(?:[a-z0-9]|-){0,61}[a-z0-9])?$/;
 const siteURL = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:space\.fast|spacefast\.com)\/?$/;
 
+const hostedDetails =
+  'The app files are public. Only the owner can access the SQL data. Each update can be up to 24 KiB. Data has no expiry and the three previous states are retained. The owner key stays protected on this Mac. Browser sessions last 30 days.';
+
+function liveRelease(project, mission) {
+  const cloud = mission?.cloud;
+  if (
+    !project?.goalCloud ||
+    project.workspace !== 'personal' ||
+    project.deletedAt ||
+    project.restoredAt ||
+    cloud?.status !== 'live' ||
+    typeof mission.delivery?.hash !== 'string' ||
+    !mission.delivery.hash ||
+    cloud.hash !== mission.delivery.hash ||
+    typeof cloud.url !== 'string' ||
+    cloud.url.length > 262 ||
+    !siteURL.test(cloud.url)
+  )
+    return false;
+  if (!project.goalPersistent) return !project.previousProjectId;
+  return (
+    !!project.goalWeb &&
+    mission.status === 'finished' &&
+    !!project.cloudRoot &&
+    project.cloudRoot === cloud.root &&
+    !!project.cloudTeam &&
+    project.cloudTeam === cloud.team &&
+    /^spc_[a-zA-Z0-9_-]+$/.test(cloud.spaceId) &&
+    /^ver_[a-zA-Z0-9_-]+$/.test(cloud.versionId)
+  );
+}
+
+function releaseControls(project, cloud) {
+  return html`<div class="actions">
+    <button type="button" class="button primary" data-action="goal-open" data-id="${project.id}">Open hosted app</button>
+    ${cloud.previousProjectId && html`<button type="button" class="button" data-action="goal-rollback" data-id="${project.id}">Roll back to previous version</button>`}
+    ${cloud.nextProjectId && html`<button type="button" class="button" data-action="goal-restore" data-id="${project.id}">Restore next version</button>`}
+   </div>
+   ${(cloud.previousProjectId || cloud.nextProjectId) && html`<p class="hint">Switching versions changes the hosted app only. Saved data stays unchanged.</p>`}`;
+}
+
 function publication(project, mission) {
-  if (!project.goalCloud || !mission?.delivery || project.workspace !== 'personal' || project.previousProjectId) return;
+  if (
+    !project.goalCloud ||
+    !mission?.delivery ||
+    project.workspace !== 'personal' ||
+    (project.previousProjectId && !project.goalPersistent)
+  )
+    return;
   const cloud = mission.cloud ?? {};
-  const live =
-    cloud.status === 'live' &&
-    typeof mission.delivery.hash === 'string' &&
-    mission.delivery.hash.length > 0 &&
-    cloud.hash === mission.delivery.hash &&
-    typeof cloud.url === 'string' &&
-    cloud.url.length <= 262 &&
-    siteURL.test(cloud.url);
+  const live = liveRelease(project, mission);
   const status = live
     ? 'Live on Spacefast'
     : cloud.status === 'publishing'
       ? 'Publishing to Spacefast'
       : cloud.status === 'blocked'
         ? 'Publication blocked'
-        : 'Public delivery unconfirmed';
+        : cloud.status === 'superseded'
+          ? 'Superseded by a newer version'
+          : cloud.status === 'rolled-back'
+            ? 'Rolled back to a previous version'
+            : 'Public delivery unconfirmed';
   const audience = cloud.audience || 'Public';
   return html`<p><strong>${status}</strong> · Audience: ${audience}</p>
-   ${live && html`<p><a class="button" target="_blank" rel="noopener noreferrer" href="${cloud.url}">Open public app</a> ${cloud.url}</p>`}
+   ${live && (project.goalPersistent ? releaseControls(project, cloud) : html`<p><a class="button" target="_blank" rel="noopener noreferrer" href="${cloud.url}">Open public app</a> ${cloud.url}</p>`)}
    ${cloud.reason && html`<p class="prewrap">${cloud.reason}</p>`}
-   <p class="hint">Use fictional, non-sensitive data only. The public demo allows 24 KiB per anonymous workspace.</p>`;
+   <p class="hint">${project.goalPersistent ? hostedDetails : 'Use fictional, non-sensitive data only. The public demo allows 24 KiB per anonymous workspace.'}</p>`;
 }
 
-function cloudOptions() {
+function cloudOptions(update) {
   return html`<div id="goal-cloud-options" hidden>
-    <p class="notice" id="cloud-audience">After checks pass, Peyton will publish a new public Spacefast site for this team. Anyone can open it. Use fictional, non-sensitive data only in your goal and demo. The managed JSON API allows 24 KiB per anonymous workspace.</p>
-    <div class="field"><label for="cloud-team">Spacefast team slug</label><input id="cloud-team" name="cloudTeam" type="text" disabled maxlength="63" pattern="${teamSlug.source.slice(1, -1)}" placeholder="example-team" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="cloud-audience cloud-requirements">
-    <p id="cloud-requirements" class="hint">Use lowercase letters, digits and internal hyphens. Your Mac needs a signed-in Spacefast CLI and Gitleaks. Feedback builds stay local.</p></div></div>`;
+    ${!update && html`<p class="notice" id="cloud-audience" hidden>After checks pass, Peyton will publish a new public Spacefast site for this team. Anyone can open it. Use fictional, non-sensitive data only in your goal and demo. The managed JSON API allows 24 KiB per anonymous workspace.</p>`}
+    <p class="notice" id="persistent-audience" hidden>${update ? 'After checks pass, Peyton will update the existing Spacefast site in place.' : 'After checks pass, Peyton will publish a new Spacefast site for this team.'} ${hostedDetails} Keep secrets and sensitive data out of your goal and app files.</p>
+    ${
+      !update &&
+      html`<div class="field"><label for="cloud-team">Spacefast team slug</label><input id="cloud-team" name="cloudTeam" type="text" disabled maxlength="63" pattern="${teamSlug.source.slice(1, -1)}" placeholder="example-team" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="cloud-audience persistent-audience cloud-requirements">
+    <p id="cloud-requirements" class="hint">Use lowercase letters, digits and internal hyphens. Your Mac needs a signed-in Spacefast CLI and Gitleaks. Feedback builds stay local by default.</p></div>`
+    }</div>`;
 }
 
-function syncCloudOptions(modal) {
+function syncCloudOptions(modal, update) {
   const panel = modal.querySelector?.('#goal-cloud-options');
   if (!panel) return;
   const product = modal.querySelector('[name="product"]');
   const team = panel.querySelector('[name="cloudTeam"]');
   const start = modal.querySelector('#goal-build-form button[type="submit"]');
   const sync = () => {
-    const cloud = product.value === 'cloud';
-    panel.hidden = !cloud;
-    team.disabled = !cloud;
-    team.required = cloud;
-    start.textContent = cloud ? 'Build and publish publicly' : 'Start build';
+    const demo = product.value === 'cloud';
+    const hosted = product.value === 'persistent';
+    panel.hidden = !demo && !hosted;
+    if (!update) panel.querySelector('#cloud-audience').hidden = !demo;
+    panel.querySelector('#persistent-audience').hidden = !hosted;
+    if (team) {
+      team.disabled = panel.hidden;
+      team.required = !panel.hidden;
+      team.setAttribute('aria-describedby', (demo ? 'cloud-audience' : 'persistent-audience') + ' cloud-requirements');
+    }
+    start.textContent = demo
+      ? 'Build and publish publicly'
+      : hosted
+        ? update
+          ? 'Build and update hosted app'
+          : 'Build and publish hosted app'
+        : 'Start build';
   };
   product.addEventListener('change', sync);
   sync();
 }
 
 export function createGoalBuild({ state, api, refresh, notify, openDialog, modal }) {
+  function currentRelease(project) {
+    if (!project?.goalPersistent || state.workspace !== 'personal') return;
+    const mission = state.data.autopilot?.find(m => m.projectId === project.id);
+    if (liveRelease(project, mission)) return mission.cloud;
+  }
   function view(progress, runs) {
     const builds = progress.filter(row => row.project.goalProject).toReversed();
     const available = state.data.goalAvailable?.[state.workspace] !== false;
@@ -119,12 +184,31 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
   })}</section>`;
   }
   async function handle(action, key) {
-    if (!['goal-build', 'goal-stop', 'goal-reveal', 'goal-preview', 'goal-deploy', 'goal-offline'].includes(action))
+    const release = ['goal-open', 'goal-rollback', 'goal-restore'].includes(action);
+    if (
+      !release &&
+      !['goal-build', 'goal-stop', 'goal-reveal', 'goal-preview', 'goal-deploy', 'goal-offline'].includes(action)
+    )
       return false;
     const previous =
       key && state.data.projects.find(p => p.id === key && p.workspace === state.workspace && p.goalProject);
     if (key && !previous) throw Error('Refresh the current Space.');
-    if (action === 'goal-build') {
+    if (release) {
+      const cloud = currentRelease(previous);
+      if (
+        !cloud ||
+        (action === 'goal-rollback' && !cloud.previousProjectId) ||
+        (action === 'goal-restore' && !cloud.nextProjectId)
+      )
+        throw Error('Refresh the current hosted release.');
+      await api('/api/goals/' + key + '/release', {
+        workspace: state.workspace,
+        action: action.slice('goal-'.length),
+        expectedVersion: cloud.versionId
+      });
+      await refresh();
+    } else if (action === 'goal-build') {
+      const update = !!currentRelease(previous);
       const offerCloud = !previous && state.workspace === 'personal';
       openDialog(
         action,
@@ -132,14 +216,15 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
         previous ? 'Give feedback' : 'Build from goal',
         String(html`<form id="goal-build-form">
     <div class="field"><label for="customer-goal">${previous ? 'What should change in the next build?' : 'What should the finished product do?'}</label><textarea id="customer-goal" name="goal" rows="6" required maxlength="8000" autofocus></textarea></div>
-    <p class="hint">${previous ? 'Peyton starts from the delivered files and keeps the previous build.' : 'Peyton creates a new project under ~/Peyton Builds.'} Work starts immediately using your subscription. Peyton checks each ticket in a clean copy. ${previous?.goalCloud || previous?.goalApi ? 'Feedback creates a local revision and leaves the public site unchanged.' : 'Verified web builds run on a private local address while Peyton is open.'}</p>
-    ${!previous && html`<div class="field"><label for="goal-product">Product</label><select id="goal-product" name="product"><option value="auto">Choose from the goal · local</option><option value="node">Node.js</option><option value="python">Python 3</option><option value="web">Static web app · Node.js and Chrome</option>${offerCloud && html`<option value="cloud">Web app + managed JSON API · public Spacefast site</option>`}</select></div>`}
-    ${offerCloud && cloudOptions()}
-    <details><summary>Build options</summary><div class="field"><label>Minutes<input name="maxMinutes" type="number" min="1" max="1440" required value="720"></label><label>Tokens<input name="maxTokens" type="number" min="1000" max="90000000" required value="30000000"></label></div><p class="hint">Up to four workers can build independent tickets at once. Peyton checks and combines their work across up to 32 tickets. All workers share the budget. A running model turn can exceed the remaining token budget.</p></details>
+    <p class="hint">${previous ? 'Peyton starts from the delivered files and keeps the previous build.' : 'Peyton creates a new project under ~/Peyton Builds.'} Work starts immediately using your subscription. Peyton checks each ticket in a clean copy. ${update ? 'Feedback creates a local revision unless you choose to update the hosted app.' : previous?.goalCloud || previous?.goalApi ? 'Feedback creates a local revision and leaves the public site unchanged.' : 'Verified web builds run on a private local address while Peyton is open.'}</p>
+    ${!previous && html`<div class="field"><label for="goal-product">Product</label><select id="goal-product" name="product"><option value="auto">Choose from the goal · local</option><option value="node">Node.js</option><option value="python">Python 3</option><option value="web">Static web app · Node.js and Chrome</option>${offerCloud && html`<option value="cloud">Web app + managed JSON API · public Spacefast site</option><option value="persistent">Hosted web app · public files and private SQL data</option>`}</select></div>`}
+    ${update && html`<div class="field"><label for="goal-product">Delivery</label><select id="goal-product" name="product"><option value="">Local revision only</option><option value="persistent">Update the existing hosted app</option></select></div>`}
+    ${(offerCloud || update) && cloudOptions(update)}
+    <details><summary>Build options</summary><div class="field"><label>Minutes<input name="maxMinutes" type="number" min="1" max="1440" required value="720"></label><label>Tokens<input name="maxTokens" type="number" min="1000" max="90000000" required value="30000000"></label></div><p class="hint">Peyton assigns up to 8 workers as independent tickets become ready. Peyton checks and combines their work across up to 32 tickets. All workers share the budget. A running model turn can exceed the remaining token budget.</p></details>
     <div class="form-footer"><button class="button primary" type="submit">Start build</button></div></form>`),
         previous?.name || 'Autonomous development'
       );
-      if (offerCloud) syncCloudOptions(modal);
+      if (offerCloud || update) syncCloudOptions(modal, update);
     } else if (action === 'goal-deploy' || action === 'goal-offline') {
       const deployment = await api('/api/goals/' + key + '/deployment', {
         workspace: state.workspace,
@@ -163,8 +248,11 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
   }
   async function submit(form, values, dialog) {
     if (form.id !== 'goal-build-form') return false;
-    const product = dialog.key ? undefined : values.product;
-    const cloud = product === 'cloud';
+    const updating = dialog.key && values.product === 'persistent';
+    if (updating && !currentRelease(state.data.projects.find(p => p.id === dialog.key && p.goalProject)))
+      throw Error('Refresh the current hosted release.');
+    const product = dialog.key && !updating ? undefined : values.product;
+    const cloud = !dialog.key && ['cloud', 'persistent'].includes(product);
     if (cloud && state.workspace !== 'personal') throw Error('Public builds are available only in Personal.');
     const cloudTeam = typeof values.cloudTeam === 'string' ? values.cloudTeam.trim() : '';
     if (cloud && !teamSlug.test(cloudTeam)) throw Error('Enter a valid Spacefast team slug.');

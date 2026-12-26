@@ -16,6 +16,7 @@ import {
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { goalBaseTree } from '../lib/goal-join.mjs';
+import { hasGoalConflictMarkers } from '../lib/goal-merge.mjs';
 import { goalTicketLimit } from '../lib/goal-plan.mjs';
 import { prepareWorkspace, ticketView } from '../lib/ticket-folder.mjs';
 import { workspaceChanges, workspacePaths, scanFolder, treeFingerprint } from '../lib/ticket-workspace.mjs';
@@ -337,12 +338,18 @@ test('all independent writers of identical bytes remain represented until an edi
   const f = await fixture(t, true);
   for (const id of ['one', 'two']) await f.verified(id, [], p => write(p, 'a.js', 'same'));
   await f.verified('only-one', ['one'], p => write(p, 'a.js', 'different'));
+  const hashes = new Set();
   for (const ids of [
     ['only-one', 'two'],
     ['two', 'only-one'],
     ['one', 'two', 'only-one']
-  ])
-    await assert.rejects(f.tree(f.ticket('ambiguous-' + f.tickets.length, ids)), /conflict/);
+  ]) {
+    const row = f.ticket('ambiguous-' + f.tickets.length, ids);
+    const copy = await f.prepare(row);
+    assert.deepEqual(row.workCopy.conflictPaths, ['a.js']);
+    hashes.add(await fingerprint(copy));
+  }
+  assert.equal(hashes.size, 1);
   const dependent = await f.verified('after-both', ['one', 'two'], p => write(p, 'a.js', 'resolved'));
   const joined = await f.prepare(f.ticket('ok', ['one', 'two', dependent.id]));
   assert.equal(await readFile(join(joined, 'a.js'), 'utf8'), 'resolved');
@@ -357,7 +364,9 @@ test('a later deletion or explicit revert remains a write even when it restores 
   await f.verified('edit', [], p => write(p, 'a.js', 'changed'));
   await f.verified('undo', ['edit'], p => write(p, 'a.js', 'original'));
   await f.verified('other', [], p => write(p, 'a.js', 'new content'));
-  await assert.rejects(f.tree(f.ticket('revert-conflict', ['undo', 'other'])), /conflict/);
+  const revert = f.ticket('revert-conflict', ['undo', 'other']);
+  await f.prepare(revert);
+  assert.deepEqual(revert.workCopy.conflictPaths, ['a.js']);
   const restored = await f.prepare(f.ticket('restored', ['add', 'delete', 'edit', 'undo']));
   assert.equal(await fingerprint(restored), f.project.initialTree);
 });
@@ -445,4 +454,141 @@ test('a dense graph visits each ancestor once and rejects a plan over the graph 
     ),
     { code: 'stale_evidence' }
   );
+});
+
+test('three independent text edits use the verified common ancestor and reproduce the same bytes across joins', async t => {
+  const f = await fixture(t, true);
+  const name = 'src/pricing.mjs';
+  const base = 'one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix';
+  await f.verified('foundation', [], p => write(p, name, base));
+  const edits = [
+    ['A', 'one', 'first'],
+    ['B', 'three\r\n', ''],
+    ['C', 'five', 'five\r\nnew']
+  ];
+  for (const [id, before, after] of edits)
+    await f.verified(id, ['foundation'], p => write(p, name, base.replace(before, after)));
+  const ids = ['A', 'B', 'C'];
+  const expected = await f.tree(f.ticket('planned', ids));
+  assert.equal(await f.tree(f.ticket('reversed', ['C', 'B', 'A'])), expected);
+  const row = await f.verified('combined', ids, async p => {
+    assert.equal(await readFile(join(p, name), 'utf8'), 'first\r\ntwo\r\nfour\r\nfive\r\nnew\r\nsix');
+    assert.equal(await fingerprint(p), expected);
+    await write(p, 'assembled.mjs', 'assembled');
+  });
+  assert.equal(row.workCopy.conflictPaths, undefined);
+  assert.equal(row.workCopy.combinedFingerprint, expected);
+  assert.equal(await f.tree(structuredClone(row)), expected);
+  const followup = await f.prepare(f.ticket('next', ['combined', 'B']));
+  assert.equal(await fingerprint(followup), row.verified.tree);
+  for (const id of ['foundation', ...ids]) {
+    const prior = f.store.get('tickets', id);
+    assert.equal(await fingerprint(prior.workCopy.path), prior.verified.tree);
+  }
+  await write(f.store.get('tickets', 'B').workCopy.path, name, base);
+  await assert.rejects(f.tree(row), { code: 'stale_evidence' });
+});
+
+test('three independent data object deltas preserve UTF-8 data, additions and deletions deterministically', async t => {
+  const f = await fixture(t, true);
+  const base = { one: 'a', untouched: { label: 'é' }, obsolete: [1, 2] };
+  const save = (root, data) => write(root, 'data.json', JSON.stringify(data) + '\n');
+  await f.verified('base', [], p => save(p, base));
+  await f.verified('one', ['base'], p => save(p, { ...base, one: 'updated', z: true }));
+  await f.verified('two', ['base'], p => save(p, { ...base, obsolete: undefined }));
+  await f.verified('three', ['base'], p => save(p, { ...base, newKey: ['x', 'y'] }));
+  const row = f.ticket('join', ['one', 'two', 'three']);
+  const copy = await f.prepare(row);
+  assert.equal(
+    await readFile(join(copy, 'data.json'), 'utf8'),
+    '{"one":"updated","untouched":{"label":"é"},"newKey":["x","y"],"z":true}\n'
+  );
+  assert.equal(row.workCopy.conflictPaths, undefined);
+  assert.equal(await f.tree(f.ticket('alternate', ['three', 'two', 'one'])), await fingerprint(copy));
+});
+
+test('ambiguous edits are retained as complete marked variants only for the integrator, with replayable proof of resolution', async t => {
+  const f = await fixture(t, true);
+  await f.verified('base', [], p => write(p, 'common.txt', 'a\na\nb\n'));
+  for (const [id, text] of [
+    ['one', 'a\nb\n'],
+    ['two', 'a\na\nc\n']
+  ]) {
+    await f.verified(id, ['base'], async p => {
+      await write(p, 'common.txt', text);
+      await write(p, 'new.js', id);
+    });
+  }
+  const ids = ['one', 'two'];
+  const partial = f.ticket('independent', ids, ['extra.mjs', 'extra.test.mjs']);
+  await assert.rejects(f.prepare(partial), /conflict/);
+  const expected = await f.tree(f.ticket('check', ids));
+  const joined = await f.verified('repair', ids, async p => {
+    assert.equal(await fingerprint(p), expected);
+    const marked = await readFile(join(p, 'common.txt'), 'utf8');
+    assert.ok(hasGoalConflictMarkers(marked));
+    assert.equal(
+      marked,
+      '<<<<<<< PEYTON_CONFLICT BASE\na\na\nb\n======= PEYTON_CONFLICT one\na\nb\n======= PEYTON_CONFLICT two\na\na\nc\n>>>>>>> PEYTON_CONFLICT END\n'
+    );
+    assert.ok(hasGoalConflictMarkers(await readFile(join(p, 'new.js'), 'utf8')));
+    await write(p, 'common.txt', 'a\nc\n');
+    await write(p, 'new.js', 'export const value = 2;\n');
+  });
+  assert.deepEqual(joined.workCopy.conflictPaths, ['common.txt', 'new.js']);
+  const resolved = [];
+  assert.equal(await goalBaseTree(f.store, f.project, joined, resolved), expected);
+  assert.deepEqual(resolved, []);
+  const next = f.ticket('downstream', ['repair']);
+  assert.equal(await f.tree(next), joined.verified.tree);
+  joined.workCopy.conflictPaths.pop();
+  await assert.rejects(f.tree(next), { code: 'stale_evidence' });
+  await assert.rejects(f.tree(joined), { code: 'stale_evidence' });
+});
+
+test('a claimed resolution retaining markers, changing mode or deleting a disputed file cannot feed downstream work', async t => {
+  const f = await fixture(t, true);
+  for (const id of ['one', 'two']) await f.verified(id, [], p => write(p, 'a.js', id));
+  for (const [id, edit] of [
+    ['marked', p => write(p, 'other.js', 'unrelated')],
+    ['deleted', p => rm(join(p, 'a.js'))],
+    [
+      'mode',
+      async p => {
+        await write(p, 'a.js', 'resolution');
+        await chmod(join(p, 'a.js'), 0o751);
+      }
+    ],
+    ['leftover', p => write(p, 'a.js', 'not fixed\n>>>>>>> unresolved\n')]
+  ]) {
+    const bad = await f.verified(id, ['one', 'two'], edit);
+    const unresolved = [];
+    await goalBaseTree(f.store, ticketView(f.project, bad), bad, unresolved);
+    assert.deepEqual(unresolved, ['a.js']);
+    await assert.rejects(f.prepare(f.ticket('after-' + id, [id])), { code: 'stale_evidence' });
+  }
+});
+
+test('nontext, ambiguous JSON, link and mode hazards never get automatic or marked outputs', async t => {
+  const f = await fixture(t, true);
+  for (const [id, name, left, right] of [
+    ['binary', 'code.js', Buffer.from([0, 3]), 'other'],
+    ['utf8', 'code.js', Buffer.from([0xff, 0xff]), 'other'],
+    ['executable', 'tool.js', 'run', 'test'],
+    ['json', 'data.json', '{"a":1,"a":2}', '{"b":2}'],
+    ['poison', 'data.json', '{"__proto__":{}}', '{"b":2}'],
+    ['package', 'package.json', '{"a":1}', '{"b":2}'],
+    ['size', 'size.js', 'x'.repeat(128 * 1024 + 1), 'y'],
+    ['marker', 'code.js', '<<<<<<< PEYTON_CONFLICT BASE', 'clean']
+  ]) {
+    for (const [label, text] of [
+      ['A', left],
+      ['B', right]
+    ])
+      await f.verified(id + label, [], async p => {
+        await write(p, name, text);
+        if (id === 'executable') await chmod(join(p, name), 0o751);
+      });
+    await assert.rejects(f.prepare(f.ticket(id + '-join', [id + 'A', id + 'B'])), /conflict/, id);
+  }
 });

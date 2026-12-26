@@ -1,11 +1,26 @@
 import test from 'node:test';
+import os from 'node:os';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { createStore } from '../lib/store.mjs';
 import { createQueue, queueBlockers } from '../lib/queue.mjs';
 import { checkGoalPlan, goalDependencies, goalDraft } from '../lib/goal-plan.mjs';
-import { allowGoalOverlap, goalTestFloor, goalTurnBudget, matchesGoalTicket } from '../lib/goal-schedule.mjs';
+import {
+  allowGoalOverlap,
+  goalTestFloor,
+  goalTurnBudget,
+  matchesGoalTicket,
+  goalWorkerCapacity
+} from '../lib/goal-schedule.mjs';
+
+function machine(t, cores = 5) {
+  const readings = { cores, total: 32, available: 16 };
+  t.mock.method(os, 'availableParallelism', () => readings.cores);
+  t.mock.method(os, 'totalmem', () => readings.total * 2 ** 30);
+  t.mock.method(process, 'availableMemory', () => readings.available * 2 ** 30);
+  return readings;
+}
 
 const project = {
   id: 'p',
@@ -67,6 +82,7 @@ const tickets = drafts.map((d, i) => ({
 }));
 
 test('queue fills four isolated slots, including a replacement when a sibling settles during launch', async t => {
+  const readings = machine(t);
   const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-goal-pool-');
   const store = createStore(dir);
   cleanup.defer(() => store.close());
@@ -92,6 +108,7 @@ test('queue fills four isolated slots, including a replacement when a sibling se
     quote: async () => assert.fail(),
     startRun: async input => {
       const id = input.ticketId;
+      const tokenAllowance = goalTurnBudget(mission, store.all('runs'), store.get('tickets', id), input.type, app);
       started.push(id);
       if (started.length === 4) {
         finish('a');
@@ -103,6 +120,7 @@ test('queue fills four isolated slots, including a replacement when a sibling se
         projectId: 'p',
         missionId: 'm',
         status: 'running',
+        tokenAllowance,
         startedAt: mission.startedAt
       };
       app.active.set(run.id, true);
@@ -110,6 +128,7 @@ test('queue fills four isolated slots, including a replacement when a sibling se
       return run;
     }
   });
+  app.queue = queue;
   cleanup.defer(() => queue.close());
   for (const ticket of tickets) {
     store.put('tickets', ticket);
@@ -124,6 +143,12 @@ test('queue fills four isolated slots, including a replacement when a sibling se
   const canLaunch = id => allowGoalOverlap(app, id, queue.current(id).id);
   assert.equal(canLaunch('f'), false);
   finish('e');
+  readings.available = 1;
+  assert.equal(canLaunch('f'), false);
+  await setImmediate();
+  assert.equal(app.active.size, 3);
+  assert.equal(queue.goalDemand(mission), 1);
+  readings.available = 16;
   assert.equal(canLaunch('f'), true);
   assert.equal(canLaunch('g'), false);
   assert.equal(canLaunch('h'), false);
@@ -133,6 +158,8 @@ test('queue fills four isolated slots, including a replacement when a sibling se
     { projectId: 'other' },
     { type: 'scope' },
     { provider: 'deepseek' },
+    { tokenAllowance: 200000 },
+    { tokenAllowance: undefined },
     { ticketId: 'b' }
   ]) {
     store.put('runs', { ...r, ...patch });
@@ -145,11 +172,13 @@ test('queue fills four isolated slots, including a replacement when a sibling se
   store.put('queue', sibling);
   assert.equal(matchesGoalTicket(plan, project, { ...tickets[5], goalGraph: false }, 5), false);
   assert.equal(matchesGoalTicket(plan, project, { ...tickets[5], dependencies: ['a'] }, 5), false);
+  queue.kick();
   await t.waitFor(() => assert.equal(started.length, 6));
   assert.equal(app.active.size, 4);
 });
 
-test('each worker holds only its unspent share, including streamed usage and unequal allocations', () => {
+test('each worker holds only its unspent share, including streamed usage and unequal allocations', t => {
+  machine(t);
   const launches = [];
   for (const ticket of tickets.slice(0, 4)) {
     const tokenAllowance = goalTurnBudget(mission, launches, ticket, 'execute');
@@ -180,6 +209,51 @@ test('each worker holds only its unspent share, including streamed usage and une
   assert.equal(goalTurnBudget(mission, launches, tickets.at(-1), 'execute'), 280000);
   assert.equal(goalTurnBudget(mission, [], { concurrent: {} }, 'execute'), 200000);
   assert.equal(goalTurnBudget(mission, [], {}, 'execute'), 400000);
+});
+
+test('capacity follows CPU and memory headroom, with a serial fallback for unreliable readings', t => {
+  const readings = machine(t, 64);
+  assert.equal(goalWorkerCapacity(), 8);
+  readings.total = 10;
+  assert.equal(goalWorkerCapacity(), 5);
+  readings.cores = 4;
+  assert.equal(goalWorkerCapacity(), 3);
+  readings.available = 3;
+  assert.equal(goalWorkerCapacity(), 2);
+  for (const available of [0, 1, NaN, Infinity, -1]) {
+    readings.available = available;
+    assert.equal(goalWorkerCapacity(), 1);
+  }
+});
+
+test('only ready tickets share unreserved capacity and pressure during launch waits instead of failing', t => {
+  const readings = machine(t, 16);
+  let demand = 2;
+  const app = { active: new Map(), queue: { goalDemand: () => demand } };
+  const allowance = (remaining, runs = []) =>
+    goalTurnBudget(
+      { ...mission, budget: { spent: mission.limits.maxTokens - remaining } },
+      runs,
+      tickets[0],
+      'execute',
+      app
+    );
+  assert.equal(allowance(400000), 200000);
+  demand = 16;
+  assert.equal(allowance(400000), 50000);
+  assert.equal(allowance(99999), 33333);
+  assert.equal(allowance(1), 1);
+  demand = 1;
+  assert.equal(allowance(400000), 400000);
+  const peer = { status: 'running', missionId: 'm', type: 'execute', ticketId: 'b', tokenAllowance: 370000 };
+  app.active.set('peer', true);
+  assert.throws(() => allowance(400000, [peer]), { code: 'PEYTON_WORK_BUSY' });
+  peer.tokenAllowance = 200000;
+  readings.available = 1;
+  assert.throws(() => allowance(400000, [peer]), { code: 'PEYTON_WORK_BUSY' });
+  assert.throws(() => goalTurnBudget(mission, [peer], tickets[0], 'verification', app), { code: 'PEYTON_WORK_BUSY' });
+  readings.available = 16;
+  assert.equal(allowance(400000, [peer]), 200000);
 });
 
 test('multi-way joins require verified copies from the same graph and retain every distinct test increase', () => {

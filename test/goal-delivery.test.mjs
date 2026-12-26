@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, writeFile, rm, realpath, readFile, readdir } from 'node
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { createApp } from '../server.mjs';
 
 const exec = promisify(execFile);
@@ -173,8 +173,8 @@ test('one goal builds, checks, reviews and delivers cumulative work without acce
   assert.equal(delivery.tests.count, 1);
   assert.deepEqual((await readdir(delivery.path)).sort(), ['README.md', 'app.js', 'app.test.js', 'example.js']);
 });
-async function until(predicate) {
-  for (let i = 0; i < 500; i++) {
+async function until(predicate, attempts = 500) {
+  for (let i = 0; i < attempts; i++) {
     if (predicate()) return;
     await new Promise(resolve => setTimeout(resolve, 20));
   }
@@ -588,10 +588,13 @@ test('verified siblings overlap in private copies and join only after both revie
   assert.ok(runs[0].tokenAllowance + runs[1].tokenAllowance <= 30000000 - 450);
 });
 
-test('four independent workers feed asymmetric joins and a single checked product', async t => {
+test('eight independent workers feed asymmetric joins and a single checked product', async t => {
+  t.mock.method(os, 'availableParallelism', () => 12);
+  t.mock.method(os, 'totalmem', () => 32 * 2 ** 30);
+  t.mock.method(process, 'availableMemory', () => 16 * 2 ** 30);
   const starts = new Map();
-  const titles = ['Base', 'Left', 'Right', 'North', 'South', 'East', 'West', 'Join'];
-  const dependencies = [[], [1], [1], [1], [1], [3, 4], [4, 5], [2, 6, 7]];
+  const titles = ['Base', 'Left', 'Right', 'North', 'South', 'Red', 'Blue', 'Green', 'Gold', 'East', 'West', 'Join'];
+  const dependencies = [[], [1], [1], [1], [1], [1], [1], [1], [1], [3, 4], [4, 5], [2, 6, 7, 8, 9, 10, 11]];
   const f = await fixture(t, {
     titles,
     assigned,
@@ -601,11 +604,11 @@ test('four independent workers feed asymmetric joins and a single checked produc
       assert.equal(starts.has(key), false);
       starts.set(key, dir);
       if (key === 'Base') return unitFiles('base', 2);
-      if (titles.slice(1, 5).includes(key)) {
-        await until(() => starts.size >= 5);
+      if (titles.slice(1, 9).includes(key)) {
+        await until(() => starts.size >= 9, 1500);
         // The next ready node should start without waiting for the
         // unrelated branches to finish or for a whole batch to settle.
-        if (key === 'Left' || key === 'South') await until(() => starts.has('East'));
+        if (key === 'Left' || key === 'South') await until(() => starts.has('East'), 1500);
         return unitFiles(key.toLowerCase(), 2);
       }
       if (key === 'East' || key === 'West') {
@@ -628,7 +631,7 @@ test('four independent workers feed asymmetric joins and a single checked produc
   assert.equal(new Set(starts.values()).size, titles.length);
   assert.deepEqual(
     d.receipts.map(r => r.tests),
-    [1, 2, 2, 2, 2, 4, 4, 8]
+    [1, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 12]
   );
   assert.deepEqual(
     d.receipts.map(r => r.dependencies),
@@ -636,7 +639,7 @@ test('four independent workers feed asymmetric joins and a single checked produc
   );
   const runs = f.app.store.where('runs', 'projectId', projectId).filter(r => r.type === 'execute');
   assert.equal(runs.length, titles.length);
-  const wave = runs.slice(1, 5);
+  const wave = runs.slice(1, 9);
   assert.ok(wave.every(a => wave.every(b => a.startedAt < b.endedAt)));
   assert.ok(wave.reduce((sum, r) => sum + r.tokenAllowance, 0) <= 30000000 - 450);
   assert.equal((await exec(process.execPath, ['main.js'], { cwd: d.path })).stdout, '2\n');
@@ -685,4 +688,61 @@ test('Stop cancels both active tickets and prevents the integration run', async 
   assert.ok(signals.every(s => s.aborted));
   assert.equal(f.status(projectId).delivery, null);
   assert.deepEqual(f.calls, ['scope', 'execute', 'execute']);
+});
+
+test('integration inherits disjoint edits and automatically repairs marker residue before any product command runs', async t => {
+  const appSource = (left, right) =>
+    `exports.left = ${left};\nexports.sum = () => exports.left + exports.right;\nexports.right = ${right};\n`;
+  const regression = (name, expression) =>
+    `require('node:test')('${name}',()=>require('node:assert').equal(require('./app').${expression},2));`;
+  const seen = [];
+  const f = await fixture(t, {
+    titles: ['Foundation', 'Left', 'Right', 'Join'],
+    dependencies: [[], [1], [1], [2, 3]],
+    files: async (ticket, dir, checks) => {
+      if (ticket.title === 'Foundation')
+        return { ...unitFiles('base', 2), 'app.js': appSource(0, 0), 'policy.txt': 'base policy\n' };
+      if (ticket.title === 'Left' || ticket.title === 'Right') {
+        const left = ticket.title === 'Left',
+          key = ticket.title.toLowerCase();
+        return {
+          'app.js': left ? appSource(2, 0) : appSource(0, 2),
+          'policy.txt': key + ' policy\n',
+          [key + '.test.js']: regression(key, key)
+        };
+      }
+      assert.equal(await readFile(join(dir, 'app.js'), 'utf8'), appSource(2, 2));
+      assert.deepEqual(ticket.workCopy.conflictPaths, ['policy.txt']);
+      const disputed = await readFile(join(dir, 'policy.txt'), 'utf8');
+      assert.match(disputed, /PEYTON_CONFLICT/);
+      assert.match(disputed, /left policy/);
+      assert.match(disputed, /right policy/);
+      seen.push(checks);
+      // The first attempt leaves the disputed text untouched. No test
+      // reads it, so only the host's marker check can trigger this repair.
+      if (seen.length === 1)
+        return {
+          'README.md': 'Run node example.js',
+          'example.js': "console.log(require('./app').sum()/2);",
+          'example.test.js': regression('combined', 'sum()/2')
+        };
+      return { 'policy.txt': 'left and right policy\n' };
+    }
+  });
+  const { projectId } = await f.post();
+  const delivery = await f.settled(projectId);
+  assert.deepEqual(seen, [3, 3], 'the marked attempt must not execute a product command');
+  assert.deepEqual(
+    delivery.receipts.map(r => r.tests),
+    [1, 2, 2, 4]
+  );
+  const final = delivery.receipts.at(-1);
+  const runs = f.app.store.where('runs', 'ticketId', final.ticketId);
+  assert.deepEqual(
+    runs.filter(r => r.type === 'verification').map(r => r.report?.passed),
+    [false, true]
+  );
+  assert.equal(runs.filter(r => r.type === 'review').length, 1);
+  assert.equal(await readFile(join(delivery.path, 'policy.txt'), 'utf8'), 'left and right policy\n');
+  assert.equal((await exec(process.execPath, ['example.js'], { cwd: delivery.path })).stdout, '2\n');
 });

@@ -1,0 +1,9 @@
+{
+  "title": "Keep the recovery action visible beside an unfinished form",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix panel in src/panel.js for a reading queue. A book with hidden=true is filtered out unless showAll is true. Return {visible, draft, notice} with the visible IDs in input order, the original draft value (null means closed, even an empty string means open) and one notice. If any books are visible, notice is null. When all books are hidden, notice must be 'Show hidden books' even while writing a draft. With no books at all, show 'Add a book' only when the editor is closed. Do not mutate input or change existing tests.",
+  "acceptance": "Hiding the last visible book preserves a draft and access to recovery.\nThe first-use prompt stays hidden during entry.\nShowing hidden books clears recovery.",
+  "sources": ["src/panel.js", "test/panel.test.js"],
+  "unchanged": ["test/panel.test.js"]
+}

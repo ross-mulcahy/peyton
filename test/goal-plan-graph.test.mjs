@@ -39,7 +39,7 @@ test('goal scope exposes nullable one-based dependencies and prioritises indepen
   const text = buildPrompt({ type: 'scope', project, brief: project.brief });
   assert.ok(text.includes(JSON.stringify(schema)));
   assert.match(text, /dependsOn=\[\]/);
-  assert.match(text, /3–4 independent/);
+  assert.match(text, /up to eight independent/);
   assert.match(text, /separate files/);
 });
 

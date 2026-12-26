@@ -153,3 +153,200 @@ test('a failed SQL call never returns credentials or silently falls back to loca
   for (const req of [request(), request(write())])
     assert.deepEqual(await read(await api(req), 503), { error: 'Storage unavailable' });
 });
+
+const ownerDigest = async (value = token) => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Buffer.from(digest).toString('hex');
+};
+const previous = revision => request(undefined, { path: '/api/state?revision=' + revision });
+const probe = { path: '/api/probe' };
+
+test('only the provisioned owner can touch persistent storage, including historical reads and probes', async t => {
+  const db = database(t);
+  const digest = await ownerDigest();
+  const api = cloudHandler(db, 'v1', digest);
+  assert.deepEqual(await read(await api(new Request(origin + '/api/health'))), { release: 'v1' });
+  for (const key of ['', digest, 'e'.repeat(64)]) {
+    await read(await api(request(undefined, { key })), 401);
+    await read(await api(request('{', { key })), 401);
+    await read(await api(request(write(), { key })), 401);
+    await read(await api(request(undefined, { key, path: '/api/state?revision=1' })), 401);
+    await read(await api(request(undefined, { key, ...probe })), 401);
+  }
+  await read(await api(request(write(), probe)), 405);
+  await read(await api(request(undefined, { ...probe, headers: { Origin: 'https://other.example' } })), 403);
+  await read(await cloudHandler(db, 'v1', '')(request(write())), 401);
+  assert.deepEqual(db.log, []);
+  for (const local of [cloudHandler(null, 'v1', digest), cloudHandler(db, 'v1')]) {
+    await read(await local(request(undefined, probe)), 404);
+    assert.deepEqual(await read(await local(request(write(), { key: 'b'.repeat(64) }))), write(1));
+  }
+});
+
+test('owner data survives restarts and demo expiry with atomic concurrent revisions and bounded recovery', async t => {
+  const db = database(t);
+  const digest = await ownerDigest();
+  const api = cloudHandler(db, 'v1', digest);
+  const peer = cloudHandler(db, 'v2', digest);
+  const versions = [{ revision: 0, data: null }];
+  assert.deepEqual(await read(await api(request())), versions[0]);
+  await read(await api(request(write(1))), 409);
+  for (let revision = 0; revision < 6; revision++) {
+    const responses = await Promise.all([
+      api(request(write(revision, 'A' + revision))),
+      peer(request(write(revision, 'B' + revision)))
+    ]);
+    assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+    const winner = await read(responses.find(r => r.ok));
+    versions.push(winner);
+    assert.equal(winner.revision, revision + 1);
+    await read(await peer(request(write(revision, 'loser'))), 409);
+    assert.deepEqual(await read(await api(request())), winner);
+    for (let i = 1; i < versions.length; i++) {
+      if (i <= revision - 3) await read(await peer(previous(i)), 404);
+      else assert.deepEqual(await read(await peer(previous(i))), versions[i]);
+    }
+  }
+  const future = Date.now() + 365 * 86400000;
+  t.mock.method(Date, 'now', () => future);
+  const restarted = cloudHandler(db, 'v3', digest);
+  await read(await cloudHandler(db, 'demo')(request(write())));
+  assert.deepEqual(await read(await restarted(request())), versions[6]);
+  const recovered = await read(await restarted(previous(3)));
+  await read(await restarted(request(recovered)), 409);
+  const restored = { revision: 6, data: recovered.data };
+  assert.deepEqual(await read(await restarted(request(restored))), { ...restored, revision: 7 });
+  assert.deepEqual(await read(await api(previous(6))), versions[6]);
+  await read(await api(previous(3)), 404);
+  await read(await api(previous(8)), 404);
+  for (const n of ['', '-1', '0', '01', '1&revision=2', '1.2', '9007199254740992'])
+    await read(await api(previous(n)), 400);
+  await read(await api(request(write(7), { path: '/api/state?revision=6' })), 400);
+  assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM wp_peyton_owner').get().n, 1);
+  assert.equal(db.db.prepare('SELECT workspace FROM wp_peyton_owner').get().workspace, digest);
+  assert.ok(!JSON.stringify(db.log).includes(token));
+});
+
+test('owner probes write and read a single isolated slot and fail closed on a different owner or failed readback', async t => {
+  const db = database(t);
+  const api = cloudHandler(db, 'v1', await ownerDigest());
+  const check = () => api(request(undefined, probe));
+  assert.deepEqual(await read(await check()), { release: 'v1', ok: true });
+  assert.deepEqual(await read(await api(request())), { revision: 0, data: null });
+  const bytes = 24576 - Buffer.byteLength(JSON.stringify(write(0, '')));
+  for (let revision = 0; revision < 4; revision++) {
+    const value = 'x'.repeat(bytes);
+    assert.deepEqual(await read(await api(request(write(revision, value)))), write(revision + 1, value));
+  }
+  const snapshot = () => db.db.prepare('SELECT * FROM wp_peyton_owner').get();
+  const before = snapshot();
+  const first = db.db.prepare('SELECT write_tag FROM wp_peyton_probe').get().write_tag;
+  assert.deepEqual(await read(await check()), { release: 'v1', ok: true });
+  assert.notEqual(db.db.prepare('SELECT write_tag FROM wp_peyton_probe').get().write_tag, first);
+  assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM wp_peyton_probe').get().n, 1);
+  assert.ok(db.log.every(([sql, args]) => Buffer.byteLength(sql + JSON.stringify(args)) < 65536));
+  const options = { key: 'c'.repeat(64) };
+  const misconfigured = cloudHandler(db, 'v2', await ownerDigest(options.key));
+  await read(await misconfigured(request(undefined, options)), 503);
+  await read(await misconfigured(request(write(4), options)), 503);
+  await read(await misconfigured(request(undefined, { ...options, ...probe })), 503);
+  db.db.exec('CREATE TRIGGER skip_probe BEFORE UPDATE ON wp_peyton_probe BEGIN SELECT RAISE(IGNORE); END');
+  assert.deepEqual(await read(await check(), 503), { error: 'Storage unavailable' });
+  assert.deepEqual(snapshot(), before);
+});
+
+const login = { path: '/api/session', method: 'POST' };
+const unlock = (code, from = origin) =>
+  request(
+    { code },
+    {
+      path: '/api/unlock',
+      method: 'POST',
+      key: '',
+      headers: from ? { Origin: from } : {}
+    }
+  );
+const browser = (cookie, body, from = origin) =>
+  request(body, {
+    key: 'f'.repeat(64),
+    headers: { Cookie: cookie, ...(from ? { Origin: from } : {}) }
+  });
+const redeem = async (api, code) => {
+  const response = await api(unlock(code));
+  assert.deepEqual(await read(response), { ok: true });
+  const cookie = response.headers.get('set-cookie');
+  assert.match(cookie, /^__Host-peyton=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=2592000$/);
+  return cookie.split(';')[0];
+};
+
+test('a sign-in code can be redeemed exactly once and only from this origin, without exposing long-term access', async t => {
+  const db = database(t);
+  const digest = await ownerDigest();
+  const api = cloudHandler(db, 'v1', digest);
+  const peer = cloudHandler(db, 'v2', digest);
+  await read(await api(request(undefined, { ...login, key: digest })), 401);
+  assert.deepEqual(db.log, []);
+  for (const demo of [cloudHandler(db, 'v1'), cloudHandler(null, 'v1', digest)]) {
+    await read(await demo(request(undefined, login)), 404);
+    await read(await demo(unlock(token)), 404);
+  }
+  const { code } = await read(await api(request(undefined, login)));
+  assert.match(code, /^[a-f0-9]{64}$/);
+  assert.notEqual(code, token);
+  await read(await api(unlock(code, null)), 403);
+  await read(await api(unlock(code, origin + '.other')), 403);
+  await read(await api(unlock('no')), 400);
+  await read(await api(unlock(token)), 401);
+  await read(await api(browser('__Host-peyton=' + code)), 401);
+  const responses = await Promise.all([api(unlock(code)), peer(unlock(code))]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 401]);
+  assert.equal(responses.find(r => !r.ok).headers.has('set-cookie'), false);
+  const cookie = responses
+    .find(r => r.ok)
+    .headers.get('set-cookie')
+    .split(';')[0];
+  const session = cookie.split('=')[1];
+  await read(await api(unlock(code)), 401);
+  await read(await api(request(undefined, { ...login, key: session, headers: { Cookie: cookie } })), 401);
+  await read(await api(request(undefined, { ...probe, key: session, headers: { Cookie: cookie } })), 401);
+  await read(await api(browser(cookie, write(), null)), 403);
+  await read(await api(browser(cookie, write(), origin + '.other')), 403);
+  await read(await api(browser(cookie + '; ' + cookie)), 401);
+  assert.deepEqual(await read(await peer(browser('other=x; ' + cookie, write()))), write(1));
+  assert.deepEqual(await read(await api(browser(cookie, undefined, null))), write(1));
+  assert.deepEqual(await read(await api(request())), write(1));
+  const otherOwner = cloudHandler(db, 'v3', await ownerDigest('b'.repeat(64)));
+  await read(await otherOwner(browser(cookie)), 401);
+  for (const secret of [token, code, session]) assert.ok(!JSON.stringify(db.log).includes(secret));
+});
+
+test('one-minute sign-ins and 30-day sessions expire without losing owner data or exceeding 16 slots', async t => {
+  const db = database(t);
+  const api = cloudHandler(db, 'v1', await ownerDigest());
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const issue = async () => (await read(await api(request(undefined, login)))).code;
+  const expired = await issue();
+  now += 60000;
+  await read(await api(unlock(expired)), 401);
+  const cookies = [];
+  for (let i = 0; i < 16; i++) {
+    cookies.push(await redeem(api, await issue()));
+    now += 1000;
+  }
+  const codes = [];
+  for (let i = 0; i < 16; i++) codes.push(await issue());
+  await read(await api(request(undefined, login)), 429);
+  for (const cookie of cookies) await read(await api(browser(cookie)));
+  const current = await redeem(api, codes[0]);
+  await read(await api(browser(cookies[0])), 401);
+  await read(await api(browser(cookies[1])));
+  assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM wp_peyton_sessions').get().n, 16);
+  await read(await api(browser(current, write())));
+  now += 30 * 86400000 - 1;
+  await read(await api(browser(current)));
+  now++;
+  await read(await api(browser(current)), 401);
+  const renewed = await redeem(api, await issue());
+  assert.deepEqual(await read(await api(browser(renewed))), write(1));
+});

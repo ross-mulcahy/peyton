@@ -1,0 +1,9 @@
+{
+  "title": "Keep a pending label edit attached to its error message",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix createEditor in src/editor.js. open(label) starts a new label draft and clears any error. submit(write) must immediately lock the draft, clear any error, await write(label) and return true on success. A synchronous exception or rejected promise from write must keep the original label, display the Error message, and return false. While waiting, reject open and duplicate submit by returning false without changing the draft or invoking the second writer. Restore editing on both outcomes. Keep editors independent, the read() shape and existing tests unchanged.",
+  "acceptance": "Pending navigation cannot replace the original draft.\nFailed saves stay visible and can be retried.\nDuplicate saves are ignored.",
+  "sources": ["src/editor.js", "test/editor.test.js"],
+  "unchanged": ["test/editor.test.js"]
+}
