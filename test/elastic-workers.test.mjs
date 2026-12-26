@@ -7,6 +7,7 @@ import { realpath, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:https';
+import { clusterRead } from '../lib/observations.mjs';
 import { powerConfig, powerController, powerServer, proxmoxApi } from '../lib/proxmox-workers.mjs';
 import { leaseWorker } from '../lib/proxmox-lease.mjs';
 import { createGoalWorkerPool, releaseHash } from '../lib/goal-worker.mjs';
@@ -177,7 +178,7 @@ test('failed tasks and ambiguous replies give no authority over a running guest'
   }
 });
 
-test('pinned HTTPS API and local socket issue a lease, require a trusted certificate and reject redirects', async t => {
+test('pinned HTTPS API and local socket clone and lease a worker, require a trusted certificate and reject redirects', async t => {
   const root = await scratch(t);
   const key = join(root, 'key'),
     cert = join(root, 'crt'),
@@ -191,11 +192,30 @@ test('pinned HTTPS API and local socket issue a lease, require a trusted certifi
     ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-config', cfg, '-keyout', key, '-out', cert],
     { stdio: 'ignore' }
   );
-  const f = cluster(),
+  const f = provisionFixture(),
     pem = await readFile(cert),
     token = 'synthetic@pve!pool=' + randomUUID();
   const https = createServer({ key: await readFile(key), cert: pem }, async (req, res) => {
     assert.equal(req.headers.authorization, 'PVEAPIToken=' + token);
+    if (req.url === '/api2/json/cluster/resources') {
+      assert.equal(req.method, 'GET');
+      return res.end(
+        JSON.stringify({
+          data: [
+            {
+              type: 'lxc',
+              node: 'n1',
+              vmid: 224,
+              name: 'demo',
+              status: 'running',
+              mem: 20,
+              maxmem: 80,
+              tags: 'private'
+            }
+          ]
+        })
+      );
+    }
     if (req.url.endsWith('/redirect')) return res.writeHead(302, { Location: '/api2/json/other' }).end();
     let payload = '';
     for await (const chunk of req) payload += chunk;
@@ -206,10 +226,14 @@ test('pinned HTTPS API and local socket issue a lease, require a trusted certifi
   await once(https, 'listening');
   t.after(() => https.close());
   const origin = 'https://127.0.0.1:' + https.address().port;
+  await assert.rejects(clusterRead(origin, 'bad', token));
+  assert.deepEqual(await clusterRead(origin, pem, token), [
+    { id: 'lxc-224', kind: 'lxc', name: 'demo', node: 'n1', status: 'running', cpu: null, memory: 25, disk: null }
+  ]);
   const api = proxmoxApi(origin, pem, token);
   await assert.rejects(proxmoxApi(origin, 'bad', token)('/redirect'));
   await assert.rejects(api('/redirect'));
-  const c = powerController({ ...config, origin }, api, ':memory:', f);
+  const c = powerController({ ...cloneConfig, origin }, api, ':memory:', f);
   const server = powerServer(c),
     path = join(root, 's');
   server.listen(path);
@@ -223,6 +247,7 @@ test('pinned HTTPS API and local socket issue a lease, require a trusted certifi
   assert.equal(await leaseWorker(worker.name, signal, path + '-missing'), null);
   const slot = await leaseWorker(worker.name, signal, path);
   assert.equal(slot.cold, true);
+  assert.equal(f.state.submissions.length, 1);
   assert.equal(await leaseWorker(worker.name, signal, path), null);
   const released = new Promise(resolve =>
     server.getConnections(function again(err, n) {
@@ -277,4 +302,225 @@ test('power reservation follows eligibility and scanning, packs warm slots, and 
     /invalid response/
   );
   assert.deepEqual(calls, ['inspect', 'first', true, 'inspect', 'first', false]);
+});
+
+const template = { id: 900, name: 'base-worker', uuid: randomUUID(), storage: 'local-lvm', digest: 'a'.repeat(40) };
+const automatic = { node: worker.node, id: worker.id, name: worker.name, template };
+const cloneConfig = { ...config, workers: [automatic] };
+
+function provisionFixture() {
+  const f = cluster();
+  const base = { name: template.name, template: 1, digest: template.digest, smbios1: 'uuid=' + template.uuid };
+  const source = '/nodes/pve/qemu/900';
+  const task = 'UPID:pve:0001:AA:BB:qmclone:900:synthetic@pve:';
+  const state = {
+    template: base,
+    pending: base,
+    available: '211',
+    submissions: [],
+    polls: 0,
+    task,
+    result: { status: 'stopped', exitstatus: 'OK' },
+    adjust: () => {}
+  };
+  return {
+    ...f,
+    state,
+    status: f.state,
+    async api(path, body) {
+      if (path === source + '/config?current=1') return state.template;
+      if (path === source + '/config') return state.pending;
+      if (path === '/cluster/nextid?vmid=211') return state.available;
+      if (path === source + '/clone') {
+        const params = Object.fromEntries(new URLSearchParams(body));
+        state.submissions.push(params);
+        state.available = null;
+        f.machine.description = params.description + '\n';
+        state.adjust(f);
+        if (!state.task) throw Error('Connection interrupted after submit');
+        return state.task;
+      }
+      if (path.includes('qmclone')) {
+        assert.equal(path, '/nodes/pve/tasks/' + encodeURIComponent(task) + '/status');
+        state.polls++;
+        return state.result;
+      }
+      return f.api(path, body);
+    }
+  };
+}
+
+test('template workers require a bounded, unambiguous source and destination', () => {
+  const second = { ...automatic, id: 212, name: 'build-b' };
+  assert.deepEqual(powerConfig({ ...cloneConfig, workers: [automatic, second] }).workers, [automatic, second]);
+  for (const value of [
+    null,
+    {},
+    ...[
+      { id: 211 },
+      { name: 'build-a' },
+      { name: 'bad/' },
+      { id: '900' },
+      { uuid: '' },
+      { digest: 'invalid' },
+      { storage: '/some/path' },
+      { target: 'other-node' }
+    ].map(t => ({ ...template, ...t }))
+  ])
+    assert.throws(() => powerConfig({ ...config, workers: [{ ...automatic, template: value }] }));
+  for (const item of [
+    { ...second, id: 900, uuid: randomUUID(), template: undefined },
+    { ...second, uuid: randomUUID() },
+    { ...second, uuid: template.uuid, template: undefined }
+  ])
+    assert.throws(() => powerConfig({ ...config, workers: [automatic, item] }));
+});
+
+test('broker full-clones once for concurrent demand, pins generated UUID, and resumes after restart', async t => {
+  const f = provisionFixture(),
+    file = join(await scratch(t), 'db');
+  const open = () => powerController(cloneConfig, f.api, file, f);
+  let c = open();
+  await c.sweep();
+  assert.equal(f.state.submissions.length, 0);
+  const a = c.reserve(worker.name);
+  assert.equal(await c.reserve(worker.name), undefined);
+  const first = await a;
+  first.release(true);
+  assert.equal(first.cold, true);
+  const marker = f.state.submissions[0].description;
+  assert.match(marker, /^Peyton worker [a-f0-9-]{36}$/);
+  assert.deepEqual(f.state.submissions, [
+    { newid: '211', full: '1', storage: 'local-lvm', name: 'build-a', description: marker }
+  ]);
+  assert.equal(f.state.polls, 1);
+  c.close();
+  c = open();
+  f.advance(3);
+  await c.sweep();
+  assert.equal(f.state.submissions.length, 1);
+  assert.deepEqual(f.calls, [
+    ['start', ''],
+    ['shutdown', 'forceStop=0&timeout=60']
+  ]);
+  (await c.reserve(worker.name)).release(true);
+  assert.equal(f.state.polls, 1);
+  assert.equal(f.calls.length, 3);
+  f.machine.smbios1 = 'uuid=' + randomUUID();
+  await assert.rejects(c.reserve(worker.name));
+  f.advance(3);
+  await assert.rejects(c.sweep());
+  assert.equal(f.calls.length, 3);
+  c.close();
+});
+
+test('persistent reservation resumes a slow clone task without repeating the request', async t => {
+  const f = provisionFixture(),
+    file = join(await scratch(t), 'db');
+  const open = () => powerController(cloneConfig, f.api, file, { now: f.now, pause: async () => {} });
+  let c = open();
+  const finished = f.state.result;
+  f.state.result = { status: 'running' };
+  await assert.rejects(c.reserve(worker.name));
+  assert.equal(f.state.polls, 45);
+  assert.deepEqual(f.calls, []);
+  c.close();
+  c = open();
+  f.state.result = finished;
+  (await c.reserve(worker.name)).release(true);
+  assert.equal(f.state.submissions.length, 1);
+  assert.deepEqual(f.calls, [['start', '']]);
+  c.close();
+});
+
+test('refuse unsuitable templates, occupied IDs, and cancelled demand before submission', async () => {
+  for (const mode of [
+    'missing',
+    'lock',
+    'startup',
+    'hook',
+    'ordinary',
+    'pending',
+    'uuid',
+    'changed',
+    'taken',
+    'cancelled'
+  ]) {
+    const f = provisionFixture(),
+      c = powerController(cloneConfig, f.api, ':memory:', f);
+    if (mode === 'missing') f.state.template = null;
+    if (mode === 'lock') f.state.template.lock = 'backup';
+    if (mode === 'startup') f.state.template.onboot = 1;
+    if (mode === 'hook') f.state.template.hookscript = 'script';
+    if (mode === 'ordinary') f.state.template.template = 0;
+    if (mode === 'pending') f.state.pending = { ...f.state.pending, name: 'different' };
+    if (mode === 'uuid') f.state.template.smbios1 = 'uuid=' + randomUUID();
+    if (mode === 'changed') f.state.template.digest = 'b'.repeat(40);
+    if (mode === 'taken') f.state.available = 212;
+    await assert.rejects(c.reserve(worker.name, () => mode !== 'cancelled'));
+    assert.deepEqual(f.state.submissions, [], mode);
+    assert.deepEqual(f.calls, [], mode);
+    c.close();
+  }
+});
+
+test('no boot, resubmission or adoption after ambiguous response, failed task or identity conflict', async t => {
+  const root = await scratch(t);
+  for (const mode of [
+    'lost',
+    'wrong task',
+    'destination task',
+    'failed',
+    'cloned uuid',
+    'marker',
+    'locked',
+    'onboot',
+    'running',
+    'template drift'
+  ]) {
+    const f = provisionFixture(),
+      open = () => powerController(cloneConfig, f.api, join(root, mode), f);
+    if (mode === 'lost') f.state.task = null;
+    if (mode === 'wrong task') f.state.task = f.state.task.replace('qmclone', 'qmstart');
+    if (mode === 'destination task') f.state.task = f.state.task.replace(':900:', ':211:');
+    if (mode === 'failed') f.state.result.exitstatus = 'error';
+    f.state.adjust = ({ machine, state }) => {
+      if (mode === 'cloned uuid') machine.smbios1 = f.state.template.smbios1;
+      if (mode === 'marker') machine.description = 'other';
+      if (mode === 'locked') machine.lock = 'clone';
+      if (mode === 'onboot') machine.onboot = 1;
+      if (mode === 'running') state.status = 'running';
+      if (mode === 'template drift') f.state.template.digest = 'b'.repeat(40);
+    };
+    for (let i = 0; i < 2; i++) {
+      const c = open();
+      await assert.rejects(c.reserve(worker.name));
+      c.close();
+    }
+    assert.equal(f.state.submissions.length, 1, mode);
+    assert.deepEqual(f.calls, [], mode);
+  }
+});
+
+test('pending clone pins policy and never boots on late completion after demand disappeared', async t => {
+  const file = join(await scratch(t), 'db'),
+    f = provisionFixture();
+  let active = true;
+  f.state.adjust = () => {
+    active = false;
+  };
+  let c = powerController(cloneConfig, f.api, file, f);
+  await assert.rejects(c.reserve(worker.name, () => active));
+  c.close();
+  c = powerController(
+    { ...config, workers: [{ ...automatic, template: { ...template, storage: 'elsewhere' } }] },
+    f.api,
+    file,
+    f
+  );
+  f.state.available = 211;
+  await assert.rejects(c.reserve(worker.name));
+  assert.equal(f.state.submissions.length, 1);
+  assert.deepEqual(f.calls, []);
+  c.close();
 });

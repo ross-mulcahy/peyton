@@ -110,3 +110,29 @@ app serve /var/lib/peyton-sites/feedback 4322
 Deploy only reviewed static files. The CLI captures up to 1,000 files and 8 MiB from the web root, rejects links and unsupported files, scans the captured bytes and requires a nonempty index.html. A direct deploy has no Peyton test receipt. Bound sites refuse direct uploads. Each deployment stores its own immutable assets and keeps the previous release.
 
 Apps must explicitly use the hosted API for shared storage. Deploying a local-only app leaves its existing storage choices intact. The browser contract matches the protected hosted app API, including `/api/access`, `/api/state` and `/api/records`. Read the actual capacity from `GET /api/records`, paginate until `next` is null, and treat HTTP 409 as a stale edit. An existing cloud site's database and members do not transfer automatically.
+
+## Optional monitoring
+
+A dedicated private dashboard can read `GET /api/observations`. Monitoring is off by default. Local previews and unconfigured sites return `{"enabled":false}`. On a configured site **every signed-in member**, including viewers, and scripts served by that site can read the feed. Keep this site private, review its code and disable monitoring before reassigning its hostname or directory. Use a separate audit-only token scoped to the intended resources. Never reuse the worker broker token.
+
+For a site at `/var/lib/peyton-sites/deck`, run these commands as root on the coordinator. Substitute the exact site directory name (1–21 lowercase letters, digits or hyphens starting with a letter), HTTPS origin and local site port. Each service entry names a local Peyton health endpoint. Only loopback is contacted for these probes. Use an empty service list for host metrics alone.
+
+```sh
+install -d -m 700 /etc/peyton-observe-deck
+(umask 077
+cat >/etc/peyton-observe-deck/config.json <<'JSON'
+{
+  "origin": "https://deck.example.test",
+  "services": [{ "name": "Deck", "host": "deck.example.test", "port": 4326 }]
+}
+JSON
+)
+bash /opt/peyton/current/scripts/proxmox/observe.sh deck
+systemctl status peyton-observe-deck.timer
+```
+
+For Proxmox inventory add a top-level `"cluster": "https://pve.example.test:8006"` to the configuration. Put the matching private CA certificate in `ca.pem` and the read-only credential in `token` in the same directory. Use the single-line format `USER@REALM!TOKEN_ID=TOKEN_SECRET` in a private editor. All three files must be root-owned with mode 600. Stop the timer, wait for the service to become inactive and rerun the installer after changes. A separate service account reads the configured credentials through systemd. The browser never supplies a URL or receives the credential.
+
+The timer samples roughly every 45 seconds. The feed includes UTC `asOf`, host CPU, memory and filesystem percentages, local service latency and release hashes, and active and previous site hashes. A configured cluster adds selected fields from [Proxmox cluster resources](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Cluster.pm) for visible nodes, QEMU guests, containers and storage. Guest IDs use `qemu-101` or `lxc-102`. Null readings indicate missing metrics. VM disk allocation cannot establish filesystem usage. An unavailable cluster or service is flagged separately. Treat samples older than three minutes as stale. No backup status is inferred.
+
+To disable, run `systemctl disable --now peyton-observe-deck.timer`, wait for the one-shot service to finish, then run `systemctl clean --what=runtime peyton-observe-deck.service` to remove its last snapshot. Revoke any unneeded token.

@@ -3,6 +3,7 @@ import os from 'node:os';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
+import { goalRoadmap } from '../lib/goal-roadmap.mjs';
 import { createStore } from '../lib/store.mjs';
 import { createQueue, queueBlockers } from '../lib/queue.mjs';
 import { checkGoalPlan, goalDependencies, goalDraft } from '../lib/goal-plan.mjs';
@@ -80,6 +81,32 @@ const tickets = drafts.map((d, i) => ({
   questions: [],
   phases: [{ name: 'Build', id: 'phase', status: 'pending' }]
 }));
+
+test('a single worker starts on the longest ready chain of a saved goal', async t => {
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-goal-priority-');
+  const store = createStore(dir);
+  cleanup.defer(() => store.close());
+  store.put('projects', project);
+  store.put('local_settings', { ...mission, roadmap: goalRoadmap(tickets) });
+  store.put('runs', plan);
+  const started = [];
+  const queue = createQueue({
+    store,
+    canRun: () => !started.length,
+    notify: () => {},
+    quote: async () => assert.fail(),
+    startRun: async input => {
+      started.push(input.ticketId);
+      return { id: 'run-' + input.ticketId };
+    }
+  });
+  cleanup.defer(() => queue.close());
+  for (const ticket of tickets) {
+    store.put('tickets', ticket);
+    store.put('queue', { ...queue.enqueue({ ticketId: ticket.id }), missionId: 'm' });
+  }
+  await t.waitFor(() => assert.deepEqual(started, ['b']));
+});
 
 test('queue fills four isolated slots, including a replacement when a sibling settles during launch', async t => {
   const readings = machine(t);

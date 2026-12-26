@@ -24,6 +24,7 @@ async function fixture(t, options = {}) {
       : {
           commandImpl: async (argv, { root }) => {
             checks++;
+            if (options.checkResponses?.[checks - 1]) return options.checkResponses[checks - 1];
             if (options.failedCheck === checks)
               return { passed: false, exitCode: 1, log: 'Synthetic failure', error: 'Failed' };
             const { stdout, failed } = await exec(argv[0], argv.slice(1), {
@@ -90,6 +91,7 @@ async function fixture(t, options = {}) {
               .map((_, i) => ({ id: 'AC' + (i + 1), status: 'met', evidence: 'app.js:1, app.test.js:1' }))
           };
         assert.equal(run.type, 'execute');
+        options.onExecute?.(prompt);
         if (options.run) await options.run(signal);
         if (options.reconsider && calls.includes('review')) {
           assert.match(prompt, /reviewer cannot see your reply/);
@@ -199,10 +201,44 @@ test('one goal builds, checks, reviews and delivers cumulative work without acce
   const { projectId } = await f.post();
   const delivery = await f.settled(projectId);
   assert.equal(delivery.receipts.length, 2);
+  const saved = f.status(projectId);
+  const [first, last] = saved.ticketIds;
+  assert.deepEqual(saved.roadmap.milestones, [{ checkpoint: last, epics: [[first]] }]);
+  const mission = (await f.api('GET', '/api/state')).autopilot.find(item => item.projectId === projectId);
+  assert.deepEqual(mission.roadmap, saved.roadmap);
+  assert.deepEqual(mission.progress.milestones, [{ verified: 2, total: 2 }]);
+  assert.deepEqual(mission.progress.criticalPath, []);
   assert.deepEqual(f.calls, ['scope', 'execute', 'review', 'execute', 'review']);
   assert.equal((await exec(process.execPath, ['example.js'], { cwd: delivery.path })).stdout, '2\n');
   assert.equal(delivery.tests.count, 1);
   assert.deepEqual((await readdir(delivery.path)).sort(), ['README.md', 'app.js', 'app.test.js', 'example.js']);
+});
+test('a transient host spawn error retries one check on the same isolated copy without a second coding turn', async t => {
+  const f = await fixture(t, {
+    checkResponses: [{ passed: false, exitCode: null, log: '', error: 'spawn failed', spawnFailure: 'EAGAIN' }]
+  });
+  const { projectId } = await f.post();
+  const delivery = await f.settled(projectId);
+  const checks = f.app.store.get('runs', delivery.receipts[0].checksRunId).report.checks;
+  assert.equal(checks[0].launchRetry, 'EAGAIN');
+  assert.equal(checks[0].passed, true);
+  assert.deepEqual(f.calls, ['scope', 'execute', 'review', 'execute', 'review']);
+});
+test('the last repair receives a new diagnostic strategy on repeated goal failures within the usual budget', async t => {
+  const prompts = [];
+  const failure = { passed: false, exitCode: 1, log: 'AssertionError', error: 'Failed' };
+  const f = await fixture(t, {
+    failedCheck: 1,
+    checkResponses: [failure, failure],
+    onExecute: prompt => prompts.push(prompt)
+  });
+  const { projectId } = await f.post();
+  await f.settled(projectId);
+  assert.deepEqual(f.calls, ['scope', 'execute', 'execute', 'execute', 'review', 'execute', 'review']);
+  assert.doesNotMatch(prompts[0], /GOAL REPAIR/);
+  assert.match(prompts[1], /Isolate the first failed case/);
+  assert.match(prompts[2], /Test a different root cause/);
+  assert.doesNotMatch(prompts[3], /GOAL REPAIR/);
 });
 async function until(predicate, attempts = 500) {
   for (let i = 0; i < attempts; i++) {
@@ -813,10 +849,13 @@ test('a no-edit response to a goal rejection returns the exact tested change to 
 });
 
 test('repeated no-edit objections exhaust review attempts without delivering', async t => {
-  const f = await fixture(t, { titles: ['Function'], reconsider: 'always' });
+  const prompts = [];
+  const f = await fixture(t, { titles: ['Function'], reconsider: 'always', onExecute: prompt => prompts.push(prompt) });
   const { projectId } = await f.post();
   await until(() => f.status(projectId)?.status === 'stopped');
   assert.equal(f.calls.filter(c => c === 'review').length, 3);
+  assert.match(prompts[1], /Trace each blocking finding \(AC1\)/);
+  assert.match(prompts[2], /previous repair left the tested files unchanged/);
   assert.ok(!f.status(projectId).delivery);
   assert.ok(!f.app.store.where('tickets', 'projectId', projectId)[0].verified);
 });

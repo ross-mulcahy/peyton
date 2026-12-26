@@ -42,7 +42,7 @@ node -p "require('/opt/peyton/current/build-info.json').sourceSha256"
 
 ## Optional automatic worker power management
 
-A Debian coordinator can wake dedicated QEMU guests for eligible coding turns and request a graceful shutdown after an idle period. Configure one to sixteen workers in advance. The pool reuses recently active workers first. Parallel demand can bring up more guests. The configured VM list and the existing scheduler bound the pool. Peyton does not create, clone, migrate or delete VMs. It leaves guests it found running powered on.
+A Debian coordinator can wake dedicated QEMU guests for eligible coding turns and request a graceful shutdown after an idle period. Configure one to sixteen workers in advance. The pool reuses recently active workers first. Parallel demand can bring up more guests. The configured VM list and the existing scheduler bound the pool. By default Peyton uses existing VMs. For on-demand creation, use [template slots](#on-demand-template-slots) below. Peyton never migrates or deletes VMs and leaves guests it found running powered on.
 
 ### Configure once
 
@@ -66,6 +66,35 @@ A Debian coordinator can wake dedicated QEMU guests for eligible coding turns an
 
 4. Shut down the idle workers. Run `bash /opt/peyton/current/scripts/proxmox/elastic.sh` as root. The installer creates a separate systemd account and service. Only the broker loads the Proxmox token. Its local socket accepts requests for configured aliases from the coordinator group. Access to that account can trigger power use for these VMs. Check `systemctl status peyton-elastic`. Startup checks the configuration and socket. It makes no power requests until the first eligible turn.
 5. Put `PEYTON_GOAL_WORKERS=build-a,build-b` and `PEYTON_ELASTIC=1` on separate lines in `/etc/peyton.env`, matching the configured names. Restart `peyton.service` when idle. Submit a Personal goal and check the run log, the Proxmox task history and `journalctl -u peyton-elastic`. Ensure the first VM starts and gracefully shuts down after the idle period plus the 30-second polling interval.
+
+### On-demand template slots
+
+Use this option on a private Proxmox network when you want to reserve capacity in advance but allocate the disk and VM only on first demand. Each slot can create one full QEMU clone, on the same node as the template. The standard idle shutdown policy retains the disk for later turns. There is no automatic disposal or replacement. Creating a slot can consume a full guest's worth of storage even if login or the build later fails. Check capacity for the entire pool.
+
+1. Prepare a dedicated, stopped Debian worker template using the same release as the coordinator. Keep the template immutable, disable automatic startup and HA, and exclude hook scripts, passthrough devices, shared writable disks, project data and all secrets. Include only the restricted coordinator **public** key for worker access. Never capture a signed-in Codex home, SSH host private keys, SSH client secrets, a fixed IP shared by multiple guests or a live machine identity in the template.
+2. Arrange per-guest identity at first boot. Each guest needs a unique machine ID, fresh host keys and a private address resolvable through its SSH alias. For fully unattended use, supply your own authenticated first-boot enrollment for the individual guest, including SSH host trust (e.g. a private SSH host CA pin with a distinct principal per alias) and an authorized Codex login. The broker supplies no cloud-init secrets or login automation. Without enrollment, complete the sign-in and host-key verification steps above once per new guest via the private console. The coordinator can continue locally when the handshake fails. Never disable host key verification. A clone's Proxmox name alone does not configure guest DNS.
+3. Reserve an unused destination VMID in the cluster and an exclusive SSH alias. On the source node, inspect the template using `pvesh get /nodes/pve/qemu/900/config --current 1 --output-format json` with your own node and template ID. Check the VM name, template flag, SMBIOS UUID, configuration digest, network and disks against the trusted source. The digest covers configuration, not disk contents. Keep the template and its underlying storage under trusted administration and freeze modifications during provisioning.
+4. Grant the isolated broker account and its privilege-separated token the additional [QEMU clone permissions](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu.pm) scoped to the intended resources. These include `VM.Audit` and `VM.Clone` on the template, `VM.Allocate`, `VM.Audit` and `VM.PowerMgmt` on each reserved destination, `Datastore.AllocateSpace` on the required storage and `SDN.Use` on the associated network. Verify local permission requirements before enabling this mode. Allocation is more powerful than power management and can allow removal of a VM. Never grant that permission on a path covering unrelated machines.
+5. In `workers.json`, replace a fixed worker entry with an entry like the following. Substitute the verified values. The outer ID is the unused destination. The nested ID identifies the trusted source. Omit the outer `uuid` because Proxmox generates a new UUID. `storage` selects the destination datastore. Use the same broker installation and coordinator environment settings as above.
+
+```json
+{
+  "node": "pve",
+  "id": 211,
+  "name": "build-a",
+  "template": {
+    "id": 900,
+    "name": "worker-base",
+    "uuid": "46b4fd60-0abb-4ba4-aaac-57e877819985",
+    "digest": "0123456789abcdef0123456789abcdef01234567",
+    "storage": "local-lvm"
+  }
+}
+```
+
+The first eligible turn triggers template checks and [an explicit free-ID check](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Cluster.pm). Proxmox handles concurrent allocation at creation. The broker records its intent before submitting the clone request. It requires the source VM's successful `qmclone` task, a matching destination description marker and a stopped guest with a fresh UUID before normal power management begins. Preserve the marker and the broker database. Names, storage, template choice and VM IDs come only from the operator configuration.
+
+A slow clone may outlast the first ticket's wait. Later demand resumes the saved task, including after a broker restart. The worker must still pass the SSH and release checks. If a submission reply was lost, a task failed, the template changed or the marker or UUID no longer matches, the broker refuses to resubmit or adopt another VM. Inspect the Proxmox tasks, storage and guest through the management console. Retire that slot from the configuration and select a fresh VMID after resolving any partial allocation. Do not clear the lease database or reuse a reserved ID to retry. Once a clone is commissioned, upgrade it as an existing guest. Use a new slot when changing template policy.
 
 ### Recovery and maintenance
 

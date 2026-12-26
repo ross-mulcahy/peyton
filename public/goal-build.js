@@ -1,3 +1,4 @@
+import { goalRoadmapView } from './goal-roadmap.js';
 import { html } from './html.js';
 import { createGoalMembers, hostedHealth, sharingDetails } from './goal-members.js';
 
@@ -132,11 +133,14 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
   function view(progress, runs) {
     members.check();
     const builds = progress.filter(row => row.project.goalProject).toReversed();
+    const ticketById = new Map((state.data.tickets ?? []).map(ticket => [ticket.id, ticket]));
     const available = state.data.goalAvailable?.[state.workspace] !== false;
     return html`<section class="panel"><div class="toolbar"><h2>Build from a goal</h2><button class="button primary" type="button" data-action="goal-build" ${!available && 'disabled'}>Build from goal</button></div>
   <p>${available ? 'Describe the result. Peyton plans the tickets, builds and tests each change, then delivers a working copy for feedback.' : 'Goal builds need a subscription worker and independent review enabled in this Space.'}</p>
   ${builds.map(({ project, mission, total, verified, active }) => {
     const plan = runs.find(r => r.projectId === project.id && r.goal);
+    const roadmap = goalRoadmapView(mission, ticketById);
+    verified = mission?.progress?.counts?.verified ?? verified;
     const delivery = mission?.delivery;
     const checkedWeb =
       delivery && project.goalWeb && delivery.viewports?.includes('desktop') && delivery.viewports.includes('mobile');
@@ -181,20 +185,22 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
           : active?.phaseName || 'Working through the plan';
     return html`<article class="home-row"><div><p class="hint">${product && product + ' · '}${status}${total > 0 && html` · ${verified} of ${total} tickets verified`}</p><h3>${project.name}</h3>
    ${total > 0 && html`<progress aria-label="Tickets verified" max="${total}" value="${verified}"></progress>`}
+   ${roadmap?.summary}
    ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy.${checkedWeb && ' Desktop and mobile checks passed.'} ${preview ? 'Preview in Chrome for 10 minutes. Preview data is temporary.' : 'Start with README.md.'}</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? activity : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
    ${project.goalSelfHosted && html`<p class="hint">Self-hosted project <code>${project.id}</code>. Local previews are temporary. A configured server follows verified feedback builds automatically.</p>`}
    ${site && /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(site) && html`<p><a class="button primary" href="${site}" target="_blank" rel="noopener noreferrer">Open self-hosted app</a> ${site}</p>`}
    ${publication(project, mission)}
    ${online ? html`<p><a class="button" target="_blank" rel="noopener noreferrer" href="${deployment.url}">${hasApi ? 'Open local app' : 'Open app'}</a> ${deployment.url}</p><p class="hint">${state.data.linuxHost ? 'Forward this app’s port over SSH before opening it from another device.' : 'Available on this Mac while Peyton is open.'} ${hasApi ? 'Local API data is held in memory and resets when the app restarts.' : 'Data saved in your browser stays with this address.'}</p>` : deployment && deployment.status !== 'offline' && html`<p>${deployment.status === 'starting' ? 'Starting local app…' : deployment.reason || 'Local app unavailable. See README.md.'}</p>`}
-   <details><summary>Goal and progress</summary><p class="prewrap">${project.brief}</p><ol>${(
-     plan?.importedTicketIds ?? []
-   ).map(id => {
-     const t = state.data.tickets.find(t => t.id === id);
-     return (
-       t &&
-       html`<li>${t.title} · ${t.verified ? 'Verified' : t.status}${t.concurrent && ' · Independent ticket'}${t.dependencies?.length > 1 && ' · Integrates ' + t.dependencies.length + ' tickets'}</li>`
-     );
-   })}</ol></details></div>
+   <details><summary>Goal and progress</summary><p class="prewrap">${project.brief}</p>${
+     roadmap?.details ??
+     html`<ol>${(plan?.importedTicketIds ?? []).map(id => {
+       const t = ticketById.get(id);
+       return (
+         t &&
+         html`<li>${t.title} · ${t.verified ? 'Verified' : t.status}${t.concurrent && ' · Independent ticket'}${t.dependencies?.length > 1 && ' · Integrates ' + t.dependencies.length + ' tickets'}</li>`
+       );
+     })}</ol>`
+   }</details></div>
    <div class="actions">${checkedWeb && deployment?.status !== 'starting' && html`<button type="button" class="button" data-action="${online ? 'goal-offline' : 'goal-deploy'}" data-id="${project.id}">${online ? 'Stop local app' : 'Start local app'}</button>`}${preview && html`<button type="button" class="button" data-action="goal-preview" data-id="${project.id}">Preview app</button>`}${delivery && html`${!state.data.linuxHost && html`<button type="button" class="button" data-action="goal-reveal" data-id="${project.id}">Show in Finder</button>`}<button type="button" class="button primary" data-action="goal-build" data-id="${project.id}" ${!available && 'disabled'}>Give feedback</button>`}${(planning || building) && html`<button type="button" class="button" data-action="goal-stop" data-id="${project.id}">Stop</button>`}</div></article>`;
   })}</section>`;
   }
