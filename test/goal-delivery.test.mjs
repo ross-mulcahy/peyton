@@ -50,6 +50,7 @@ async function fixture(t, options = {}) {
               options.titles ?? (run.context.project.previousProjectId ? ['Update'] : ['Function', 'Example'])
             ).map((title, i) => ({
               title,
+              ...(options.dependencies ? { dependsOn: options.dependencies[i], parallel: null } : {}),
               ...(options.assigned?.[title] ? { concurrent: { paths: options.assigned[title] } } : {}),
               requirements: 'Implement ' + title,
               acceptance:
@@ -585,6 +586,60 @@ test('verified siblings overlap in private copies and join only after both revie
     .filter(r => r.type === 'execute' && [left.ticketId, right.ticketId].includes(r.ticketId));
   assert.ok(runs[0].startedAt < runs[1].endedAt && runs[1].startedAt < runs[0].endedAt);
   assert.ok(runs[0].tokenAllowance + runs[1].tokenAllowance <= 30000000 - 450);
+});
+
+test('four independent workers feed asymmetric joins and a single checked product', async t => {
+  const starts = new Map();
+  const titles = ['Base', 'Left', 'Right', 'North', 'South', 'East', 'West', 'Join'];
+  const dependencies = [[], [1], [1], [1], [1], [3, 4], [4, 5], [2, 6, 7]];
+  const f = await fixture(t, {
+    titles,
+    assigned,
+    dependencies,
+    files: async (ticket, dir) => {
+      const key = ticket.title;
+      assert.equal(starts.has(key), false);
+      starts.set(key, dir);
+      if (key === 'Base') return unitFiles('base', 2);
+      if (titles.slice(1, 5).includes(key)) {
+        await until(() => starts.size >= 5);
+        // The next ready node should start without waiting for the
+        // unrelated branches to finish or for a whole batch to settle.
+        if (key === 'Left' || key === 'South') await until(() => starts.has('East'));
+        return unitFiles(key.toLowerCase(), 2);
+      }
+      if (key === 'East' || key === 'West') {
+        const files = await readdir(dir);
+        assert.ok(files.includes('north.js') && files.includes('base.js'));
+        assert.ok(files.includes(key === 'East' ? 'right.js' : 'south.js'));
+        assert.ok(!files.includes('left.js'));
+        return unitFiles(key.toLowerCase(), 2);
+      }
+      return {
+        'README.md': 'Run node main.js',
+        'main.js':
+          "module.exports=require('./left')+require('./east')-require('./west'); if(require.main===module) console.log(module.exports);",
+        'main.test.js': "require('node:test')('result',()=>require('node:assert').equal(require('./main'),2));"
+      };
+    }
+  });
+  const { projectId } = await f.post();
+  const d = await f.settled(projectId);
+  assert.equal(new Set(starts.values()).size, titles.length);
+  assert.deepEqual(
+    d.receipts.map(r => r.tests),
+    [1, 2, 2, 2, 2, 4, 4, 8]
+  );
+  assert.deepEqual(
+    d.receipts.map(r => r.dependencies),
+    dependencies.map(ns => ns.map(n => d.receipts[n - 1].ticketId))
+  );
+  const runs = f.app.store.where('runs', 'projectId', projectId).filter(r => r.type === 'execute');
+  assert.equal(runs.length, titles.length);
+  const wave = runs.slice(1, 5);
+  assert.ok(wave.every(a => wave.every(b => a.startedAt < b.endedAt)));
+  assert.ok(wave.reduce((sum, r) => sum + r.tokenAllowance, 0) <= 30000000 - 450);
+  assert.equal((await exec(process.execPath, ['main.js'], { cwd: d.path })).stdout, '2\n');
 });
 
 test('a concurrent ticket cannot ship undeclared files or reduce combined coverage', async t => {
