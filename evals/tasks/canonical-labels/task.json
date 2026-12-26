@@ -1,0 +1,9 @@
+{
+  "title": "Prevent visually identical shelf labels after copy and paste",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix addLabel in src/labels.js. Compare the candidate and every existing label by trimming outer whitespace, normalizing to Unicode NFC, then applying locale-independent toLowerCase(). Reject blank or equivalent names with false and no mutation. Do not remove accents or apply compatibility normalization. On success append the trimmed input once without altering its spelling or code points, leave earlier entries unchanged and return true. Inputs are strings. Keep existing tests unchanged.",
+  "acceptance": "Composed and decomposed labels conflict in either order.\nAccents are significant.\nStorage preserves the entered spelling.",
+  "sources": ["src/labels.js", "test/labels.test.js"],
+  "unchanged": ["test/labels.test.js"]
+}

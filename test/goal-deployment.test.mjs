@@ -67,11 +67,13 @@ async function fixture(t) {
     });
     live.server.listen(0, '127.0.0.1');
     await once(live.server, 'listening');
+    return live;
   };
   return {
     get host() {
       return host;
     },
+    app,
     store,
     path,
     add,
@@ -213,4 +215,159 @@ test('Stop persists across host restart while preserving the original origin for
   assert.equal(f.host.status('p'), null);
   await assert.rejects(request(site.url), { code: 'ECONNREFUSED' });
   assert.deepEqual(await f.host.deploy('p', 'personal'), site);
+});
+
+test('public deployment needs a fresh verified opt-in, scans only the public assets and checks the live receipt', async t => {
+  const { publishCloud, cloudTarget } = await import('../lib/goal-cloud.mjs');
+  const { readFile, readdir } = await import('node:fs/promises');
+  const input = { product: 'cloud', cloudTeam: 'test-team' };
+  assert.equal(cloudTarget({ goal: 'publish me' }, 'personal', null), null);
+  assert.throws(() => cloudTarget(input, 'work', null));
+  assert.throws(() => cloudTarget(input, 'personal', {}));
+  for (const cloudTeam of ['--option', 'a.com', '', 42])
+    assert.throws(() => cloudTarget({ ...input, cloudTeam }, 'personal', null));
+  const { store, path, app, host, restart, boot } = await fixture(t);
+  await rename(join(path, 'web/sub/file 1.js'), join(path, 'web/sub/file1.js'));
+  const hash = treeFingerprint(await scanFolder(path, { goal: true }));
+  const project = { ...store.get('projects', 'p'), goalCloud: true, goalApi: true, cloudTeam: input.cloudTeam };
+  store.put('projects', project);
+  const old = app.autopilot.status('p');
+  const delivery = { ...old.delivery, hash, receipts: [{ ticketId: 'final', tree: hash }] };
+  const mission = { ...old, delivery, goalRunId: 'scope', cloud: { status: 'publishing' } };
+  store.put('local_settings', mission);
+  const signal = new AbortController().signal;
+  const url = 'https://example.space.fast/';
+  let attempts = 0,
+    probes = 0;
+  const publish = async (folder, team, signal, current) => {
+    attempts++;
+    assert.equal(team, input.cloudTeam);
+    assert.ok(current());
+    assert.deepEqual((await readdir(folder)).sort(), ['handler.js', 'sf.jsonc']);
+    const source = await readFile(join(folder, 'handler.js'), 'utf8');
+    assert.doesNotMatch(source, /outside.json|unsupported.py/);
+    const worker = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+    assert.equal(await (await worker.fetch(new Request(url), {})).text(), '<main>p</main>');
+    return {
+      space: { id: 's', liveUrl: url },
+      version: { id: 'v' },
+      activation: { outcome: 'activated' },
+      audience: { message: 'Public' },
+      access: { url: 'private' }
+    };
+  };
+  const probe = async (target, release, index) => {
+    assert.equal(target, url);
+    assert.equal(release, hash);
+    assert.equal(index.toString(), '<main>p</main>');
+    probes++;
+  };
+  const run = (send = publish) => publishCloud(app, project, delivery, signal, send, probe);
+  const result = await run();
+  assert.equal(result.status, 'live', result.reason);
+  assert.equal(result.hash, hash);
+  assert.equal(result.audience, 'Public');
+  assert.ok(!JSON.stringify(result).includes('private'));
+  const blocked = await run(async () => {
+    throw Error('private');
+  });
+  assert.equal(blocked.status, 'blocked');
+  assert.ok(!JSON.stringify(blocked).includes('private'));
+  assert.equal(
+    (
+      await run(async () => ({
+        space: { id: 's', liveUrl: url },
+        version: { id: 'v' },
+        activation: { outcome: 'unpromoted' }
+      }))
+    ).status,
+    'blocked'
+  );
+  assert.equal(probes, 1);
+  const site = await host.deploy('p', 'personal');
+  const headers = { 'X-Workspace': 'a'.repeat(64), 'Content-Type': 'application/json' };
+  const response = await fetch(site.url + 'api/state', {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ revision: 0, data: { ok: true } })
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await (await fetch(site.url + 'api/state', { headers })).json(), {
+    revision: 1,
+    data: { ok: true }
+  });
+  await restart();
+  assert.equal((await (await fetch(site.url + 'api/state', { headers })).json()).revision, 0);
+  await writeFile(join(path, 'web/index.html'), 'changed');
+  assert.equal((await run()).status, 'blocked');
+  assert.equal(attempts, 1);
+  const live = await boot();
+  assert.equal(live.store.get('local_settings', 'autopilot:p').cloud.status, 'blocked');
+});
+
+test('public probe requires exact release bytes, a matching worker, isolated persistence and stale-write refusal', async () => {
+  const { probeCloud } = await import('../lib/goal-cloud.mjs');
+  const { cloudHandler } = await import('../lib/goal-cloud-api.mjs');
+  const url = 'https://demo.space.fast/',
+    index = Buffer.from('demo'),
+    signal = new AbortController().signal;
+  const handler = cloudHandler(null, 'release');
+  const visited = [];
+  const request = async (target, options) => {
+    assert.equal(options.redirect, 'error');
+    assert.equal(target.origin, new URL(url).origin);
+    visited.push(target.pathname);
+    if (target.pathname === '/') return new Response(index);
+    return handler(new Request(target, options));
+  };
+  const probe = (send = request) => probeCloud(url, 'release', index, signal, send);
+  await probe();
+  assert.deepEqual(visited, ['/', '/api/health', '/api/state', '/api/state', '/api/state']);
+  await assert.rejects(probeCloud('https://demo.space.fast.example.net', 'release', index, signal, request), /address/);
+  await assert.rejects(probeCloud(url, 'stale', index, signal, request), /version/);
+  await assert.rejects(probeCloud(url, 'release', Buffer.from('different'), signal, request), /version/);
+  await assert.rejects(
+    probe(async (...args) => {
+      const response = await request(...args);
+      return response.status === 409 ? Response.json({ revision: 2 }) : response;
+    }),
+    /storage/
+  );
+});
+
+test('cloud staging rejects non-public and oversized assets before building a worker', async t => {
+  const { cloudBundle } = await import('../lib/goal-cloud.mjs');
+  for (const name of [
+    '/credentials.json',
+    '/a/../secret.js',
+    '/node_modules/a.js',
+    '/.env.json',
+    '/package.json',
+    '/app.test.js',
+    '/large.js'
+  ]) {
+    const { dir } = await temporaryWorkspace(t, 'peyton-assets-');
+    await assert.rejects(
+      cloudBundle(new Map([[name, { body: Buffer.alloc(name === '/large.js' ? 524289 : 1) }]]), 'f'.repeat(64), dir),
+      /asset/
+    );
+  }
+});
+
+test('public HTML accepts a single provider SDK at the opening head and no other transformations', async () => {
+  const { matchesPublicIndex } = await import('../lib/goal-cloud.mjs');
+  const tag = '<script defer src="/__spacefast/sdk.js?v=' + 'b'.repeat(64) + '" data-spacefast-sdk="v1"></script>';
+  const expected = Buffer.from('<html><head><title>Demo €</title></head></html>');
+  const render = insert => Buffer.from(expected.toString().replace('<head>', '<head>' + insert));
+  assert.equal(matchesPublicIndex(render(tag), expected), true);
+  for (const edited of [
+    render(tag + tag),
+    render(tag + ' '),
+    render(tag.replace('v1', 'v2')),
+    render(tag.replace('src="/', 'src="https://invalid.example/')),
+    render(tag.replace('defer', 'async')),
+    Buffer.concat([expected, Buffer.from(tag)]),
+    render(tag).subarray(0, -1)
+  ])
+    assert.equal(matchesPublicIndex(edited, expected), false);
 });
