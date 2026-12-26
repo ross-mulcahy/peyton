@@ -1,4 +1,5 @@
 import { goalRoadmapView } from './goal-roadmap.js';
+import { careOption, createGoalCare } from './goal-care.js';
 import { html } from './html.js';
 import { createGoalMembers, hostedHealth, sharingDetails } from './goal-members.js';
 
@@ -130,16 +131,18 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     if (liveRelease(project, mission)) return mission.cloud;
   }
   const members = createGoalMembers({ state, api, openDialog, modal, currentRelease });
+  const care = createGoalCare({ state, api, refresh, openDialog, modal, notify });
   function view(progress, runs) {
     members.check();
     const builds = progress.filter(row => row.project.goalProject).toReversed();
     const ticketById = new Map((state.data.tickets ?? []).map(ticket => [ticket.id, ticket]));
+    const runById = new Map(runs.map(run => [run.id, run]));
     const available = state.data.goalAvailable?.[state.workspace] !== false;
     return html`<section class="panel"><div class="toolbar"><h2>Build from a goal</h2><button class="button primary" type="button" data-action="goal-build" ${!available && 'disabled'}>Build from goal</button></div>
   <p>${available ? 'Describe the result. Peyton plans the tickets, builds and tests each change, then delivers a working copy for feedback.' : 'Goal builds need a subscription worker and independent review enabled in this Space.'}</p>
   ${builds.map(({ project, mission, total, verified, active }) => {
     const plan = runs.find(r => r.projectId === project.id && r.goal);
-    const roadmap = goalRoadmapView(mission, ticketById);
+    const roadmap = goalRoadmapView(mission, ticketById, runById);
     verified = mission?.progress?.counts?.verified ?? verified;
     const delivery = mission?.delivery;
     const checkedWeb =
@@ -189,6 +192,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
    ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy.${checkedWeb && ' Desktop and mobile checks passed.'} ${preview ? 'Preview in Chrome for 10 minutes. Preview data is temporary.' : 'Start with README.md.'}</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? activity : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
    ${project.goalSelfHosted && html`<p class="hint">Self-hosted project <code>${project.id}</code>. Local previews are temporary. A configured server follows verified feedback builds automatically.</p>`}
    ${site && /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(site) && html`<p><a class="button primary" href="${site}" target="_blank" rel="noopener noreferrer">Open self-hosted app</a> ${site}</p>`}
+   ${care.view(project, mission)}
    ${publication(project, mission)}
    ${online ? html`<p><a class="button" target="_blank" rel="noopener noreferrer" href="${deployment.url}">${hasApi ? 'Open local app' : 'Open app'}</a> ${deployment.url}</p><p class="hint">${state.data.linuxHost ? 'Forward this app’s port over SSH before opening it from another device.' : 'Available on this Mac while Peyton is open.'} ${hasApi ? 'Local API data is held in memory and resets when the app restarts.' : 'Data saved in your browser stays with this address.'}</p>` : deployment && deployment.status !== 'offline' && html`<p>${deployment.status === 'starting' ? 'Starting local app…' : deployment.reason || 'Local app unavailable. See README.md.'}</p>`}
    <details><summary>Goal and progress</summary><p class="prewrap">${project.brief}</p>${
@@ -205,6 +209,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
   })}</section>`;
   }
   async function handle(action, key) {
+    if (action.startsWith('care-')) return care.handle(action, key);
     if (await members.handle(action, key)) return true;
     const release = ['goal-open', 'goal-rollback', 'goal-restore'].includes(action);
     if (
@@ -242,7 +247,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     <p class="hint">${previous ? 'Peyton starts from the delivered files and keeps the previous build.' : state.data.linuxHost ? 'Peyton creates a new project on this server.' : 'Peyton creates a new project under ~/Peyton Builds.'} Work starts immediately using your subscription. Peyton checks each ticket in a clean copy. ${previous?.goalSelfHosted ? 'A configured self-hosted site follows this feedback build after verification.' : update ? 'Feedback creates a local revision unless you choose to update the hosted app.' : previous?.goalCloud || previous?.goalApi ? 'Feedback creates a local revision and leaves the public site unchanged.' : 'Verified web builds run on a private local address while Peyton is open.'}</p>
     ${!previous && html`<div class="field"><label for="goal-product">Product</label><select id="goal-product" name="product"><option value="auto">Choose from the goal · local</option><option value="node">Node.js</option><option value="python">Python 3</option><option value="web">Static web app · Node.js and Chrome</option>${personal && html`<option value="self-hosted">Self-hosted web app · private SQL on your server</option>`}${offerCloud && html`<option value="cloud">Web app + managed JSON API · public Spacefast site</option><option value="persistent">Hosted web app · public files and private SQL data</option>`}</select></div>`}
     ${update && html`<div class="field"><label for="goal-product">Delivery</label><select id="goal-product" name="product"><option value="">Local revision only</option><option value="persistent">Update the existing hosted app</option></select></div>`}
-    ${personal && html`<p id="self-hosted-hint" class="hint" hidden>Self-hosted builds use the SQL service on your server. A configured automatic site publishes the verified app files and follows feedback builds. Use synthetic data only. Local preview data resets on restart.</p>`}
+    ${personal && html`<div id="self-hosted-hint" hidden><p class="hint">Self-hosted builds use the SQL service on your server. A configured automatic site publishes the verified app files and follows feedback builds. Use synthetic data only. Local preview data resets on restart.</p>${careOption()}</div>`}
     ${(offerCloud || update) && cloudOptions(update)}
     <details><summary>Build options</summary><div class="field"><label>Minutes<input name="maxMinutes" type="number" min="1" max="1440" required value="720"></label><label>Tokens<input name="maxTokens" type="number" min="1000" max="90000000" required value="30000000"></label></div><p class="hint">Peyton assigns up to 16 workers as independent tickets become ready. Peyton checks and combines their work across up to 64 tickets. All workers share the budget. A running model turn can exceed the remaining token budget.</p></details>
     <div class="form-footer"><button class="button primary" type="submit">Start build</button></div></form>`),
@@ -278,6 +283,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     return true;
   }
   async function submit(form, values, dialog) {
+    if (form.id === 'goal-care-form') return care.submit(form, values, dialog);
     if (await members.submit(form, values, dialog)) return true;
     if (form.id !== 'goal-build-form') return false;
     const updating = dialog.key && values.product === 'persistent';
@@ -292,6 +298,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
       workspace: state.workspace,
       goal: values.goal,
       ...(product ? { product } : {}),
+      ...(product === 'self-hosted' && state.workspace === 'personal' && values.care === 'on' ? { care: true } : {}),
       ...(cloud ? { cloudTeam } : {}),
       previousProjectId: dialog.key || undefined,
       maxMinutes: Number(values.maxMinutes),

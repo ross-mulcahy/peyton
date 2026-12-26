@@ -1,3 +1,5 @@
+import { createGoalCare } from '../lib/goal-care.mjs';
+import { recoveryReports } from '../lib/guest-sites.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -14,6 +16,7 @@ import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { initializeSite, openSite, restoreSite } from '../lib/hosted-app.mjs';
 import { serveSite } from '../lib/hosted-server.mjs';
+import { recoverSite } from '../lib/hosted-recovery.mjs';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 
 const origin = 'https://notes.example.test';
@@ -40,6 +43,7 @@ async function start(f) {
     await once(server, 'close');
   });
   assert.equal(server.address().address, '127.0.0.1');
+  f.port = server.address().port;
   return async (path, { method = 'GET', headers = {}, body = undefined } = {}) => {
     const req = request({
       host: '127.0.0.1',
@@ -189,17 +193,17 @@ test('invalid configuration and missing, unsafe or swapped private inputs fail c
   assert.throws(() => openSite(other), /does not match/);
 });
 
-test('automatic sync verifies a Personal delivery and linear feedback, pauses on rollback and rejects changed or ambiguous input', async t => {
+async function boundFixture(t) {
   const f = await fixture(t);
-  const { site, dir, cleanup } = f;
+  const { dir, cleanup } = f;
   const store = createStore(join(dir, 'data'));
   cleanup.defer(() => store.close());
-  async function add(parent = null, workspace = 'personal') {
+  async function add(parent = null, workspace = 'personal', content = null) {
     const id = randomUUID();
     const path = join(dir, 'builds', id, 'Build');
     await mkdir(join(path, 'web'), { recursive: true });
     const file = join(path, 'web', 'index.html');
-    const page = '<main>' + id + '</main>';
+    const page = content ?? '<main>' + id + '</main>';
     await writeFile(file, page);
     const hash = treeFingerprint(await scanFolder(path, { goal: true }));
     const project = {
@@ -230,6 +234,12 @@ test('automatic sync verifies a Personal delivery and linear feedback, pauses on
     store.put('local_settings', mission);
     return { project, mission, id, file, page, hash };
   }
+  return { ...f, store, add };
+}
+
+test('automatic sync verifies a Personal delivery and linear feedback, pauses on rollback and rejects changed or ambiguous input', async t => {
+  const f = await boundFixture(t);
+  const { site, dir, store, add } = f;
   const work = await add(null, 'work');
   await assert.rejects(syncSite(site, work.id, dir), /continuous/);
   const first = await add();
@@ -407,4 +417,142 @@ test('automatic registration rejects a linked registry without writing to its ta
   await symlink(target, join(folder, 'sites.sqlite'));
   await assert.rejects(syncSite(site, 'auto', dir), /continuous/);
   assert.equal((await readFile(target)).length, 0);
+});
+
+test('recovery survives a restart and an intervening rollout, retains the proven release, and requires a distinct verified repair', async t => {
+  const f = await boundFixture(t);
+  const { site, dir, add } = f;
+  const served = await start(f);
+  const first = await add();
+  const sync = () => syncSite(site, first.id, dir);
+  const monitor = async inspect => {
+    const db = openSite(f.data);
+    try {
+      return await recoverSite(db, f.port, { inspect });
+    } finally {
+      await db.close();
+    }
+  };
+  assert.equal((await monitor()).status, 'waiting');
+  const good = await sync();
+  assert.equal((await monitor(async () => null)).proved, good);
+  const { code } = await site.admin('session', {});
+  const auth = await served('/api/unlock', { method: 'POST', headers: { origin }, body: { code } });
+  const headers = { cookie: auth.headers['set-cookie'][0].split(';')[0], origin };
+  const row = '/api/records/notes/backup';
+  const data = { days: 7 };
+  assert.equal((await served(row, { method: 'PUT', headers, body: { revision: 0, data } })).status, 200);
+
+  const intermediate = await add(first);
+  await sync();
+  const next = await add(intermediate);
+  const broken = await sync();
+  assert.equal(site.pointer().previous, good);
+  const inspect = async release => (release.hash === broken ? 'javascript' : null);
+  // A defect can appear after a release initially passed monitoring.
+  assert.equal((await monitor(async () => null)).proved, broken);
+  assert.equal((await monitor(inspect)).status, 'suspect');
+  assert.equal(site.pointer().active, broken);
+  const result = await monitor(inspect);
+  assert.equal(result.status, 'rolled_back');
+  const incident = recoveryReports(dir).get(first.id);
+  assert.equal(incident.status, 'rolled_back');
+  assert.equal(incident.id, next.id);
+  assert.equal(incident.hash, next.hash);
+  assert.equal(incident.defect, 'javascript');
+  const launched = [];
+  const care = createGoalCare(
+    { store: f.store, hasActive: () => false, queue: { preferences: () => ({ paused: false }) } },
+    {
+      readSites: () => recoveryReports(dir),
+      launch: async (app, input, reserve) => {
+        reserve(randomUUID());
+        launched.push(input);
+      }
+    }
+  );
+  care.configure({ projectId: next.id, enabled: true });
+  await care.tick();
+  await care.tick();
+  assert.equal(launched.length, 1);
+  assert.equal(launched[0].previousProjectId, next.id);
+  assert.match(launched[0].goal, /uncaught JavaScript/);
+  assert.equal(care.snapshot()[next.id].remaining, 0);
+  assert.ok(care.snapshot()[next.id].history.some(e => e.detail.includes('rolled back')));
+  await care.close();
+  assert.equal(incident.runId, next.mission.runId);
+  assert.equal(recoveryReports(dir, Date.now() + 360000).size, 0);
+  assert.equal(result.failed, broken);
+  assert.equal(result.active, good);
+  assert.equal((await served('/api/health')).json().release, good);
+  assert.equal((await served('/')).text, first.page);
+  assert.deepEqual((await served(row, { headers })).json().data, data);
+  assert.equal(JSON.parse(site.pointer().tracking).id, next.id);
+  assert.deepEqual(await sync(), { paused: true });
+  assert.equal((await monitor(inspect)).failed, broken);
+  assert.equal(recoveryReports(dir).get(first.id).status, 'rolled_back');
+  const duplicate = await add(next, 'personal', next.page);
+  await assert.rejects(sync(), /corrected/);
+  const fix = await add(duplicate);
+  const updated = await sync();
+  assert.notEqual(updated, good);
+  assert.equal(site.pointer().previous, good);
+  assert.equal(JSON.parse(site.pointer().tracking).id, fix.id);
+  assert.equal((await monitor(inspect)).failed, null);
+});
+
+test('outages, failed fallback and concurrent changes cannot promote a different release', async t => {
+  const f = await fixture(t);
+  const { site, web, index } = f;
+  await start(f);
+  const run = inspect => recoverSite(site, f.port, { inspect });
+  await assert.rejects(recoverSite(site, 4311), /Invalid site port/);
+  const good = await site.activate(web);
+  assert.equal((await run(async () => null)).status, 'healthy');
+  await writeFile(index, '<main>Candidate</main>');
+  const bad = await site.activate(web);
+  const inspect = async release => (release.hash === bad ? 'empty_page' : null);
+  assert.equal((await run(inspect)).status, 'suspect');
+  const other = await fixture(t);
+  await start(other);
+  assert.equal((await recoverSite(site, other.port, { inspect })).status, 'unavailable');
+  assert.equal((await run(inspect)).status, 'suspect');
+  assert.equal(
+    (
+      await run(async () => {
+        throw Error('private probe diagnostics');
+      })
+    ).status,
+    'unavailable'
+  );
+  assert.equal((await run(inspect)).failures, 1);
+  assert.equal((await run(async () => 'empty_page')).status, 'blocked');
+  assert.equal(site.pointer().active, bad);
+  const stale = await run(async release => {
+    if (release.hash === good) {
+      await site.activate();
+      await site.activate();
+    }
+    return inspect(release);
+  });
+  assert.equal(stale.status, 'changed');
+  assert.equal(site.pointer().active, bad);
+  assert.equal((await run(inspect)).status, 'suspect');
+  assert.equal((await run(inspect)).status, 'blocked');
+  assert.equal(site.pointer().active, bad);
+  assert.ok(!JSON.stringify(site.protection()).includes('private'));
+});
+
+test('unknown predecessor does not qualify and simultaneous checks cannot double-count', async t => {
+  const f = await fixture(t);
+  const { site, web, index } = f;
+  await start(f);
+  await site.activate(web);
+  await writeFile(index, '<main>New</main>');
+  const hash = await site.activate(web);
+  const sample = () => recoverSite(site, f.port, { inspect: async () => 'javascript' });
+  const both = await Promise.all([sample(), sample()]);
+  assert.deepEqual(both.map(s => s.status).sort(), ['changed', 'suspect']);
+  assert.equal((await sample()).status, 'blocked');
+  assert.equal(site.pointer().active, hash);
 });

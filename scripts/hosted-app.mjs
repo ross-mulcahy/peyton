@@ -3,6 +3,7 @@ import { guestRoot } from '../lib/guest.mjs';
 import { initializeSite, openSite, restoreSite } from '../lib/hosted-app.mjs';
 import { syncSite } from '../lib/hosted-sync.mjs';
 import { serveSite } from '../lib/hosted-server.mjs';
+import { recoverSite } from '../lib/hosted-recovery.mjs';
 
 /** @param {string[]} argv */
 async function run([action, dir, ...args]) {
@@ -11,6 +12,7 @@ async function run([action, dir, ...args]) {
     ['serve', [0, 1]],
     ['deploy', [1]],
     ['sync', [1]],
+    ['recover', [1]],
     ['rollback', [0]],
     ['login', [0]],
     ['status', [0]],
@@ -49,12 +51,14 @@ async function run([action, dir, ...args]) {
         return await site.activate(args[0]);
       case 'rollback':
         return await site.activate();
+      case 'recover':
+        return await recoverSite(site, Number(args[0]));
       case 'backup':
         return await site.backup(args[0]);
       case 'postgres':
         return await site.migrate(args[0]);
       case 'status':
-        return await site.status();
+        return { ...(await site.status()), recovery: site.protection() };
       case 'members':
         return await site.admin('members');
       case 'revoke':

@@ -1,21 +1,39 @@
 import { html } from './html.js';
 
 const labels = { ready: 'Ready', waiting: 'Waiting', held: 'Held', running: 'Running', verified: 'Verified' };
+const recoveryStages = {
+  repair: 'Repair planned',
+  checks: 'Rechecking the repair',
+  review: 'Independent review',
+  verified: 'Repair verified',
+  held: 'Repair held',
+  superseded: 'Replanned again'
+};
 
-export function goalRoadmapView(mission, byId) {
+export function goalRoadmapView(mission, byId, runs) {
   if (!mission?.roadmap || !mission.progress) return null;
   const { counts, rows, criticalPath, milestones } = mission.progress;
   const steps = new Map(rows.map((row, i) => [row.id, { ...row, number: '#' + (i + 1) }]));
   const number = id => steps.get(id).number;
   const complete = milestones.filter(m => m.verified === m.total).length;
   const lead = steps.get(criticalPath[0]);
+  const replans = mission.progress.replans ?? [];
   const summary = html`<p class="hint">${complete} of ${milestones.length} ${milestones.length === 1 ? 'milestone' : 'milestones'} verified${lead && html` · ${counts.running} running · ${counts.ready} ready · ${counts.waiting} waiting · ${counts.held} held`}</p>
-    ${lead && html`<p class="hint">Longest remaining path · ${criticalPath.length} ${criticalPath.length === 1 ? 'ticket' : 'tickets'} · ${labels[lead.status]} · ${lead.number} ${byId.get(lead.id)?.title}</p>`}`;
+    ${lead && html`<p class="hint">Critical path · ${criticalPath.length} ${criticalPath.length === 1 ? 'ticket' : 'tickets'} · ${labels[lead.status]} · ${lead.number} ${byId.get(lead.id)?.title}</p>`}
+    ${replans.length > 0 && html`<p class="hint">${replans.length} automatic ${replans.length === 1 ? 'replan' : 'replans'} · ${replans.filter(r => r.stage === 'verified').length} verified</p>`}
+    ${mission.progress.contained && html`<p class="hint">New tickets wait while Peyton repairs repeated failures.</p>`}`;
+  function replan({ id, trigger, stage, runId }) {
+    const source = trigger === 'review' ? 'Review requested changes' : 'Checks failed';
+    const run = runs?.get(runId);
+    const linked = run?.ticketId === id && run?.projectId === mission.projectId;
+    return html`<li>${number(id)} ${byId.get(id)?.title} · ${linked ? html`<button type="button" class="text-button" data-action="run" data-id="${runId}">${source}</button>` : source} · ${recoveryStages[stage]}</li>`;
+  }
   function item(id) {
     const { status, waitingFor, reason } = steps.get(id);
     return html`${number(id)} ${byId.get(id)?.title} · ${labels[status]}${waitingFor.length > 0 && html` · Needs ${waitingFor.map(number).join(', ')}`}${reason && html` · ${reason}`}`;
   }
   const details = html`${lead && html`<p><strong>Critical path</strong> · ${criticalPath.map(number).join(' → ')}</p>`}
+    ${replans.length > 0 && html`<h4>Plan changes</h4><ol>${replans.map(replan)}</ol>`}
     ${mission.roadmap.milestones.map(({ checkpoint, epics }, index) => {
       const progress = milestones[index];
       return html`<h4>Milestone ${index + 1} · ${progress.verified} of ${progress.total} verified</h4>

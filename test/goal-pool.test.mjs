@@ -480,3 +480,53 @@ test('a 64-ticket goal scales down under pressure and joins all 63 verified bran
   await setImmediate();
   assert.ok(queue.list().every(j => j.status === 'completed'));
 });
+
+test('two failed gates defer speculative starts, reserve resources for repairs, then release the pool', async t => {
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-recovery-pool-');
+  const store = createStore(dir);
+  cleanup.defer(() => store.close());
+  store.put('projects', project);
+  const state = { ...mission, roadmap: goalRoadmap(tickets) };
+  store.put('local_settings', state);
+  store.put('runs', plan);
+  const started = [];
+  const queue = createQueue({
+    store,
+    canRun: () => !started.length,
+    notify: () => {},
+    quote: async () => assert.fail(),
+    startRun: async input => {
+      started.push(input.ticketId);
+      return { id: 'run-' + input.ticketId };
+    }
+  });
+  cleanup.defer(() => queue.close());
+  for (const ticket of tickets) {
+    store.put('tickets', ticket);
+    store.put('queue', { ...queue.enqueue({ ticketId: ticket.id }), missionId: 'm' });
+  }
+  const original = queue.current('a');
+  const steps = ['bad1', 'bad2'].map(runId => ({ runId, phaseId: 'phase', trigger: 'checks', revision: 1 }));
+  const active = {
+    ...original,
+    runIds: ['bad1', 'bad2', 'repair'],
+    activeRunId: 'repair',
+    status: 'running',
+    goalReplans: steps
+  };
+  store.put('queue', active);
+  await setImmediate();
+  assert.equal(queue.goalDemand(state), 0);
+  assert.deepEqual(started, []);
+  store.put('tickets', {
+    ...tickets[0],
+    status: 'review',
+    verified: { revision: 1 },
+    workCopy: { status: 'active', path: '/copy' },
+    phases: [{ id: 'phase', status: 'completed' }]
+  });
+  store.put('queue', { ...active, activeRunId: null, status: 'completed' });
+  assert.equal(queue.goalDemand(state), 5);
+  queue.kick();
+  await t.waitFor(() => assert.deepEqual(started, ['b']));
+});

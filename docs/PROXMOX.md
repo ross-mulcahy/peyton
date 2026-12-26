@@ -42,6 +42,12 @@ Choose **Personal → Build from goal → Self-hosted web app** and describe the
 
 Add [trusted private workers](DISTRIBUTED.md) to move eligible coding turns to other guests. Enable the optional power broker for on-demand boot and idle shutdown. Optional template slots create a full clone on first demand. Each new guest needs its own trusted SSH identity and provider enrollment. The planner, verification and integration authority stay on the coordinator. Up to 16 workers share one budget across a maximum of 64 tickets. Resource limits can reduce parallelism. A 4-vCPU coordinator reserves one CPU even when remote workers are available.
 
+## Continuing ownership
+
+New sites installed by `site.sh` include a recovery timer. On existing sites enable [release recovery](SELF_HOSTED_APPS.md) separately. Each timer checks local service health and replays startup in a disposable Chromium process. Allow memory for concurrent checks on a multi-site host.
+
+The **Maintain this app after delivery** option on a new Personal self-hosted goal enables follow-up work on the coordinator that owns the project. It is selected by default in the goal form. Existing projects stay off until enabled. A standalone web upload has no project or subscription authority. It can still use the recovery timer. A separate Mac workspace cannot monitor guest receipts.
+
 ## Operations and recovery
 
 - Inspect `systemctl status peyton`, `journalctl -u peyton -n 50` and the dashboard. The [systemd service](https://manpages.debian.org/trixie/systemd/systemd.service.5.en.html) starts on boot and restarts on failure. A restart can leave interrupted work held until its receipts and remaining budget allow recovery. Finish active goals before planned maintenance. A previously repaired JSON join may now resolve automatically to different bytes and fail an old receipt check.
@@ -57,6 +63,6 @@ runuser -u peyton -- node "$tool" backup /var/backups/peyton/before-update
 runuser -u peyton -- node "$tool" restore /var/backups/peyton/before-update /var/backups/peyton/rehearsal
 ```
 
-If enabled, stop the idle power broker, observation timers and the ingress timer before switching releases. Wait for any running checks to finish. Restart the optional services after validating the new release.
+If enabled, stop the idle power broker, site recovery timers, observation timers and the ingress timer before switching releases. Wait for any running checks to finish. Restart the optional services after validating the new release.
 
 To resume without upgrading, start Peyton again. To upgrade, extract the trusted new archive in a fresh directory, then run `bash scripts/proxmox/install.sh coordinator upgrade` there. It requires the existing service to be inactive and preserves state. Upgrade idle workers with `bash scripts/proxmox/install.sh worker upgrade` from their new archives. Restart site services and timers after verifying the guest release. For coordinator recovery, retain the failed state, restore the verified copy at the original absolute path with the matching release and verify history before resuming. Use a whole-VM recovery if account or site state was lost. [Site rollback and database recovery](SELF_HOSTED_APPS.md) are independent of coordinator upgrades.

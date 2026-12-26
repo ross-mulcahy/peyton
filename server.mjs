@@ -1,3 +1,4 @@
+import { createGoalCare } from './lib/goal-care.mjs';
 import { createPreview } from './lib/preview.mjs';
 import { createGoalHealth } from './lib/goal-health.mjs';
 import { createGoalDeployments } from './lib/goal-deployment.mjs';
@@ -158,11 +159,13 @@ export function createApp(
   app.preview = createPreview(app);
   app.deployments = createGoalDeployments(app);
   const hostedHealth = createGoalHealth(app);
+  app.goalCare = createGoalCare(app);
   app.routines = createRoutines(app);
   const server = (app.server = createHttpServer(app, createApi(app)));
   server.once('listening', () => {
     app.deployments.start();
     hostedHealth.start();
+    app.goalCare.start();
     app.autopilot.kick();
     app.routines.schedule();
     app.cloud.start();
@@ -173,6 +176,7 @@ export function createApp(
     app.closing = true;
     app.projectRecovery?.controller.abort();
     app.routines.close();
+    await app.goalCare.close();
     await hostedHealth.close();
     await app.deployments.close();
     await app.preview.close();

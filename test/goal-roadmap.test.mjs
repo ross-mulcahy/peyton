@@ -154,7 +154,7 @@ test('goal panel shows the longest branch, milestone progress and escaped ticket
   const markup = String(ui.view([{ project, mission: view, total: 6, verified: 0 }], []));
   assert.match(markup, /1 of 6 tickets verified/);
   assert.match(markup, /1 of 3 milestones verified/);
-  assert.match(markup, /Longest remaining path · 4 tickets/);
+  assert.match(markup, /Critical path · 4 tickets/);
   assert.match(markup, /#3 → #4 → #5 → #6/);
   assert.match(markup, /Needs #2, #4/);
   assert.match(markup, /&lt;img src=secret&gt;/);
