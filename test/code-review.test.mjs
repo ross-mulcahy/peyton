@@ -200,7 +200,9 @@ async function fixture(
     await until(
       () =>
         ['completed', 'paused'].includes(app.store.get('queue', job.id).status) &&
-        !app.store.all('runs').some(r => r.status === 'running')
+        !app.store.all('runs').some(r => r.status === 'running'),
+      // Three independent review rounds can exceed six seconds on hosted macOS.
+      6000
     );
     return app.store.get('queue', job.id);
   };

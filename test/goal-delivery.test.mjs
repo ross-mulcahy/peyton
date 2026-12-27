@@ -188,8 +188,15 @@ async function fixture(t, options = {}) {
     for (let i = 0; i < (options.titles ? 6000 : 500); i++) {
       const state = status(projectId);
       const plan = app.store.where('runs', 'projectId', projectId)[0];
-      if (state?.delivery) return state.delivery;
-      if (plan?.goalError || (plan?.status !== 'running' && !plan?.imported) || (state && state.status !== 'running'))
+      // Delivery is recorded before deployment releases the workspace.
+      // A successor must wait for this project's final check to finish.
+      if (state?.delivery) {
+        if (!(await api('GET', '/api/desktop/status')).maintenance) return state.delivery;
+      } else if (
+        plan?.goalError ||
+        (plan?.status !== 'running' && !plan?.imported) ||
+        (state && state.status !== 'running')
+      )
         break;
       await new Promise(resolve => setTimeout(resolve, 20));
     }
