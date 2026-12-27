@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:https';
 import { clusterRead } from '../lib/observations.mjs';
 import { powerConfig, powerController, powerServer, proxmoxApi } from '../lib/proxmox-workers.mjs';
-import { leaseWorker } from '../lib/proxmox-lease.mjs';
+import { leaseWorker, leaseAvailable } from '../lib/proxmox-lease.mjs';
 import { createGoalWorkerPool, releaseHash } from '../lib/goal-worker.mjs';
 import { goalWorkerRequest } from './fixtures/goal-worker-request.mjs';
 
@@ -523,4 +523,134 @@ test('pending clone pins policy and never boots on late completion after demand 
   assert.equal(f.state.submissions.length, 1);
   assert.deepEqual(f.calls, []);
   c.close();
+});
+
+function fleet() {
+  const workers = [
+    worker,
+    { ...worker, name: 'build-b', id: 212, uuid: randomUUID() },
+    { ...worker, name: 'build-c', node: 'west', id: 213, uuid: randomUUID() }
+  ];
+  const guests = workers.map(() => cluster());
+  const requests = [];
+  const failures = new Set();
+  const api = async (path, body) => {
+    const guest = workers.find(w => path.includes('/nodes/' + w.node + '/qemu/' + w.id + '/'));
+    if (!guest) {
+      assert.match(path, /^\/nodes\/(pve|west)\/tasks\//);
+      return { status: 'stopped', exitstatus: 'OK' };
+    }
+    requests.push(guest.name);
+    if (failures.has(guest.node)) throw Error('node unavailable');
+    const vm = guests[workers.indexOf(guest)];
+    if (path.endsWith('/config') || path.endsWith('/config?current=1'))
+      return { name: guest.name, smbios1: 'uuid=' + guest.uuid };
+    if (path.endsWith('/status/current')) return { ...vm.state, vmid: guest.id, name: guest.name };
+    const action = path.endsWith('/start') ? 'qmstart' : 'qmshutdown';
+    vm.state.status = action === 'qmstart' ? 'running' : 'stopped';
+    vm.state.uptime = 0;
+    vm.calls.push(action);
+    return 'UPID:' + guest.node + ':0001:AA:BB:' + action + ':' + guest.id + ':owner:';
+  };
+  const aliases = workers.map(w => w.name);
+  return {
+    workers,
+    guests,
+    aliases,
+    api,
+    requests,
+    failures,
+    now: guests[0].now,
+    advance: n => guests.forEach(g => g.advance(n))
+  };
+}
+
+test('node limits count concurrent reservations and interrupted leases across a broker restart', async t => {
+  const f = fleet();
+  const file = join(await scratch(t), 'db');
+  const policy = { ...config, workers: f.workers, maxActivePerNode: 1 };
+  for (const value of [0, 1.5, 17, '2', null]) assert.throws(() => powerConfig({ ...policy, maxActivePerNode: value }));
+  const open = () => powerController(policy, f.api, file, f);
+  const c = open();
+  const [one, two, three] = await Promise.all([c.allocate(f.aliases), c.allocate(f.aliases), c.allocate(f.aliases)]);
+  assert.equal(one.host, 'build-a');
+  assert.equal(two.host, 'build-c');
+  assert.equal(three, undefined);
+  assert.equal(await c.reserve('build-b'), undefined);
+  one.release(false);
+  two.release(true);
+  c.close();
+  const recovered = open();
+  const warm = await recovered.allocate(f.aliases);
+  assert.equal(warm.host, 'build-c');
+  assert.equal(warm.cold, false);
+  assert.equal(await recovered.allocate(['build-b']), undefined);
+  warm.release(true);
+  f.advance(34);
+  await recovered.sweep();
+  assert.deepEqual(
+    f.guests.map(g => g.calls),
+    [['qmstart', 'qmshutdown'], [], ['qmstart', 'qmshutdown']]
+  );
+  recovered.close();
+});
+
+test('broker socket balances distinct nodes, packs warm guests and routes away from unreachable nodes', async t => {
+  const f = fleet();
+  const c = powerController({ ...config, workers: f.workers }, f.api, ':memory:', f);
+  const server = powerServer(c),
+    path = join(await scratch(t), 's');
+  server.listen(path);
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    c.close();
+  });
+  const signal = AbortSignal.timeout(6000);
+  const reserve = hosts => leaseAvailable(hosts, signal, path);
+  const settle = () =>
+    new Promise(resolve =>
+      server.getConnections(function again(err, n) {
+        if (!n) return resolve();
+        setTimeout(() => server.getConnections(again), 5);
+      })
+    );
+  assert.equal(await reserve(['unknown', 'build-a', 'build-a']), null);
+  assert.equal(await reserve(['unknown']), null);
+  assert.deepEqual(f.requests, []);
+  const first = await reserve(['build-b']);
+  assert.equal(first.host, 'build-b');
+  const next = await reserve(f.aliases);
+  assert.equal(next.host, 'build-c');
+  first.release(true);
+  next.release(true);
+  await settle();
+  const warm = await reserve(f.aliases);
+  assert.equal(warm.host, 'build-b');
+  assert.equal(warm.cold, false);
+  warm.release(true);
+  await settle();
+  const peer = await reserve(['build-a']);
+  peer.release(true);
+  await settle();
+  f.failures.add('pve');
+  f.requests.length = 0;
+  const west = await reserve(['build-b', 'build-a', 'build-c']);
+  assert.equal(west.host, 'build-c');
+  assert.deepEqual(f.requests.slice(0, 2), ['build-b', 'build-c']);
+  west.release(true);
+  await settle();
+  f.requests.length = 0;
+  const repeat = await reserve(f.aliases);
+  assert.equal(repeat.host, 'build-c');
+  assert.ok(!f.requests.includes('build-a'));
+  repeat.release(true);
+  await settle();
+  f.failures.clear();
+  assert.equal(await reserve(['build-b']), null);
+  f.advance(1);
+  const again = await reserve(['build-b']);
+  assert.ok(again);
+  again.release(true);
+  await settle();
 });

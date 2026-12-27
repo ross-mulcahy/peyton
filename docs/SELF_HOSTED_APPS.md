@@ -88,6 +88,8 @@ Personal Home shows the host's current ticket worker capacity and the coordinato
 
 Up to four independent managed Personal projects can build at once, subject to current worker capacity. This covers new self-hosted goals created with maintenance enabled and automatic follow-ups with a verified predecessor. Each family keeps one slot between tickets. A single final delivery check may run alongside other families’ work. Manual goals, Work projects, backups and restores remain exclusive. When a project cannot be verified as independent, it cannot share dispatch.
 
+[Private SSH guests](DISTRIBUTED.md) can take managed coding turns and free space for other tickets. Worker allowances include configured guests outside backoff, up to 16 total. A new turn always requires a free coordinator slot until it is handed to a guest.
+
 Each new goal keeps its requested budget. For maintenance, divide available workers by the number of enabled families, up to four shares, rounding up. A project with four or more families on the host receives up to 1.5 million tokens. A repair can use all available workers. The scheduler checks host pressure and each project's grant before dispatch. Independent tickets may run together. Managed builds omit the optional second coder on the same ticket so all workers count against capacity.
 
 Confirmed incidents come first, followed by recovery confirmation, recurring journey failures, owner requests and other work. Within a group, projects that have waited longest since their last turn go first. Unspent work stays queued when a limit is reached. Site monitoring continues independently. These limits apply to automatic maintenance on this coordinator. They do not pool separate machines, manual goals or provider accounts.
@@ -111,6 +113,12 @@ The coordinator uses a recent healthy report matching the bound delivery. It com
 
 At least two conflicts among five or more attempts, with a conflict rate of 20% or above, can focus a planning turn on one safer editing workflow. Under continuous renewal a due planning turn can put this work ahead of one or two remaining features without losing them. Incidents, explicit requests and quality work keep priority. Peyton rechecks the signal before launch and retires unsupported targets. If the site is unavailable it can wait up to seven days. It can start at most one targeted feature per seven days. After verified delivery it waits for a comparison against the intended predecessor before starting more discretionary features. Superseded or unmeasurable results close as inconclusive after replacement or seven days. The next planner receives the result.
 
+### Following outcomes over time
+
+For seven days after assessing a targeted delivery, Peyton can revise its comparison as more observations arrive on the same release. The previous release hash and baseline counts must still match. Home retains up to 14 observations, replacing same-day readings for the same feature. These rolling comparisons overlap. Do not sum them.
+
+A stable or declining result prompts a different approach if the issue persists and the normal cooldown expires. A second such release addressing that objective pauses it for 28 days. Improvement clears the restriction. Other objectives, owner requests and repairs remain eligible. The planner uses aggregate history and filters proposals using their descriptions. Wording can affect what it recognises. A managed handoff retains the scheduling restriction and excludes site counters and observation history.
+
 ### Measuring workflow friction
 
 On a managed release the host adds a same-origin observer to compatible signed-in entry pages. It recognises common editor actions and controls through fixed test IDs and HTML attributes. The site counts page views with create, edit, search, filter, refresh or inspect activity once per category per page. The denominator is pages with a recognised interaction. Unrecognised controls, delayed editors, navigation and interrupted requests can leave gaps. These counts cannot identify individual users or establish adoption of an arbitrary feature.
@@ -123,7 +131,9 @@ The observer sends a release digest and a fixed action code to the same site, up
 
 ### Architectural maintenance
 
-After a healthy replay, continuous renewal can prioritise an extraction before ordinary features. Requested work, quality fixes and targeted workflow changes take priority. Peyton parses up to eight of the largest eligible top-level web JavaScript modules of at most 256 KiB. An extraction starts from a file of at least 4 KiB with two awaited operations.
+After a healthy replay, continuous renewal can prioritise an extraction before ordinary features. Requested work, quality fixes and targeted workflow changes take priority. Peyton parses up to eight of the largest eligible top-level web JavaScript modules of at most 256 KiB. For single-module extractions the source must be at least 4 KiB with two awaited operations.
+
+Peyton also compares pairs of modules with at least 1 KiB each and 40 statements and declarations combined. It looks for a repeated early input check using an anchored regular expression or an identical private single-argument transformation. A shared implementation must be tested separately and imported by both modules. Peyton verifies the relevant calls, checks syntax fingerprints outside the allowed edits and requires the combined caller size to shrink. This analysis covers a limited set of top-level JavaScript declarations. It cannot establish arbitrary semantic equivalence.
 
 - **UI logic** requires at least 180 statements and declarations, 12 functions and two DOM calls. The new module needs at least 15 statements and declarations.
 - **Validation** targets network clients without DOM calls, with at least 80 statements and declarations, six functions and six guards. Move at least three guards into a synchronous module with at least ten statements and declarations, free of network and host access.
