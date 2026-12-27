@@ -677,3 +677,35 @@ test('search recovery is shown with its denominator and kept separate from save 
   assert.match(output, /Completed after validation errors<\/th><td>1 of 1/);
   assert.doesNotMatch(output, /Save success ·|hidden query/);
 });
+
+test('Home shows worker placement, shared rules and changing comparisons without exposing host details', () => {
+  const { render, state, care } = fixture();
+  const at = '2026-03-19T10:00:00.000Z';
+  state.data.goalPortfolio = {
+    projects: 2,
+    workers: 4,
+    fleet: { local: 2, configured: 3, offloaded: 1, cooling: 1, alias: 'hidden-worker' }
+  };
+  Object.assign(care, {
+    enabled: true,
+    architecture: { kind: 'sharedGuard', before: 200, after: 195, extracted: 8 },
+    productHistory: [
+      { at, title: '<Quick search>', metric: 'lookupRecovery', changePp: 20, status: 'improved', initial: true },
+      { at, title: '<Quick search>', metric: 'lookupRecovery', changePp: -7, status: 'stable', initial: false }
+    ],
+    productPolicy: [
+      { metric: 'lookupRecovery', action: 'rethink', until: at },
+      { metric: 'saveSuccess', action: 'cooldown', until: at }
+    ]
+  });
+  const view = render();
+  assert.match(view, /Remote coding<\/dt><dd>1 of 3/);
+  assert.match(view, /Workers in backoff<\/dt><dd>1/);
+  assert.match(view, /Two modules reduced from 200 to 195/);
+  assert.match(view, /Feature outcomes · 2 observations/);
+  assert.match(view, /Stable · -7 percentage points · Updated/);
+  assert.match(view, /Targeted changes paused until/);
+  assert.match(view, /Try a different approach/);
+  assert.match(view, /&lt;Quick search&gt;/);
+  assert.doesNotMatch(view, /hidden-worker|<Quick search>/);
+});

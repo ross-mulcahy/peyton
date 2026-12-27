@@ -5,7 +5,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { goalWorkerRequest } from './fixtures/goal-worker-request.mjs';
-import { createGoalWorkerPool as createPool, releaseHash } from '../lib/goal-worker.mjs';
+import { createGoalWorkerPool as createPool, releaseHash, goalWorkerStatus } from '../lib/goal-worker.mjs';
 import { packTree, unpackTree, importTree } from '../lib/goal-worker-tree.mjs';
 import { validateResult } from '../lib/workers.mjs';
 
@@ -255,4 +255,124 @@ test('outgoing prompt and source screening includes the coordinator’s configur
   await assert.rejects(inspectDispatch(tree, request.prompt + ' ' + value, root));
   tree.entries[0].text = value;
   await assert.rejects(inspectDispatch(tree, request.prompt, root));
+});
+
+test('capacity starts from valid configuration, exposes only counts and fails closed on malformed settings', () => {
+  const keys = ['PEYTON_GOAL_WORKERS', 'PEYTON_ELASTIC'];
+  const saved = keys.map(k => process.env[k]);
+  try {
+    process.env.PEYTON_GOAL_WORKERS = 'first,second';
+    process.env.PEYTON_ELASTIC = '1';
+    assert.deepEqual(goalWorkerStatus(), { configured: 2, active: 0, available: 2, cooling: 0 });
+    for (const name of ['', 'first,FIRST', 'guest.example', 'unknown@x']) {
+      process.env.PEYTON_GOAL_WORKERS = name;
+      assert.deepEqual(goalWorkerStatus(), { configured: 0, active: 0, available: 0, cooling: 0 });
+    }
+    process.env.PEYTON_GOAL_WORKERS = 'first';
+    process.env.PEYTON_ELASTIC = 'yes';
+    assert.equal(goalWorkerStatus().configured, 0);
+  } finally {
+    keys.forEach((k, i) => {
+      if (saved[i] === undefined) delete process.env[k];
+      else process.env[k] = saved[i];
+    });
+  }
+});
+
+test('broker choice is constrained to screened idle hosts, skips stale releases before sending and quarantines a lost turn', async t => {
+  const { request } = await fixture(t);
+  const allocations = [],
+    hosts = [],
+    states = [],
+    released = [];
+  let now = 0;
+  const pool = createGoalWorkerPool('first,second,third', {
+    now: () => now,
+    allocate: async candidates => {
+      allocations.push(candidates);
+      const host = candidates.includes('second') ? 'second' : candidates[0];
+      return { host, cold: true, release: ok => released.push([host, ok]) };
+    },
+    start(_, args) {
+      const host = args.at(-2);
+      hosts.push(host);
+      if (host === 'second') return spawn(process.execPath, ['-e', 'console.log(JSON.stringify({ready:"stale"}))']);
+      return mockGuest('process.exit(1)');
+    }
+  });
+  request.onRemote = active => states.push([active, pool.status().active]);
+  await assert.rejects(pool(request, validateResult), /invalid response/);
+  assert.deepEqual(allocations, [
+    ['first', 'second', 'third'],
+    ['first', 'third']
+  ]);
+  assert.deepEqual(hosts, ['second', 'first']);
+  assert.deepEqual(states, [
+    [true, 1],
+    [false, 0]
+  ]);
+  assert.deepEqual(released, [
+    ['second', true],
+    ['first', false]
+  ]);
+  assert.deepEqual(pool.status(), { configured: 3, active: 0, available: 1, cooling: 2 });
+  now = 60000;
+  assert.equal(pool.status().available, 2);
+  now = 33 * 60000;
+  assert.equal(pool.status().available, 3);
+});
+
+test('a guest outside the offered set never receives a prompt and cannot enable remote concurrency', async t => {
+  const { request } = await fixture(t);
+  const attempts = [];
+  const pool = createGoalWorkerPool('first', {
+    allocate: async () => ({ host: 'other', release: clean => attempts.push(clean) }),
+    start() {
+      attempts.push('ssh');
+    }
+  });
+  request.onRemote = () => attempts.push('remote');
+  assert.equal(await pool(request, validateResult), undefined);
+  assert.deepEqual(attempts, [true]);
+});
+
+test('unreachable SSH hosts back off independently and re-enter rotation after cooldown', async t => {
+  const { request } = await fixture(t);
+  let now = 0;
+  const hosts = [];
+  const pool = createGoalWorkerPool('first,second', {
+    now: () => now,
+    start(_, args) {
+      hosts.push(args.at(-2));
+      return spawn('/unavailable/ssh', []);
+    }
+  });
+  for (const ms of [0, 59, 60, 120, 180]) {
+    now = ms * 1000;
+    assert.equal(await pool(request, validateResult), undefined);
+  }
+  assert.deepEqual(hosts, ['first', 'second', 'first', 'second', 'first', 'second']);
+  assert.equal(pool.status().cooling, 2);
+});
+
+test('a disconnected broker blocks commitment and a throwing dispatch callback cannot replay a turn', async t => {
+  const { request } = await fixture(t);
+  const attempts = [];
+  const pool = createGoalWorkerPool('first,second,third', {
+    allocate: async ([host]) => ({
+      host,
+      cold: false,
+      connected: () => host !== 'first',
+      release: clean => attempts.push([host, clean])
+    }),
+    start() {
+      return mockGuest('process.exit(1)');
+    }
+  });
+  request.onRemote = active => {
+    attempts.push(active);
+    if (active) throw Error('aborted callback');
+  };
+  await assert.rejects(pool(request, validateResult), /invalid response/);
+  assert.deepEqual(attempts, [['first', true], true, ['second', false], false]);
 });

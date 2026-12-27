@@ -34,9 +34,9 @@ node -p "require('/opt/peyton/current/build-info.json').sourceSha256"
 
 ## What happens during a build
 
-- The coordinator rotates through idle guests, reserving one coding turn per alias. Configure each VM once, with up to 16 distinct aliases. These workers share the existing goal deadline, token accounting and scheduler limits. They do not multiply the concurrency cap. When all guests are busy, additional turns run locally.
+- The coordinator rotates through idle guests, reserving one coding turn per alias. Configure each VM once, with up to 16 distinct aliases. These workers share the existing goal deadline, token accounting and scheduler limits. The ceiling is still 16 active controllers. Managed Personal goals can reserve a wider share of the token budget for configured guests. Every dispatch must first fit on the coordinator. Only a committed transfer frees a local slot. A correction that returns to local execution waits for capacity. Reviews, integration and checks stay local. Personal Home reports configured guests, offloaded turns and workers in backoff without exposing SSH aliases. A configured guest can still be offline.
 - A turn requires a Personal goal ticket in an active private copy with subscription file access. Attachments, additional permissions, documentation sources and imported project documents keep work local. The coordinator checks captured inputs against configured credentials, personal details and Gitleaks. Unexpected paths, links, ignored caches, non-text files, prompts above 512 KiB, more than 1,000 files or more than 4 MiB of source keep the turn local. Screening cannot detect every sensitive value. Use the same trust boundary on both machines.
-- SSH requires a pinned host and disables interactive login and forwarding. Peyton sends a prompt and a verified snapshot over standard input only after the guest reports the matching release and ChatGPT availability. If a guest is unavailable before sending, Peyton can try another or continue locally. It skips failed guests for a minute. Once sent, a lost response fails the turn without silently replaying it.
+- SSH requires a pinned host and disables interactive login and forwarding. Peyton sends a prompt and a verified snapshot over standard input only after the guest reports the matching release and ChatGPT availability. If a guest is unavailable before sending, Peyton can try another or continue locally. Consecutive failures before dispatch put a guest in backoff for one, two, four, eight and then ten minutes. Once sent, a lost response fails the turn and holds the alias out of rotation for 33 minutes on this coordinator. Restarting clears the in-memory backoff. The broker maintains its own durable lease protection.
 - A guest works in a new private directory with the usual Codex workspace sandbox and disabled external tools. Its scratch directory is removed at the end of the turn. The CLI's own login and session history may persist on that guest. An interrupted VM may also retain scratch files. The guest has a 30-minute upper bound per turn and cancels on disconnect.
 - Peyton receives command and change events, requires usage within budget and validates the result and file inventory. It rechecks the original copy before replacing it. The run log identifies the successful worker by its position in the alias list. The coordinator independently tests and reviews the returned source before delivery. A rejected or oversized response leaves the original ticket source intact.
 
@@ -57,12 +57,15 @@ A Debian coordinator can wake dedicated QEMU guests for eligible coding turns an
 {
   "origin": "https://pve.example.com:8006",
   "idleMinutes": 10,
+  "maxActivePerNode": 2,
   "workers": [
     {"name": "build-a", "node": "pve", "id": 211, "uuid": "f011b531-d92e-4e78-b40a-9c2c78851299"},
-    {"name": "build-b", "node": "pve", "id": 212, "uuid": "ccc731b4-411f-4f34-883d-e5a14a620ba4"}
+    {"name": "build-b", "node": "pve2", "id": 212, "uuid": "ccc731b4-411f-4f34-883d-e5a14a620ba4"}
   ]
 }
 ```
+
+The optional `maxActivePerNode` limits concurrent reservations on each named node to 1–16 (default 16). The broker chooses among the coordinator's eligible aliases. It prefers healthy nodes with fewer leased or protected slots and then warm guests. This measures Peyton reservations, not unrelated hypervisor load. A failed start deprioritises that node while other candidates are available. Configure separate nodes under the same Proxmox API origin. The limit does not migrate VMs or clone across nodes.
 
 4. Shut down the idle workers. Run `bash /opt/peyton/current/scripts/proxmox/elastic.sh` as root. The installer creates a separate systemd account and service. Only the broker loads the Proxmox token. Its local socket accepts requests for configured aliases from the coordinator group. Access to that account can trigger power use for these VMs. Check `systemctl status peyton-elastic`. Startup checks the configuration and socket. It makes no power requests until the first eligible turn.
 5. Put `PEYTON_GOAL_WORKERS=build-a,build-b` and `PEYTON_ELASTIC=1` on separate lines in `/etc/peyton.env`, matching the configured names. Restart `peyton.service` when idle. Submit a Personal goal and check the run log, the Proxmox task history and `journalctl -u peyton-elastic`. Ensure the first VM starts and gracefully shuts down after the idle period plus the 30-second polling interval.
@@ -98,8 +101,8 @@ A slow clone may outlast the first ticket's wait. Later demand resumes the saved
 
 ### Recovery and maintenance
 
-The broker checks current and pending VM identity, lock and HA state, and waits for a successful start task. SSH host key and worker release checks still apply. The coordinator allows up to a minute to acquire a lease, then retries a cold guest's pre-dispatch SSH connection for about another minute, within the existing deadline. Missing or busy workers allow local fallback. Once the source is sent, the no-replay rule applies.
+The broker checks current and pending VM identity, lock and HA state, and waits for a successful start task. SSH host key and worker release checks still apply. Selection and connection share up to two minutes within the existing deadline. Each lease attempt and a cold guest's connection retries get at most one minute each. Missing or busy workers allow local fallback. Once the source is sent, the no-replay rule applies.
 
 The broker records boot ownership in `/var/lib/peyton-elastic/leases.sqlite`. It rechecks the VM identity, QEMU PID and estimated boot time before requesting shutdown with forced stop disabled. An interrupted lease reserves the guest for up to 33 minutes, covering the worker execution deadline. An ambiguous power task, configuration change or missing ownership can leave a guest on. Inspect it in Proxmox before intervening. Do not restore an old lease database onto live infrastructure.
 
-For upgrades or configuration changes, wait for the queue and worker shutdowns to finish. Stop `peyton-elastic` before updating the coordinator. Rerun the installer from the updated release to reload the service definition. To disable power management, remove both worker variables while idle, restart Peyton and run `systemctl disable --now peyton-elastic`. You can then reconfigure ordinary always-on SSH workers.
+Upgrade the broker and coordinator together. Older brokers reject the new candidate list and the coordinator falls back locally. For upgrades or configuration changes, wait for the queue and worker shutdowns to finish. Stop `peyton-elastic` before updating the coordinator. Rerun the installer from the updated release to reload the service definition. To disable power management, remove both worker variables while idle, restart Peyton and run `systemctl disable --now peyton-elastic`. You can then reconfigure ordinary always-on SSH workers.

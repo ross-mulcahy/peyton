@@ -40,7 +40,7 @@ async function fixture(t, options = {}) {
           }
         },
     workers: {
-      codex: async ({ run, directory, onEvent, prompt, signal }) => {
+      codex: async ({ run, directory, onEvent, onRemote, prompt, signal }) => {
         calls.push(run.type);
         if (run.type !== options.noUsage && !(options.skipRetryUsage && calls.length === 2))
           onEvent({ type: 'usage', usage: { input_tokens: 100, output_tokens: 50 }, text: 'synthetic usage' });
@@ -122,7 +122,7 @@ async function fixture(t, options = {}) {
             });
         }
         const files = options.files
-          ? await options.files(run.context.ticket, directory, checks)
+          ? await options.files(run.context.ticket, directory, checks, onRemote)
           : run.context.ticket.goalPreparation
             ? {
                 'boundary.test.js':
@@ -1231,77 +1231,91 @@ test('architectural follow-ups repair cosmetic changes before review and certify
   assert.deepEqual(f.calls, ['scope', 'execute', 'review', 'scope', 'execute', 'execute', 'review']);
 });
 
-test('two managed projects build concurrently and one can finish while the other is still coding', async t => {
-  t.mock.method(os, 'availableParallelism', () => 5);
-  t.mock.method(os, 'totalmem', () => 8 * 2 ** 30);
-  t.mock.method(process, 'availableMemory', () => 7 * 2 ** 30);
-  const started = Promise.withResolvers(),
-    release = Promise.withResolvers();
-  let first = true;
-  const f = await fixture(t, {
-    titles: ['Build'],
-    browserImpl: async config => ({
-      passed: true,
-      viewports: config.viewports.map(v => ({ ...v, passed: true })),
-      checks: config.viewports.map(v => ({ viewport: v.name, passed: true })),
-      evidenceFiles: []
-    }),
-    files: async (ticket, dir) => {
-      if (first) {
-        first = false;
-        started.resolve();
-        await release.promise;
+for (const remote of [false, true])
+  test(
+    'two managed projects build concurrently during ' +
+      (remote ? 'offloaded coding on a single-slot coordinator' : 'local coding'),
+    async t => {
+      if (remote) {
+        const original = process.env.PEYTON_GOAL_WORKERS;
+        process.env.PEYTON_GOAL_WORKERS = 'first,second';
+        t.after(() => {
+          if (original === undefined) delete process.env.PEYTON_GOAL_WORKERS;
+          else process.env.PEYTON_GOAL_WORKERS = original;
+        });
       }
-      await mkdir(join(dir, 'web'), { recursive: true });
-      return {
-        'web/index.html': '<button data-testid="go" onclick="this.textContent=2">Show</button>',
-        'entry.test.mjs':
-          "import test from 'node:test';import assert from 'node:assert';import fs from 'node:fs';test('entry',()=>assert.match(fs.readFileSync('web/index.html','utf8'),/Show/));",
-        'README.md': 'Build ' + ticket.projectId,
-        'peyton.browser.json': JSON.stringify({
-          steps: [
-            { action: 'click', testId: 'go' },
-            { action: 'text', testId: 'go', value: '2' }
-          ]
-        })
-      };
+      t.mock.method(os, 'availableParallelism', () => (remote ? 2 : 5));
+      t.mock.method(os, 'totalmem', () => 8 * 2 ** 30);
+      t.mock.method(process, 'availableMemory', () => 7 * 2 ** 30);
+      const started = Promise.withResolvers(),
+        release = Promise.withResolvers();
+      let first = true;
+      const f = await fixture(t, {
+        titles: ['Build'],
+        browserImpl: async config => ({
+          passed: true,
+          viewports: config.viewports.map(v => ({ ...v, passed: true })),
+          checks: config.viewports.map(v => ({ viewport: v.name, passed: true })),
+          evidenceFiles: []
+        }),
+        files: async (ticket, dir, checks, onRemote) => {
+          if (first) {
+            first = false;
+            if (remote) onRemote(true);
+            started.resolve();
+            await release.promise;
+          }
+          await mkdir(join(dir, 'web'), { recursive: true });
+          return {
+            'web/index.html': '<button data-testid="go" onclick="this.textContent=2">Show</button>',
+            'entry.test.mjs':
+              "import test from 'node:test';import assert from 'node:assert';import fs from 'node:fs';test('entry',()=>assert.match(fs.readFileSync('web/index.html','utf8'),/Show/));",
+            'README.md': 'Build ' + ticket.projectId,
+            'peyton.browser.json': JSON.stringify({
+              steps: [
+                { action: 'click', testId: 'go' },
+                { action: 'text', testId: 'go', value: '2' }
+              ]
+            })
+          };
+        }
+      });
+      const input = { product: 'self-hosted', care: true, goal: 'Build a web tool.' };
+      const a = await f.post(input);
+      let b, second;
+      try {
+        await Promise.race([
+          started.promise,
+          new Promise((_, reject) => setTimeout(() => reject(Error('First job did not start')), 8000).unref())
+        ]);
+        await assert.rejects(f.post({ product: 'self-hosted' }), /idle/);
+        await assert.rejects(f.post({ product: 'web', goalFamilyId: 'fake' }), /idle/);
+        b = await f.post(input);
+        second = await Promise.race([
+          f.settled(b.projectId),
+          new Promise((_, reject) =>
+            setTimeout(
+              () =>
+                reject(
+                  Error(
+                    'Second build blocked: ' +
+                      JSON.stringify(f.app.store.all('runs').map(r => [r.type, r.status, r.error, r.goalError]))
+                  )
+                ),
+              13000
+            ).unref()
+          )
+        ]);
+        assert.equal(f.status(a.projectId).status, 'running');
+        assert.equal(await readFile(join(second.path, 'README.md'), 'utf8'), 'Build ' + b.projectId);
+      } finally {
+        release.resolve();
+      }
+      const one = await f.settled(a.projectId);
+      assert.notEqual(one.hash, second.hash);
+      assert.equal(await readFile(join(one.path, 'README.md'), 'utf8'), 'Build ' + a.projectId);
     }
-  });
-  const input = { product: 'self-hosted', care: true, goal: 'Build a web tool.' };
-  const a = await f.post(input);
-  let b, second;
-  try {
-    await Promise.race([
-      started.promise,
-      new Promise((_, reject) => setTimeout(() => reject(Error('First job did not start')), 8000).unref())
-    ]);
-    await assert.rejects(f.post({ product: 'self-hosted' }), /idle/);
-    await assert.rejects(f.post({ product: 'web', goalFamilyId: 'fake' }), /idle/);
-    b = await f.post(input);
-    second = await Promise.race([
-      f.settled(b.projectId),
-      new Promise((_, reject) =>
-        setTimeout(
-          () =>
-            reject(
-              Error(
-                'Second build blocked: ' +
-                  JSON.stringify(f.app.store.all('runs').map(r => [r.type, r.status, r.error, r.goalError]))
-              )
-            ),
-          13000
-        ).unref()
-      )
-    ]);
-    assert.equal(f.status(a.projectId).status, 'running');
-    assert.equal(await readFile(join(second.path, 'README.md'), 'utf8'), 'Build ' + b.projectId);
-  } finally {
-    release.resolve();
-  }
-  const one = await f.settled(a.projectId);
-  assert.notEqual(one.hash, second.hash);
-  assert.equal(await readFile(join(one.path, 'README.md'), 'utf8'), 'Build ' + a.projectId);
-});
+  );
 
 test('goal journeys can grow beyond 40 steps without dropping repeated or reordered checks', async t => {
   const { journeyRegression, goalBrowserProfile } = await import('../lib/goal-browser.mjs');

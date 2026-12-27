@@ -172,3 +172,88 @@ test('transport validation requires reducing real guards and keeping I/O outside
   assert.match(refactor(plan, unchangedGuards, part, test).error, /guards/);
   assert.match(refactor(plan, main, part, test, '').error, /Restore/);
 });
+
+// Sibling modules expose different APIs and invalid-input behavior, but
+// duplicate the same format validation. Neither has a common dependency.
+const unrelated = Array.from(
+  { length: 20 },
+  (_, i) => 'export function measure' + i + '(value) { return value.length + ' + i + '; }\n'
+).join('');
+const rule = '/^[A-Z]{3}-[0-9]{2}$/';
+const inputA =
+  'function accepts(value){if (!' +
+  rule +
+  '.test(value))return false; const digits=value.slice(4);return Number(digits)>0;}';
+const inputB =
+  'function sequence(text){if (!' +
+  rule +
+  '.test(text)) return null;const n=Number(text.slice(4)); return n>0?n:null;}';
+const normal = "function clean(text){return typeof text==='string'?text.trim():'';}";
+const header = "import {index} from './rules.mjs';";
+const guardCases = {
+  beforeA: unrelated + inputA + 'export function valid(x){return accepts(x);}',
+  beforeB: unrelated + inputB + 'export function read(x){return sequence(x);}',
+  afterA:
+    header +
+    unrelated +
+    'function accepts(value){const n=index(value);return n!==null;}export function valid(x){return accepts(x);}',
+  afterB:
+    header +
+    unrelated +
+    'function sequence(text){const n=index(text);return n;}export function read(x){return sequence(x);}',
+  helper:
+    'export function index(value){if(!' +
+    rule +
+    '.test(value))return null;const n=Number(value.slice(4));return n>0?n:null;}',
+  test: "import {index} from '../web/rules.mjs'; index('CAT-01');"
+};
+test('shared guards can consolidate rules across separate consumers while retaining each public interface', () => {
+  const { beforeA, beforeB, afterA, afterB, helper, test } = guardCases;
+  const plan = architectureOpportunity(sources(beforeA, beforeB));
+  assert.equal(plan.kind, 'sharedGuard');
+  assert.match(architectureGoal(plan), /sequence/);
+  assert.doesNotMatch(architectureGoal(plan), /A-Z|measure12|value\.slice/);
+  assert.equal(architectureOpportunity(sources(beforeA, beforeB.replace(rule, '/^[A-Z]{3}$/'))), undefined);
+  assert.equal(architectureOpportunity(sources(beforeA, beforeB.replace('return sequence(x)', 'return x'))), undefined);
+  const proof = refactor(plan, afterA, helper, test, afterB);
+  assert.equal(proof.architecture.kind, 'sharedGuard');
+  assert.equal(proof.architecture.before - proof.architecture.after, 4);
+  for (const [a, b, part, tests] of [
+    [afterA, afterB.replace('return sequence(x)', 'return true'), helper, test],
+    [afterA, afterB.replace('sequence(text)', 'sequence(text, other)'), helper, test],
+    [afterA, afterB.replace('return n;', 'return null;'), helper, test],
+    [afterA, afterB.replace('index(text)', 'index("CAT-01")'), helper, test],
+    [afterA, afterB.replace('const n=index(text);', ''), helper, test],
+    [afterA.replace('return n!==null;', 'return ' + rule + '.test(value)&&n!==null;'), afterB, helper, test],
+    [afterA, afterB, helper.replace(rule, '/^[A-Z]$/'), test],
+    [afterA, afterB, helper.replace('const n', 'fetch(value);const n'), test],
+    [afterA, afterB, helper, test.replace("index('CAT-01')", 'index')],
+    [afterA, afterB, helper + "import './api.mjs';", test]
+  ])
+    assert.ok(refactor(plan, a, part, tests, b).error);
+});
+
+test('common normalization must remain self-contained and move unchanged with both consumers wired', () => {
+  const a = unrelated + 'export function left(value){return clean(value);}',
+    b = unrelated + 'export function right(name){return clean(name);}';
+  const plans = architectureOpportunities(sources(normal + a, normal + b));
+  assert.equal(plans.length, 1);
+  const [plan] = plans;
+  assert.equal(plan.kind, 'sharedHelper');
+  assert.match(architectureGoal(plan), /normalization|unchanged/);
+  const head = "import {clean} from './rules.mjs';";
+  const test = "import {clean} from '../web/rules.mjs';clean(' example ');";
+  const helper = 'export ' + normal;
+  assert.equal(refactor(plan, head + a, helper, test, head + b).architecture.kind, 'sharedHelper');
+  assert.match(refactor(plan, head + a, helper.replace('trim', 'toLowerCase'), test, head + b).error, /unchanged/);
+  assert.ok(refactor(plan, head + a, helper, test, b).error);
+  assert.ok(refactor(plan, head + a, helper, test, head + b.replace('clean(name)', 'clean("")')).error);
+  for (const body of [
+    normal.replace("''", 'fallback'),
+    normal.replace("''", 'trim'),
+    normal.replace('text.trim()', 'format(text)')
+  ]) {
+    assert.equal(architectureOpportunity(sources(body + a, body + b)), undefined);
+  }
+  assert.equal(architectureOpportunity(sources(normal + a, normal.replace('trim', 'toUpperCase') + b)), undefined);
+});

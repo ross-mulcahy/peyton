@@ -85,9 +85,33 @@ function workflowEvidence(journey, outcome) {
   </details>`;
 }
 
-export function productEvidence({ productSignal, productOutcome, journey }) {
+const metrics = {
+  lookupRecovery: 'Search recovery',
+  workflowCompletion: 'Completed edits',
+  saveSuccess: 'Save success'
+};
+function historyEvidence(history, policy, date) {
+  const observations = (history ?? []).filter(row => Object.hasOwn(metrics, row.metric)).slice(-14);
+  const plans = (policy ?? []).filter(
+    row => Object.hasOwn(metrics, row.metric) && ['rethink', 'cooldown'].includes(row.action)
+  );
+  if (!plans.length && !observations.length) return;
+  return html`${plans.map(row => html`<p><strong>${metrics[row.metric]}</strong> · ${row.action === 'cooldown' ? 'Targeted changes paused until' : 'Try a different approach if the issue persists before'} ${date(row.until)}</p>`)}
+  ${
+    observations.length > 0 &&
+    html`<details>
+    <summary>Feature outcomes · ${observations.length} ${observations.length === 1 ? 'observation' : 'observations'}</summary>
+    <ul>${observations.toReversed().map(row => html`<li>${date(row.at)} · ${row.title} · ${metrics[row.metric]} · ${comparison(row.status, row.changePp)}${!row.initial && ' · Updated'}</li>`)}</ul>
+    <p class="hint">Updated comparisons include earlier attempts on the same release. Counts overlap. A comparison can change as more attempts arrive.</p>
+  </details>`
+  }`;
+}
+export function productEvidence(
+  { productSignal, productOutcome, journey, productHistory, productPolicy },
+  date = String
+) {
   const workflow = ['workflowCompletion', 'lookupRecovery'].includes(productOutcome?.metric);
-  return html`${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
+  return html`${historyEvidence(productHistory, productPolicy, date)}${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
 }
 
 export function architectureEvidence(change) {
@@ -95,7 +119,9 @@ export function architectureEvidence(change) {
   const { before, after, extracted } = change;
   if (![before, after, extracted].every(n => Number.isSafeInteger(n) && n > 0) || after >= before) return;
   return html`<details>
-    <summary>Architecture · Module reduced from ${before} to ${after} statements</summary>
+    <summary>Architecture · ${['sharedGuard', 'sharedHelper'].includes(change.kind) ? 'Two modules reduced' : 'Module reduced'} from ${before} to ${after} statements</summary>
+    ${change.kind === 'sharedGuard' && html`<p>Two modules now share one input validation rule. The counts combine both original modules.</p>`}
+    ${change.kind === 'sharedHelper' && html`<p>Two modules now share one helper function. The counts combine both original modules.</p>`}
     ${change.kind === 'sharedError' && html`<p>The controller and network client now use a shared error type.</p>`}
     ${change.kind === 'validation' && html`<p>Data validation now runs separately from network requests.</p>`}
     <p>The new module has ${extracted} statements and a separate test. Counts include declarations and executable statements.</p>

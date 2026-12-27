@@ -19,3 +19,17 @@ test('one cooldown across extractions, independent growth thresholds after trans
   assert.equal(eligibleExtraction(transferred, { ...plan, before: 120 }, next + week), true);
   assert.throws(() => portableBaseline({ ...baseline, sizes: { validation: -1 } }), /Invalid/);
 });
+
+test('a transferred consolidation baseline is independent of single module extractions', () => {
+  const at = '2026-02-01T00:00:00.000Z',
+    week = 7 * 86400000;
+  const baseline = portableBaseline(
+    extractionBaseline({ at, statements: 110, sizes: { validation: 110 } }, { kind: 'sharedGuard', after: 156 }, at)
+  );
+  assert.deepEqual(baseline.sizes, { validation: 110, sharedGuard: 156 });
+  const next = Date.parse(at) + week;
+  assert.equal(eligibleExtraction(baseline, { kind: 'sharedHelper', before: 156 }, next - 1), false);
+  assert.equal(eligibleExtraction(baseline, { kind: 'sharedHelper', before: 156 }, next), true);
+  assert.equal(eligibleExtraction(baseline, { kind: 'sharedGuard', before: 194 }, next), false);
+  assert.equal(eligibleExtraction(baseline, { kind: 'sharedGuard', before: 195 }, next), true);
+});

@@ -194,7 +194,7 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
       ${projectAllocation(care)}
       ${backlogView(project, care)}
       ${architectureEvidence(care.architecture)}
-      ${productEvidence(care)}
+      ${productEvidence(care, date)}
       ${featureRoadmap(project, care)}
       ${enabled && care.briefCount >= maxRequests && html`<p class="hint">All ${maxRequests} request slots are full.</p>`}
       ${

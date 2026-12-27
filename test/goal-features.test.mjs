@@ -94,7 +94,7 @@ function fixture(t) {
         web: state.web ?? p.id
       }),
       launch: async (_, input, reserve) => {
-        reserve('b');
+        reserve(state.nextProject ?? 'b');
         launches.push(input);
       }
     });
@@ -654,4 +654,172 @@ test('sustained empty results drive one focused feature and an attributable rele
   const outcome = care.snapshot().b.productOutcome;
   assert.equal(outcome.metric, 'lookupRecovery');
   assert.equal(outcome.changePp, 67);
+});
+
+test('fresh samples can reverse an early result, trigger a different approach and suspend a second miss', async t => {
+  const { care, state, turns, launches, config, advance, restart, add, store } = fixture(t);
+  const prior = stats(6, 4);
+  state.site = live('a', prior);
+  state.tickets = [conflict];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  await restart().tick();
+  add('b', 'a', 6);
+  state.site = live('b', stats(5, 0), prior);
+  await restart().tick();
+  assert.equal(care.snapshot().b.productOutcome.changePp, 40);
+  assert.deepEqual(care.snapshot().b.productPolicy, []);
+  advance();
+  state.site = live('b', { ...stats(5, 6), internal: 'private-field' }, prior);
+  state.tickets = [{ ...conflict, title: 'Compare drafts on conflict' }];
+  await restart().tick();
+  const after = care.snapshot().b;
+  assert.equal(after.productOutcome.status, 'declined');
+  assert.equal(after.productPolicy[0].action, 'rethink');
+  assert.deepEqual(
+    after.productHistory.map(r => [r.status, r.initial]),
+    [
+      ['improved', true],
+      ['declined', false]
+    ]
+  );
+  assert.equal(after.backlog.length, 0);
+  assert.match(turns.at(-1).prompt, /"productHistory":\[\{"metric":"saveSuccess","status":"improved"/);
+  assert.doesNotMatch(turns.at(-1).prompt, /private-field|a-hash|b-hash|baselineAttempts/);
+  const next = {
+    ...conflict,
+    title: 'Keep a copy of the draft after conflict',
+    acceptance: 'After a conflict, copy the draft for later.'
+  };
+  state.tickets = [{ ...conflict, title: 'Compare drafts on conflict' }, next];
+  advance(6);
+  await restart().tick();
+  assert.deepEqual(
+    care.snapshot().b.backlog.map(x => x.title),
+    [next.title]
+  );
+  assert.match(turns.at(-1).prompt, /"action":"rethink"/);
+  assert.equal(care.snapshot().b.productHistory.length, 2);
+  state.nextProject = 'c';
+  await restart().tick();
+  assert.equal(launches.length, 2);
+  assert.equal(store.get('local_settings', 'goal-care:a').assessment.alternative, true);
+  add('c', 'b', 7);
+  state.site = live('c', stats(5, 6), stats(5, 6), 'b-hash');
+  await restart().tick();
+  assert.equal(care.snapshot().c.productPolicy[0].action, 'cooldown');
+  assert.deepEqual(
+    care.snapshot().c.productHistory.map(r => r.initial),
+    [true, false, true]
+  );
+  const end = care.snapshot().c.productPolicy[0].until;
+  state.tickets = [{ ...conflict, title: 'Another conflict fix' }, sort];
+  advance(7);
+  await restart().tick();
+  assert.deepEqual(
+    care.snapshot().c.backlog.map(x => x.title),
+    [sort.title]
+  );
+  assert.equal(care.snapshot().c.productPolicy[0].until, end);
+  assert.match(turns.at(-1).prompt, /"target":null/);
+  assert.match(turns.at(-1).prompt, /"action":"cooldown"/);
+  advance(21);
+  assert.deepEqual(care.snapshot().c.productPolicy, []);
+});
+
+test('one disappointing result never counts twice and changed baselines cannot influence it', async t => {
+  const { care, state, config, advance, restart, add } = fixture(t);
+  const prior = stats(7, 3);
+  state.site = live('a', prior);
+  state.tickets = [conflict];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  await care.tick();
+  add('b', 'a', 6);
+  state.site = live('b', stats(5, 5), prior);
+  await restart().tick();
+  const first = care.snapshot().b;
+  for (const site of [
+    live('b', stats(10, 5), prior, 'wrong'),
+    live('b', stats(11, 5), stats(5, 5)),
+    live('b', stats(12, 5), stats(7, 4)),
+    live('b', stats(6, 0), prior)
+  ]) {
+    state.site = site;
+    advance(0.25);
+    await restart().tick();
+    assert.deepEqual(care.snapshot().b.productHistory, first.productHistory);
+  }
+  state.site = live('b', stats(5, 7), prior);
+  advance();
+  await restart().tick();
+  assert.deepEqual(care.snapshot().b.productPolicy, first.productPolicy);
+  state.site = live('b', stats(33, 7), prior);
+  advance();
+  await restart().tick();
+  assert.deepEqual(care.snapshot().b.productPolicy, []);
+  assert.equal(care.snapshot().b.productOutcome.status, 'improved');
+});
+
+test('handoff carries bounded scheduling policy only, with no release observations or authority', () => {
+  const until = new Date().toISOString();
+  const policy = { metric: 'saveSuccess', action: 'cooldown', until };
+  const input = {
+    productPolicy: [{ ...policy, delivery: 'private' }],
+    productHistory: [{ changePp: 32 }],
+    productOutcome: { title: 'private' }
+  };
+  const moved = portableRoadmap(input);
+  assert.deepEqual(moved.productPolicy, [policy]);
+  assert.equal(moved.productHistory, undefined);
+  assert.equal(moved.productOutcome, undefined);
+  for (const other of [{ action: 'override' }, { until: 'invalid' }, { metric: 'untrusted' }]) {
+    assert.throws(() => portableRoadmap({ productPolicy: [{ ...policy, ...other }] }), /Invalid/);
+  }
+  assert.throws(() => portableRoadmap({ productPolicy: [policy, policy] }), /Invalid/);
+});
+
+test('a paused objective does not crowd out unrelated backup alerts or editor issues', async t => {
+  const { care, state, turns, config, store } = fixture(t);
+  state.site = {
+    ...live('a', stats(4, 4)),
+    journey: {
+      metric: 'workflowCompletion',
+      current: {
+        days: 1,
+        views: 4,
+        attempts: 6,
+        succeeded: 2,
+        friction: 3,
+        cancelled: 0,
+        features: { search: 0, edit: 4, create: 0, filter: 0, inspect: 0, refresh: 0 }
+      }
+    }
+  };
+  const editor = {
+    title: 'Fix invalid editor entries',
+    requirements: 'Keep drafts on validation failure.',
+    acceptance: 'Highlight missing fields.'
+  };
+  const backup = {
+    title: 'Highlight stale backups',
+    requirements: 'Show outdated backups.',
+    acceptance: 'Mark backups after the seventh day.'
+  };
+  config({ roadmap: true, continuous: true });
+  const prior = store.get('local_settings', 'goal-care:a');
+  const until = new Date(Date.now() + day).toISOString();
+  const pause = metric => ({ metric, action: 'cooldown', until });
+  store.put('local_settings', { ...prior, productPolicy: [pause('saveSuccess')] });
+  state.tickets = [conflict, editor, backup];
+  await care.tick();
+  assert.match(turns.at(-1).prompt, /"target":"workflowCompletion"/);
+  assert.equal(care.snapshot().a.backlog[0].title, editor.title);
+  store.put('local_settings', { ...prior, productPolicy: [pause('saveSuccess'), pause('workflowCompletion')] });
+  await care.tick();
+  assert.match(turns.at(-1).prompt, /"target":null/);
+  assert.deepEqual(
+    care.snapshot().a.backlog.map(x => x.title),
+    [backup.title]
+  );
 });

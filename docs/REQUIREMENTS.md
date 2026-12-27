@@ -110,6 +110,12 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-51** Count search and filter recovery, subsequent edits, validation corrections and retries on supported signed-in sites without collecting queries or records. Use recurring unresolved searches to target one bounded improvement and compare matching releases. Report observed counts separately from persistence. Preserve the ordered browser journey during automatic feature builds. Support up to 96 steps within the existing 64 KiB goal manifest while retaining the 40-step manual profile limit.
 
+**GD-52** Share managed ticket capacity across local and remote hosts. Credit only committed SSH dispatches, count active controllers and token reservations throughout, and require local headroom before a retry. Balance Proxmox leases by node with limits, bounded failover before sending and no replay after sending. Show host capacity and backoff in Personal Home.
+
+**GD-53** Identify shared input guards and identical private transformations across two web modules. Require a single independently tested helper used by both consumers, protect unrelated syntax and preserve separate size baselines.
+
+**GD-54** Reassess targeted feature outcomes for seven days as samples grow. Show recent observations in Home. Change course after a weak result and pause a repeatedly ineffective target for 28 days. Transfer scheduling restrictions without transferring local measurements.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.
