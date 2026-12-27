@@ -188,7 +188,8 @@ async function fixture(
     provider: 'codex',
     phases: ['Build']
   });
-  const until = async (fn, tries = 600) => {
+  // Three independent review rounds can exceed six seconds on hosted macOS.
+  const until = async (fn, tries = 6000) => {
     for (let i = 0; i < tries; i++) {
       if (fn()) return;
       await new Promise(r => setTimeout(r, 10));

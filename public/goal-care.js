@@ -25,7 +25,7 @@ const recovery = {
 };
 
 const limits =
-  'Peyton checks the app while idle and can fix recurring problems, fill gaps in test coverage and split oversized modules. Each project can use one maintenance build and one production repair per 24 hours. Each uses your subscription for up to 20 minutes and 2 million tokens, subject to shared portfolio limits.';
+  'Peyton checks the app when capacity permits and can fix recurring problems, fill gaps in test coverage and split oversized modules. Each project can use one maintenance build and one production repair per 24 hours. Each uses your subscription for up to 20 minutes and 2 million tokens, subject to shared portfolio limits.';
 
 const roadmapLimits =
   'Peyton chooses up to three features per cycle and builds them within the maintenance allowance. One subscription planning turn per 24 hours can use up to 3 minutes and 100,000 tokens.';
@@ -98,6 +98,7 @@ function backlogView(project, care) {
       item => html`<li>${item.kind === 'feature' && html`<span class="badge neutral">Feature · Priority ${item.priority}</span> `}<strong>${item.title}</strong> · ${item.reason} ${date(item.queuedAt)}
         ${item.kind === 'feature' && item.acceptance && html`<p><strong>Success criteria</strong> · ${item.acceptance}</p>`}
         ${item.kind === 'feature' && item.target === 'saveSuccess' && html`<p><strong>Target</strong> · Increase the share of successful saves.</p>`}
+        ${item.kind === 'feature' && item.target === 'lookupRecovery' && html`<p><strong>Target</strong> · Help people return to results after an empty search or filter.</p>`}
         ${item.kind === 'feature' && item.target === 'workflowCompletion' && html`<p><strong>Target</strong> · Increase the share of edits completed.</p>`}
         ${editable && html`<button type="button" class="text-button" data-action="care-dismiss" data-id="${project.id}:${item.id}" aria-label="Dismiss ${item.title}">Dismiss</button>`}
       </li>`

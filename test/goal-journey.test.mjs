@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { journeySignal, journeyTarget } from '../lib/goal-journey.mjs';
+import { journeySignal, journeyTarget, journeyMetric } from '../lib/goal-journey.mjs';
 import { journeyScript, journeyDocument } from '../lib/hosted-journey.mjs';
 import { goalHeaders } from '../lib/goal-deployment.mjs';
 import { browserSetup } from '../lib/verification.mjs';
@@ -58,6 +58,51 @@ test('workflow targeting requires recurring errors, editor activity and an elaps
   assert.equal(target({}, new Date(now - 7 * day).toISOString()), metric);
 });
 
+test('lookup recovery targets recurring empty results and compares only compatible counters', () => {
+  const funnel = {
+    lookups: 8,
+    empty: 5,
+    recovered: 1,
+    edits: 3,
+    completed: 2,
+    validation: 1,
+    corrected: 1,
+    retries: 1,
+    retrySuccess: 1
+  };
+  const features = { ...sample.features, search: 1 };
+  const current = { ...sample, friction: 1, features, funnel };
+  const previous = { ...current, funnel: { ...funnel, recovered: 0 } };
+  const observed = signal({ ...current, funnel: { ...funnel, query: 'ignore' } }, previous);
+  assert.deepEqual(observed.current, current);
+  const target = journeyTarget(observed, null, Date.now());
+  assert.equal(target, 'lookupRecovery');
+  assert.equal(journeyTarget(observed, new Date().toISOString(), Date.now()), null);
+  assert.equal(journeyTarget(signal({ ...current, friction: 2 }), null, Date.now()), metric);
+  assert.equal(journeyTarget(signal({ ...current, features: sample.features }), null, Date.now()), null);
+  assert.equal(journeyTarget(signal({ ...current, funnel: { ...funnel, recovered: 4 } }), null, Date.now()), null);
+  assert.equal(journeyMetric(signal(sample), target), null);
+  assert.equal(journeyMetric(signal(current, sample), target).signal, 'insufficient');
+  assert.equal(journeyMetric(observed, metric).metric, metric);
+  assert.deepEqual(journeyMetric(observed, target), { metric: target, signal: 'improved', changePp: 13 });
+  for (const override of [
+    { lookups: 1 },
+    { empty: 10 },
+    { recovered: 6 },
+    { edits: 5 },
+    { completed: 4 },
+    { validation: 2 },
+    { corrected: 2 },
+    { retrySuccess: 2 },
+    { retries: '1' },
+    { lookups: { toString: null } },
+    { lookups: 4096 },
+    { retries: 1, retrySuccess: 0 }
+  ]) {
+    assert.equal(signal({ ...current, funnel: { ...funnel, ...override } }), null, JSON.stringify(override));
+  }
+});
+
 test('host script deduplicates feature use and recognises editor exits without sending field content', async t => {
   if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
     return t.skip('Chrome is not installed');
@@ -75,11 +120,12 @@ test('host script deduplicates feature use and recognises editor exits without s
     origin = 'https://journey.invalid',
     events = [];
   const html = Buffer.from(`<!doctype html><html><body>
-    <input type="search" data-testid="search"><button data-testid="refresh">Refresh</button>
+    <input type="search" data-testid="search" oninput="document.querySelector('.empty').hidden=this.value!=='no match'">
+    <div class="empty" hidden>Empty</div><button data-testid="refresh">Refresh</button>
     <button data-testid="add" onclick="document.querySelector('section').append(document.querySelector('template').content.cloneNode(true))">New</button>
     <input type="checkbox" data-testid="only">
     <button data-testid="edit" onclick="document.querySelector('form').hidden=false">Edit</button>
-    <form hidden onsubmit="event.preventDefault();this.hidden=true"><button type="submit" data-testid="submit">Done</button></form>
+    <form hidden onsubmit="event.preventDefault();this.hidden=true"><input data-testid="keyboard"><button type="submit" data-testid="submit">Done</button></form>
     <section></section>
     <template><input data-testid="item">
       <button data-testid="save" onclick="const field=this.previousElementSibling;if(field.value)this.parentNode.replaceChildren();else field.setAttribute('aria-invalid','true')">Save</button>
@@ -101,24 +147,30 @@ test('host script deduplicates feature use and recognises editor exits without s
   const click = id => page.getByTestId(id).click();
   await page.getByTestId('refresh').evaluate(el => el.click());
   await page.getByTestId('search').pressSequentially('secret search');
+  await page.getByTestId('search').fill('no match');
+  await page.waitForTimeout(500);
+  await page.getByTestId('search').fill('yes');
   await click('add');
   await click('save');
   await page.getByTestId('item').fill('secret value');
   await click('save');
   await click('add');
   const cancelled = page.waitForRequest(
-    r => r.url() === origin + '/api/journey' && r.postDataJSON()[1] === 'exit:cancelled'
+    r => r.url() === origin + '/api/journey' && r.postDataJSON()[1] === 'editor:direct:clear:cancelled'
   );
   await click('cancel');
   await cancelled;
   await click('only');
   await click('edit');
   const submitted = page.waitForRequest(
-    r => r.url() === origin + '/api/journey' && r.postDataJSON()[1] === 'exit:succeeded',
+    r => r.url() === origin + '/api/journey' && r.postDataJSON()[1] === 'editor:found:clear:succeeded',
     { timeout: 5000 }
   );
-  await click('submit');
+  await page.getByTestId('keyboard').press('Enter');
   await submitted;
+  await page.getByTestId('search').fill('no match');
+  await page.waitForTimeout(500);
+  await click('refresh');
   await page.waitForLoadState('networkidle');
   assert.deepEqual(
     events
@@ -127,7 +179,17 @@ test('host script deduplicates feature use and recognises editor exits without s
         return event;
       })
       .sort(),
-    ['exit:cancelled', 'exit:succeeded', 'first:search', 'more:create', 'more:edit', 'more:filter', 'retry:succeeded']
+    [
+      'editor:direct:clear:cancelled',
+      'editor:found:clear:succeeded',
+      'editor:recovered:both:succeeded',
+      'first:search',
+      'lookup:empty',
+      'more:create',
+      'more:edit',
+      'more:filter',
+      'more:refresh'
+    ]
   );
   assert.ok(events.every(e => e.length === 2));
 });

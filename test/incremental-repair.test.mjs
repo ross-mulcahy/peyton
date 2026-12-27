@@ -396,7 +396,12 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
         ...(interrupted ? { maxTokens: 425000 } : {})
       });
       const mission = () => app.store.get('local_settings', 'autopilot:' + p.id);
-      for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
+      const waitForMission = async () => {
+        // Cold native checks and repeated repairs can take over 45s on a shared runner.
+        for (let i = 0; i < 4000 && mission().status === 'running'; i++) await wait(30);
+        assert.notEqual(mission().status, 'running', 'Timed out waiting for the repair mission to settle');
+      };
+      await waitForMission();
       if (adaptive) {
         const history = app.store.where('runs', 'ticketId', item.id);
         const trace = JSON.stringify([
@@ -447,7 +452,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
           /local implementation/
         );
         await post(route, { action: 'start', plan: next.plan, selection, offlineRecovery: true, ...limits });
-        for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
+        await waitForMission();
         const history = app.store.where('runs', 'ticketId', item.id).filter(r => r.id !== 'earlier-check');
         assert.equal(history[0].efficiency.skills[0].id, 'peyton-diagnose');
         const build = history[1];
@@ -510,7 +515,7 @@ print(json.dumps({'cart':{'totalCents':x['quantity']*x['priceCents']-x['discount
           selection: [{ ticketId: item.id, queueVersion: row.queueVersion }],
           ...limits
         });
-        for (let i = 0; i < 1500 && mission().status === 'running'; i++) await wait(30);
+        await waitForMission();
       }
       const runs = app.store.where('runs', 'ticketId', item.id);
       if (ordinary) {

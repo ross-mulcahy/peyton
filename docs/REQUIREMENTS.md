@@ -104,6 +104,12 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-48** Share maintenance ticket capacity and rolling subscription allowances across Personal self-hosted project families. Rotate access within priority groups, reserve separate incident capacity, persist debits before launch and enforce worker limits at dispatch. Show remaining allowances in Home.
 
+**GD-49** Allow independent managed Personal self-hosted builds to share a coordinator across planning, ticket execution, review and delivery. Limit admissions to four families and available worker capacity. Revalidate grants, ownership, queue state, dependencies and independent budgets. Keep one final verification at a time and preserve exclusive maintenance operations.
+
+**GD-50** Identify coupled error types and mixed validation and network logic alongside UI extraction candidates. Verify the resulting module boundaries, preserve existing tests, require new coverage and retain strategy-specific size baselines through ownership transfer.
+
+**GD-51** Count search and filter recovery, subsequent edits, validation corrections and retries on supported signed-in sites without collecting queries or records. Use recurring unresolved searches to target one bounded improvement and compare matching releases. Report observed counts separately from persistence. Preserve the ordered browser journey during automatic feature builds. Support up to 96 steps within the existing 64 KiB goal manifest while retaining the 40-step manual profile limit.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

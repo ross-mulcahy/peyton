@@ -1,3 +1,4 @@
+import { familyRequest } from '../lib/goal-membership.mjs';
 import { portfolioRequest, portfolio } from '../lib/goal-portfolio.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -85,6 +86,7 @@ test('maintenance is opt-in, pause survives restart and the verified lineage sha
     name: 'Sample · Improvement',
     previousProjectId: 'a',
     goal: 'Add a filter.',
+    [familyRequest]: 'a',
     [portfolioRequest]: launches[0][portfolioRequest],
     maxTokens: 2000000,
     maxMinutes: 20

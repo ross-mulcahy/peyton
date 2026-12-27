@@ -859,3 +859,66 @@ test('authenticated journey counters follow healthy deliveries, exclude stale pa
   assert.equal(report().journey, undefined);
   assert.equal(report().status, 'healthy');
 });
+
+test('existing journey buckets upgrade in place, counting a lookup with an edit as one bounded submission', async t => {
+  const f = await boundFixture(t);
+  const { site, dir, add, data } = f;
+  const served = await start(f);
+  const first = await add(null, 'personal', '<html><body>Notes</body></html>');
+  await syncSite(site, first.id, dir);
+  await recoverSite(site, f.port, { inspect: async () => null });
+  const pointer = site.pointer();
+  const report = () => recoveryReports(dir).get(first.id).journey;
+  const db = new DatabaseSync(join(data, 'site.sqlite'));
+  f.cleanup.defer(() => db.close());
+  db.exec(`CREATE TABLE journey_outcomes (
+    release TEXT NOT NULL, tracking TEXT NOT NULL, day INTEGER NOT NULL,
+    n_attempts INTEGER NOT NULL,n_succeeded INTEGER NOT NULL,n_cancelled INTEGER NOT NULL,n_friction INTEGER NOT NULL,
+    n_views INTEGER NOT NULL,n_create INTEGER NOT NULL,n_edit INTEGER NOT NULL,n_search INTEGER NOT NULL,n_filter INTEGER NOT NULL,
+    n_refresh INTEGER NOT NULL,n_inspect INTEGER NOT NULL,PRIMARY KEY(release,tracking,day)
+  ) STRICT`);
+  db.prepare('INSERT INTO journey_outcomes VALUES(?,?,?,1,1,0,0,1,0,1,1,0,0,0)').run(
+    pointer.active,
+    pointer.tracking,
+    Math.floor(Date.now() / 86400000)
+  );
+  assert.equal(report().current.succeeded, 1);
+  assert.equal(report().current.funnel, undefined);
+  const { code } = await site.admin('session', {});
+  const auth = await served('/api/unlock', { method: 'POST', headers: { origin }, body: { code } });
+  const headers = { cookie: auth.headers['set-cookie'][0].split(';')[0], origin };
+  const token = (await served('/', { headers })).text.match(/data-scope="([a-f0-9]{64})"/)[1];
+  const post = async event => (await served('/api/journey', { method: 'POST', headers, body: [token, event] })).status;
+  for (const event of [
+    'editor:direct:secret:left',
+    'lookup:direct',
+    'editor:empty:clear',
+    'editor:found:clear:left:secret',
+    'lookup:empty:secret'
+  ])
+    assert.equal(await post(event), 400);
+  for (const event of [
+    'editor:recovered:both:succeeded',
+    'lookup:empty',
+    'editor:found:retry:cancelled',
+    'editor:direct:invalid:left',
+    'exit:succeeded'
+  ])
+    assert.equal(await post(event), 204);
+  assert.equal(report().current.succeeded, 3);
+  assert.deepEqual(report().current.funnel, {
+    lookups: 3,
+    empty: 2,
+    recovered: 1,
+    edits: 2,
+    completed: 1,
+    validation: 2,
+    corrected: 1,
+    retries: 2,
+    retrySuccess: 1
+  });
+  db.exec('UPDATE journey_outcomes SET n_lookups=4090');
+  assert.equal(await post('lookup:found'), 204);
+  assert.equal(await post('lookup:found'), 400);
+  assert.equal(report().current.funnel.lookups, 4091);
+});
