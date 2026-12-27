@@ -58,6 +58,17 @@ function journeyTable({ current, previous }) {
       ${row('Page views with an interaction', s => s.views)}
       ${features.map(([key, name]) => row(name, s => s.features?.[key]))}
     </tbody>
+    ${
+      samples.some(s => s.funnel) &&
+      html`<tbody>
+      ${row('Search or filter sessions', s => s.funnel?.lookups)}
+      ${row('Sessions with no results', s => s.funnel?.empty)}
+      ${row('Returned to results', s => s.funnel?.recovered)}
+      ${row('Completed edits after a search or filter', s => s.funnel && html`${s.funnel.completed} of ${s.funnel.edits}`)}
+      ${row('Completed after validation errors', s => s.funnel && html`${s.funnel.corrected} of ${s.funnel.validation}`)}
+      ${row('Completed after retrying', s => s.funnel && html`${s.funnel.retrySuccess} of ${s.funnel.retries}`)}
+    </tbody>`
+    }
   </table>`;
 }
 
@@ -66,6 +77,7 @@ function workflowEvidence(journey, outcome) {
   if (!sample && !outcome) return;
   return html`<details>
     <summary>Workflow completion · ${sample ? comparison(sample.signal, sample.changePp) : 'Last feature outcome'}</summary>
+    ${outcome?.metric === 'lookupRecovery' && html`<p>Search recovery measures the share of search and filter sessions that avoid or recover from empty results. A comparison needs five sessions on each release.</p>`}
     ${featureOutcome(outcome)}
     ${sample && journeyTable(sample)}
     ${sample?.signal === 'insufficient' && html`<p class="hint">A comparison needs at least five editor exits on each release.</p>`}
@@ -74,7 +86,7 @@ function workflowEvidence(journey, outcome) {
 }
 
 export function productEvidence({ productSignal, productOutcome, journey }) {
-  const workflow = productOutcome?.metric === 'workflowCompletion';
+  const workflow = ['workflowCompletion', 'lookupRecovery'].includes(productOutcome?.metric);
   return html`${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
 }
 
@@ -84,6 +96,8 @@ export function architectureEvidence(change) {
   if (![before, after, extracted].every(n => Number.isSafeInteger(n) && n > 0) || after >= before) return;
   return html`<details>
     <summary>Architecture · Module reduced from ${before} to ${after} statements</summary>
+    ${change.kind === 'sharedError' && html`<p>The controller and network client now use a shared error type.</p>`}
+    ${change.kind === 'validation' && html`<p>Data validation now runs separately from network requests.</p>`}
     <p>The new module has ${extracted} statements and a separate test. Counts include declarations and executable statements.</p>
   </details>`;
 }

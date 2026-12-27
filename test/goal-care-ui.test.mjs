@@ -548,6 +548,8 @@ test('shared limits and project grants only accompany eligible Personal deliveri
   state.data.goalPortfolio = {
     projects: 2,
     workers: 8,
+    activeBuilds: 2,
+    buildSlots: 4,
     remaining: 2,
     limit: 4,
     incidentRemaining: 1,
@@ -561,6 +563,7 @@ test('shared limits and project grants only accompany eligible Personal deliveri
     allocation: { workers: 4, maxTokens: 2000000, status: 'eligible' }
   });
   const granted = render();
+  assert.match(granted, /Active builds<\/dt><dd>2 of 4/);
   assert.match(granted, /Maintenance portfolio · 2 projects/);
   assert.match(granted, /Worker limit<\/dt><dd>8/);
   assert.match(granted, /Builds left<\/dt><dd>2 of 4/);
@@ -636,9 +639,41 @@ test('module extraction reports the measured change only on the matching verifie
   care.architecture = { before: 320, after: 222, extracted: 102 };
   assert.match(render(), /Architecture · Module reduced from 320 to 222 statements/);
   assert.match(render(), /new module has 102 statements/);
+  care.architecture.kind = 'sharedError';
+  assert.match(render(), /shared error type/);
+  care.architecture.kind = 'validation';
+  assert.match(render(), /separately from network requests/);
   care.architecture.after = 320;
   assert.doesNotMatch(render(), /Architecture ·/);
   care.architecture.after = 222;
   mission.projectId = 'previous';
   assert.doesNotMatch(render(), /Architecture ·/);
+});
+
+test('search recovery is shown with its denominator and kept separate from save outcomes', () => {
+  const { render, care } = fixture();
+  const funnel = {
+    lookups: 6,
+    empty: 5,
+    recovered: 3,
+    edits: 2,
+    completed: 1,
+    validation: 1,
+    corrected: 1,
+    retries: 1,
+    retrySuccess: 0,
+    query: 'hidden query'
+  };
+  Object.assign(care, {
+    enabled: true,
+    journey: { metric: 'workflowCompletion', current: { funnel }, previous: {} },
+    backlog: [{ kind: 'feature', title: 'Clear filters', target: 'lookupRecovery' }],
+    productOutcome: { metric: 'lookupRecovery', title: 'Reset search', status: 'improved', changePp: 33 }
+  });
+  const output = render();
+  assert.match(output, /Target.*empty search/);
+  assert.match(output, /Search recovery measures/);
+  assert.match(output, /Returned to results<\/th><td>3<\/td><td>—/);
+  assert.match(output, /Completed after validation errors<\/th><td>1 of 1/);
+  assert.doesNotMatch(output, /Save success ·|hidden query/);
 });

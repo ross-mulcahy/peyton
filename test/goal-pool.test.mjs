@@ -1,3 +1,5 @@
+import { portfolioBusy } from '../lib/goal-portfolio.mjs';
+import { managedFamily } from '../lib/goal-membership.mjs';
 import test from 'node:test';
 import os from 'node:os';
 import assert from 'node:assert/strict';
@@ -9,6 +11,8 @@ import { createQueue, queueBlockers } from '../lib/queue.mjs';
 import { checkGoalPlan, goalDependencies, goalDraft } from '../lib/goal-plan.mjs';
 import {
   allowGoalOverlap,
+  allowPortfolioScope,
+  canShareCoordinator,
   goalTestFloor,
   goalTurnBudget,
   matchesGoalTicket,
@@ -544,4 +548,238 @@ test('portfolio grants limit both graph and paired ticket dispatch even on a lar
     assert.throws(() => goalTurnBudget(mission, [], ticket, 'verification', app), { code: 'PEYTON_WORK_BUSY' });
     app.active.clear();
   }
+});
+
+async function portfolioFixture(t) {
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-portfolio-pool-');
+  const store = createStore(dir);
+  cleanup.defer(() => store.close());
+  const app = {
+    store,
+    active: new Map(),
+    autopilot: { status: id => store.get('local_settings', 'autopilot:' + id) }
+  };
+  const make = (id, cap = 1) => {
+    const p = {
+      ...project,
+      id,
+      path: '/builds/' + id,
+      goalFamilyId: id,
+      goalWorkerCap: cap,
+      goalSelfHosted: true,
+      goalWeb: true,
+      goalApi: true,
+      goalPersistent: true,
+      localWorkers: true
+    };
+    store.put('projects', p);
+    store.put('local_settings', { id: 'goal-care:' + id, initialWorkers: cap });
+    const ticketId = id + '-ticket',
+      jobId = id + '-queue';
+    const state = {
+      ...mission,
+      id: 'autopilot:' + id,
+      projectId: id,
+      goalRunId: id + '-plan',
+      runId: id + '-mission',
+      ticketIds: [ticketId]
+    };
+    store.put('local_settings', state);
+    const task = draft(id, undefined);
+    store.put('runs', {
+      ...plan,
+      id: state.goalRunId,
+      context: { project: p },
+      projectId: id,
+      importedTicketIds: [ticketId],
+      result: checkGoalPlan({ tickets: [task] }, p)
+    });
+    const ticket = {
+      ...tickets[0],
+      ...goalDraft(task, true, p),
+      id: ticketId,
+      projectId: id,
+      goalRunId: state.goalRunId,
+      goalFinal: true,
+      goalGraph: false,
+      dependencies: []
+    };
+    store.put('tickets', ticket);
+    const job = { id: jobId, projectId: id, ticketId, missionId: state.runId, status: 'queued' };
+    store.put('queue', job);
+    const run = {
+      id: id + '-run',
+      projectId: id,
+      ticketId,
+      missionId: state.runId,
+      status: 'running',
+      queueId: jobId,
+      type: 'execute',
+      provider: 'codex',
+      tokenAllowance: 400000
+    };
+    return {
+      p,
+      ticket,
+      state,
+      job,
+      run,
+      can: () => allowGoalOverlap(app, ticketId, jobId),
+      activate() {
+        store.put('queue', { ...job, status: 'running', activeRunId: run.id });
+        store.put('runs', run);
+        app.active.set(run.id, new AbortController());
+      }
+    };
+  };
+  return { app, store, make };
+}
+
+test('managed serial tickets share host capacity across roots while keeping independent limits', async t => {
+  const readings = machine(t, 3);
+  const { app, store, make } = await portfolioFixture(t);
+  const a = make('alpha'),
+    b = make('beta'),
+    c = make('gamma');
+  a.activate();
+  assert.equal(allowPortfolioScope(app, 'alpha'), false);
+  assert.equal(allowPortfolioScope(app, 'beta'), true);
+  assert.equal(canShareCoordinator(app, null), true);
+  assert.equal(b.can(), true);
+  assert.equal(goalTurnBudget(b.state, [], b.ticket, 'execute', app), 400000);
+  b.activate();
+  assert.equal(canShareCoordinator(app, 'gamma'), false);
+  assert.equal(canShareCoordinator(app, 'gamma', true), true);
+  assert.equal(c.can(), false);
+  assert.throws(() => goalTurnBudget(c.state, [], c.ticket, 'execute', app), { code: 'PEYTON_WORK_BUSY' });
+  readings.cores = 4;
+  assert.equal(c.can(), true);
+  for (const field of [
+    { goalFamilyId: 'beta' },
+    { goalWorkerCap: 4 },
+    { workspace: 'work' },
+    { goalSelfHosted: false },
+    { restoredAt: 'restored' }
+  ]) {
+    store.put('projects', { ...a.p, ...field });
+    assert.equal(c.can(), false, JSON.stringify(field));
+  }
+  store.put('projects', a.p);
+  assert.equal(c.can(), true);
+  app.active.get(a.run.id).abort();
+  assert.equal(c.can(), false);
+  assert.equal(canShareCoordinator(app, 'gamma', true), true);
+  app.active.delete(a.run.id);
+  assert.equal(c.can(), true);
+  assert.equal(app.active.get(b.run.id).signal.aborted, false);
+});
+
+test('scoping, planning and delivery must carry distinct trusted grants to share ticket slots', async t => {
+  machine(t);
+  const { app, store, make } = await portfolioFixture(t);
+  const a = make('alpha'),
+    b = make('beta'),
+    c = make('gamma');
+  const run = {
+    id: 'scope-alpha',
+    projectId: a.p.id,
+    status: 'running',
+    type: 'scope',
+    provider: 'codex',
+    context: { project: a.p }
+  };
+  app.active.set(run.id, new AbortController());
+  store.put('runs', run);
+  assert.equal(b.can(), false);
+  store.put('runs', { ...run, goal: { maxTokens: 400000 } });
+  assert.equal(b.can(), true);
+  assert.equal(a.can(), false);
+  store.put('runs', {
+    ...run,
+    goalFamilyId: a.p.id,
+    featureRoadmap: true,
+    benchmarkTextOnly: true,
+    startedAt: 'now',
+    allowEdits: false
+  });
+  assert.equal(b.can(), false);
+  store.put('local_settings', { id: 'goal-care:alpha', initialWorkers: 1, projectId: a.p.id, roadmapAt: 'now' });
+  assert.equal(b.can(), true);
+  assert.equal(a.can(), false);
+  const controller = new AbortController();
+  app.missionCheck = { projectId: b.p.id, runId: b.state.runId, controller };
+  app.active.set('delivery:beta', controller);
+  assert.equal(c.can(), false);
+  store.put('local_settings', { ...b.state, packaging: true });
+  assert.equal(c.can(), true);
+  app.active.set('delivery:beta', new AbortController());
+  assert.equal(c.can(), false);
+});
+
+test('a managed paired worker cannot spend the same reserved budget when another project frees a slot', async t => {
+  machine(t, 3);
+  const { app, make } = await portfolioFixture(t);
+  const a = make('alpha'),
+    b = make('beta', 2);
+  const ticket = { ...b.ticket, concurrent: { paths: ['unit.js'] } };
+  a.activate();
+  const reserve = goalTurnBudget(b.state, [], ticket, 'execute', app);
+  assert.equal(reserve, 400000);
+  b.activate();
+  app.active.delete(a.run.id);
+  assert.throws(() => goalTurnBudget(b.state, [{ ...b.run, tokenAllowance: reserve }], ticket, 'execute', app), {
+    code: 'PEYTON_WORK_BUSY'
+  });
+  app.active.delete(b.run.id);
+  assert.equal(goalTurnBudget(b.state, [], ticket, 'execute', app), 200000);
+});
+
+test('admission holds slots between tickets, respects falling capacity and lets paid scopes finish', async t => {
+  const readings = machine(t, 10);
+  const { app, make, store } = await portfolioFixture(t);
+  app.hasActive = () => app.active.size > 0;
+  make('alpha');
+  make('beta');
+  make('gamma');
+  assert.equal(portfolioBusy(app, 'alpha'), true);
+  assert.equal(portfolioBusy(app, 'delta'), false);
+  readings.cores = 4;
+  assert.equal(portfolioBusy(app, 'delta'), true);
+  assert.equal(portfolioBusy(app, 'delta', true), false);
+  readings.cores = 10;
+  const last = make('delta');
+  assert.equal(portfolioBusy(app, 'epsilon'), true);
+  store.put('local_settings', { ...last.state, status: 'finished' });
+  assert.equal(portfolioBusy(app, 'epsilon'), false);
+  store.put('projects', { ...last.p, goalFamilyId: null });
+  store.put('local_settings', last.state);
+  assert.equal(portfolioBusy(app, 'epsilon', true), true);
+});
+
+test('a concurrent successor requires its own reservation and unbroken verified lineage', async t => {
+  const { store, make } = await portfolioFixture(t);
+  const root = make('alpha'),
+    second = make('second'),
+    third = make('third');
+  const mid = { ...second.p, previousProjectId: root.p.id, initialTree: 'a', goalFamilyId: root.p.id };
+  const successor = { ...third.p, previousProjectId: mid.id, initialTree: 'b', goalFamilyId: root.p.id };
+  store.put('projects', mid);
+  store.put('projects', successor);
+  for (const [item, hash] of [
+    [root, 'a'],
+    [second, 'b']
+  ])
+    store.put('local_settings', { ...item.state, status: 'finished', delivery: { hash } });
+  const receipt = { id: 'goal-care:alpha', grant: { workers: 1 }, projectId: mid.id, followUpId: successor.id };
+  store.put('local_settings', receipt);
+  assert.equal(managedFamily(store, successor), 'alpha');
+  assert.equal(managedFamily(store, mid), null);
+  assert.equal(managedFamily(store, { ...successor, goalWorkerCap: 2 }), null);
+  for (const change of [{ handedOff: true }, { followUpId: 'other' }, { projectId: root.p.id }]) {
+    store.put('local_settings', { ...receipt, ...change });
+    assert.equal(managedFamily(store, successor), null);
+  }
+  store.put('local_settings', receipt);
+  store.put('projects', { ...mid, initialTree: 'changed' });
+  assert.equal(managedFamily(store, successor), null);
 });

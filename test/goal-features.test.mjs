@@ -603,3 +603,55 @@ test('a failed structural follow-up releases the pending assessment without an a
   assert.equal(store.get('local_settings', 'goal-care:a').assessment, null);
   assert.equal(launches.length, 1);
 });
+
+test('sustained empty results drive one focused feature and an attributable release comparison', async t => {
+  const { care, state, turns, launches, config, add, restart } = fixture(t);
+  const sample = recovered => ({
+    days: 1,
+    views: 6,
+    attempts: 0,
+    succeeded: 0,
+    cancelled: 0,
+    friction: 0,
+    features: { search: 6, edit: 0, create: 0, filter: 0, inspect: 0, refresh: 0 },
+    funnel: {
+      lookups: 6,
+      empty: 6,
+      recovered,
+      edits: 0,
+      completed: 0,
+      validation: 0,
+      corrected: 0,
+      retries: 0,
+      retrySuccess: 0,
+      query: 'never-send'
+    }
+  });
+  const before = sample(2);
+  state.site = { ...live('a', stats(0, 0)), journey: { metric: 'workflowCompletion', current: before } };
+  state.hints = ['search'];
+  state.tickets = [
+    sort,
+    {
+      title: 'Clear search when no results remain',
+      requirements: 'Return to all tasks.',
+      acceptance: 'Reset filters when the search is empty.'
+    }
+  ];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  assert.equal(care.snapshot().a.backlog[0].target, 'lookupRecovery');
+  assert.match(turns[0].prompt, /"recovered":2/);
+  assert.doesNotMatch(turns[0].prompt, /never-send/);
+  await restart().tick();
+  assert.match(launches[0].goal, /Improve recovery/);
+  add('b', 'a', 6);
+  state.site = {
+    ...live('b', stats(0, 0)),
+    journey: { metric: 'workflowCompletion', current: sample(6), previous: before, previousHash: 'a-hash' }
+  };
+  await restart().tick();
+  const outcome = care.snapshot().b.productOutcome;
+  assert.equal(outcome.metric, 'lookupRecovery');
+  assert.equal(outcome.changePp, 67);
+});

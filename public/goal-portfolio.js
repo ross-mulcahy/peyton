@@ -7,12 +7,13 @@ export function portfolioSummary(portfolio) {
   return html`<section class="goal-portfolio" aria-label="Maintenance portfolio">
     <h3>Maintenance portfolio · ${projects} ${projects === 1 ? 'project' : 'projects'}</h3>
     <dl>
+      ${portfolio.buildSlots && html`<div><dt>Active builds</dt><dd>${portfolio.activeBuilds} of ${portfolio.buildSlots}</dd></div>`}
       <div><dt>Worker limit</dt><dd>${workers}</dd></div>
       <div><dt>Builds left</dt><dd>${remaining} of ${limit}</dd></div>
       <div><dt>Repairs left</dt><dd>${incidentRemaining} of ${incidentLimit}</dd></div>
       <div><dt>Planning turns left</dt><dd>${plannerRemaining} of ${plannerLimit}</dd></div>
     </dl>
-    <p class="hint">Projects share ticket workers. Each build, repair or planning turn counts toward both project and portfolio limits for 24 hours.</p>
+    <p class="hint">Projects share ticket workers. Each automatic maintenance build, repair or planning turn counts toward both project and portfolio limits for 24 hours.</p>
   </section>`;
 }
 
