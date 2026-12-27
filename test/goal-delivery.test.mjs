@@ -123,12 +123,18 @@ async function fixture(t, options = {}) {
         }
         const files = options.files
           ? await options.files(run.context.ticket, directory, checks)
-          : run.context.ticket.title === 'Function'
+          : run.context.ticket.goalPreparation
             ? {
-                'app.js': 'module.exports = () => 2;',
-                'app.test.js': "require('node:test')('two',()=>require('node:assert').equal(require('./app.js')(),2));"
+                'boundary.test.js':
+                  "require('node:test')('boundary',()=>require('node:assert').equal(require('./app.js')(null),2));"
               }
-            : { 'README.md': 'Run node example.js', 'example.js': "console.log(require('./app.js')());" };
+            : run.context.ticket.title === 'Function'
+              ? {
+                  'app.js': 'module.exports = () => 2;',
+                  'app.test.js':
+                    "require('node:test')('two',()=>require('node:assert').equal(require('./app.js')(),2));"
+                }
+              : { 'README.md': 'Run node example.js', 'example.js': "console.log(require('./app.js')());" };
         if (options.reconsider) files['README.md'] = 'Run node --test';
         if (run.context.ticket.title === 'Update') {
           assert.equal(await readFile(join(directory, 'README.md'), 'utf8'), 'Run node example.js');
@@ -226,37 +232,55 @@ test('a transient host spawn error retries one check on the same isolated copy w
   assert.equal(checks[0].passed, true);
   assert.deepEqual(f.calls, ['scope', 'execute', 'review', 'execute', 'review']);
 });
-test('the last repair receives a new diagnostic strategy on repeated goal failures within the usual budget', async t => {
-  const prompts = [];
-  const failure = { passed: false, exitCode: 1, log: 'AssertionError', error: 'Failed' };
-  const f = await fixture(t, {
-    failedCheck: 1,
-    checkResponses: [failure, failure],
-    onExecute: prompt => prompts.push(prompt)
-  });
-  const { projectId } = await f.post();
-  await f.settled(projectId);
-  assert.deepEqual(f.calls, ['scope', 'execute', 'execute', 'execute', 'review', 'execute', 'review']);
-  assert.doesNotMatch(prompts[0], /GOAL REPAIR/);
-  assert.match(prompts[1], /Isolate the first failed case/);
-  assert.match(prompts[2], /Test a different root cause/);
-  assert.doesNotMatch(prompts[3], /GOAL REPAIR/);
-  const mission = (await f.api('GET', '/api/state')).autopilot.find(m => m.projectId === projectId);
-  assert.deepEqual(
-    mission.progress.replans.map(step => [step.trigger, step.stage]),
-    [
-      ['checks', 'superseded'],
-      ['checks', 'verified']
-    ]
+for (const expand of [true, false])
+  test(
+    'the last repair receives a new diagnostic strategy on repeated goal failures ' +
+      (expand ? 'within the usual budget' : 'when the budget cannot fund another ticket'),
+    async t => {
+      const prompts = [];
+      const failure = { passed: false, exitCode: 1, log: 'AssertionError', error: 'Failed' };
+      const f = await fixture(t, {
+        failedCheck: 1,
+        checkResponses: [failure, failure],
+        onExecute: prompt => prompts.push(prompt)
+      });
+      // The original repairs fit. Even a small usage charge leaves less than
+      // the two 100k shares required for an extra gate and final integration.
+      const { projectId } = await f.post(expand ? {} : { maxTokens: 200000 });
+      await f.settled(projectId);
+      assert.deepEqual(f.calls, [
+        'scope',
+        'execute',
+        'execute',
+        'execute',
+        'review',
+        ...(expand ? ['execute', 'review'] : []),
+        'execute',
+        'review'
+      ]);
+      assert.doesNotMatch(prompts[0], /GOAL REPAIR/);
+      assert.match(prompts[1], /Isolate the first failed case/);
+      assert.match(prompts[2], /Test a different root cause/);
+      for (const prompt of prompts.slice(3)) assert.doesNotMatch(prompt, /GOAL REPAIR/);
+      const mission = (await f.api('GET', '/api/state')).autopilot.find(m => m.projectId === projectId);
+      assert.deepEqual(
+        mission.progress.replans.map(step => [step.trigger, step.stage]),
+        [
+          ['checks', 'superseded'],
+          ['checks', 'verified']
+        ]
+      );
+      assert.equal(mission.progress.contained, false);
+      if (expand) assert.equal(mission.restructures[0].reason, 'recovery');
+      else assert.equal(mission.restructures, undefined);
+      for (const step of mission.progress.replans) {
+        const run = f.app.store.get('runs', step.runId);
+        assert.equal(step.id, mission.ticketIds[0]);
+        assert.equal(run.status, 'failed');
+        assert.equal(run.type, 'verification');
+      }
+    }
   );
-  assert.equal(mission.progress.contained, false);
-  for (const step of mission.progress.replans) {
-    const run = f.app.store.get('runs', step.runId);
-    assert.equal(step.id, mission.ticketIds[0]);
-    assert.equal(run.status, 'failed');
-    assert.equal(run.type, 'verification');
-  }
-});
 async function until(predicate, attempts = 500) {
   for (let i = 0; i < attempts; i++) {
     if (predicate()) return;
@@ -1078,3 +1102,57 @@ test('two failed builds on a recovered graph parent insert a reviewed regression
   assert.equal(plan.startedAt, state.budget.startedAt);
   assert.equal(plan.goal.maxTokens, state.limits.maxTokens);
 });
+
+for (const graph of [true, false]) {
+  test(
+    'a regression gate protects an intermediate ' +
+      (graph ? 'fan-out and join' : 'serial ticket') +
+      ' and leaves the delivery contract intact',
+    async t => {
+      const failure = { passed: false, exitCode: 1, log: 'AssertionError', error: 'Failed' };
+      const f = await fixture(t, {
+        titles: ['Function', 'Left', 'Right', 'Example'],
+        dependencies: graph ? [[], [1], [1], [2, 3]] : undefined,
+        checkResponses: [failure, failure],
+        files: (ticket, folder, checks) => {
+          if (ticket.title === 'Function')
+            return {
+              'app.js': 'module.exports = () => ' + checks + ';',
+              'app.test.js': "require('node:test')('two',()=>require('node:assert').equal(require('./app.js')(),2));"
+            };
+          if (ticket.title.startsWith('Regression coverage'))
+            return {
+              'boundary.test.js':
+                "require('node:test')('boundary',()=>require('node:assert').equal(require('./app.js')(null),2));"
+            };
+          if (ticket.title === 'Example')
+            return { 'README.md': 'Run node example.js', 'example.js': "console.log(require('./app.js')());" };
+          return { [ticket.title + '.js']: "module.exports=require('./app.js')();" };
+        }
+      });
+      const { projectId } = await f.post();
+      const delivery = await f.settled(projectId);
+      const state = f.status(projectId);
+      const [first, gate, left, right, last] = state.ticketIds;
+      assert.deepEqual(state.restructures, [{ original: 2, reason: 'recovery', prepId: gate, integrationId: left }]);
+      assert.deepEqual(
+        delivery.receipts.map(r => r.dependencies),
+        [[], [first], [gate], graph ? [gate] : [left], graph ? [left, right] : [right]]
+      );
+      assert.equal(delivery.tests.count, 2);
+      assert.equal(f.calls.filter(c => c === 'review').length, 5);
+      const plan = f.app.store.get('runs', state.goalRunId);
+      assert.deepEqual(
+        plan.result.tickets.map(t => t.dependsOn),
+        graph ? [[], [1], [1], [2, 3]] : Array(4).fill(undefined)
+      );
+      const sink = f.app.store.get('tickets', last);
+      assert.deepEqual(sink.goalPosition, { index: 5, total: 5, next: null });
+      assert.equal(sink.goalFinal, true);
+      assert.ok(sink.requirements.includes(request.goal));
+      if (graph) assert.match(sink.requirements, /Direct prerequisites in the plan \(1-based\): 3, 4\./);
+      assert.equal(f.app.store.get('tickets', gate).goalFinal, false);
+      assert.equal(state.budget.startedAt, plan.startedAt);
+    }
+  );
+}

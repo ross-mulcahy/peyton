@@ -90,6 +90,11 @@ test('offline handoff verifies the actual app, fences the author, and preserves 
     roadmapAt: at,
     roadmap: true,
     roadmapStatus: 'planned',
+    continuous: true,
+    cycleCount: 2,
+    dryCycles: 0,
+    targetAt: at,
+    productSignal: { secret: 'local-only' },
     backlog: [{ ...feature, extra: 'local-only' }],
     history: [{ detail: 'local-only' }]
   });
@@ -133,6 +138,10 @@ test('offline handoff verifies the actual app, fences the author, and preserves 
   assert.equal(care.incidentAt, at);
   assert.equal(care.attempt, runId);
   assert.equal(care.roadmapAt, at);
+  assert.equal(care.continuous, true);
+  assert.equal(care.cycleCount, 2);
+  assert.equal(care.targetAt, at);
+  assert.equal(care.productSignal, undefined);
   assert.deepEqual(care.backlog, [feature]);
   assert.equal(final.get('projects', id).path, join(to.goalRoot, id, 'Source'));
   final.close();

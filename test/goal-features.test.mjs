@@ -85,6 +85,7 @@ function fixture(t) {
   const restart = () =>
     createGoalCare(app, {
       clock: () => now,
+      readSites: () => (state.site ? new Map([['a', state.site]]) : new Map()),
       replay: async (_, p) => ({ status: 'passed', hints: state.hints, web: state.web ?? p.id }),
       launch: async (_, input, reserve) => {
         reserve('b');
@@ -102,8 +103,8 @@ function fixture(t) {
     launches,
     add,
     store,
-    advance: () => {
-      now += day;
+    advance: (days = 1) => {
+      now += day * days;
     }
   };
 }
@@ -297,5 +298,206 @@ test('verified control hints suppress duplicate proposals at planning and before
   await f.care.tick();
   assert.ok(f.launches[0].goal.includes(sort.title));
   assert.equal(f.care.snapshot().a.roadmapArchive[0].status, 'overlap');
+  assert.equal(launches.length, 0);
+});
+
+test('continuous renewal backs off after repeated empty or interrupted cycles and retains the daily reservation across restart', async t => {
+  const { config, state, turns, care, restart, advance } = fixture(t);
+  assert.throws(() => config({ continuous: true }), /maintenance/);
+  assert.throws(() => config({ roadmap: true, continuous: 1 }), /maintenance/);
+  state.tickets = [];
+  config({ roadmap: true, continuous: true });
+  for (const [index, days] of [1, 2, 4, 7, 7].entries()) {
+    await restart().tick();
+    const s = care.snapshot().a;
+    assert.equal(s.cycleCount, index + 1);
+    assert.equal(Date.parse(s.renewAt) - Date.parse(s.roadmapAt), days * day);
+    advance(days - 0.25);
+    await restart().tick();
+    assert.equal(turns.length, index + 1);
+    advance(0.25);
+  }
+  state.tickets = [sort];
+  await restart().tick();
+  assert.equal(care.snapshot().a.backlog.length, 1);
+  assert.equal(care.snapshot().a.renewAt, null);
+  assert.equal(turns.length, 6);
+  config({ roadmap: true, continuous: false, dismiss: care.snapshot().a.backlog[0].id });
+  advance(8);
+  await restart().tick();
+  assert.equal(turns.length, 6);
+  config({ roadmap: true, continuous: true });
+  await restart().tick();
+  assert.equal(turns.length, 7);
+  assert.equal(care.snapshot().a.backlog.length, 0);
+  config({ enabled: false });
+  advance(8);
+  await care.tick();
+  assert.equal(turns.length, 7);
+});
+
+const conflict = {
+  title: 'Keep drafts on edit conflict',
+  requirements: 'Keep drafts when someone saves first.',
+  acceptance: 'Show both versions before saving.'
+};
+const stats = (succeeded, conflicts) => ({ succeeded, conflicts, attempts: succeeded + conflicts, days: 1 });
+function live(id, current, previous = null, previousHash = 'a-hash') {
+  return {
+    id,
+    status: 'healthy',
+    runId: id + '-run',
+    hash: id + '-hash',
+    outcome: { metric: 'saveSuccess', current, previous, previousHash }
+  };
+}
+
+test('planning targets repeated conflicts, measures only the verified successor, and feeds the next cycle', async t => {
+  const { turns, care, state, config, advance, launches, add, restart } = fixture(t);
+  const before = stats(6, 4);
+  state.site = live('a', { ...before, private: 'private-payload' });
+  state.tickets = [sort, conflict, filter];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  assert.equal(care.snapshot().a.backlog.length, 1);
+  assert.equal(care.snapshot().a.backlog[0].target, 'saveSuccess');
+  assert.doesNotMatch(turns[0].prompt, /private-payload|a-hash/);
+  await restart().tick();
+  assert.equal(launches.length, 1);
+  assert.match(launches[0].goal, /stale-save/);
+  add('b', 'a', 6);
+  state.site = live('b', stats(4, 0), before);
+  await care.tick();
+  assert.equal(care.snapshot().b.productOutcome.status, 'measuring');
+  advance();
+  state.site = live('b', stats(10, 0), before, 'other');
+  await restart().tick();
+  assert.equal(care.snapshot().b.productOutcome.status, 'measuring');
+  assert.equal(turns.length, 1);
+  advance();
+  state.site = live('b', stats(9, 1), before);
+  await restart().tick();
+  const after = care.snapshot().b;
+  assert.equal(after.productOutcome.status, 'improved');
+  assert.equal(after.productOutcome.changePp, 30);
+  assert.equal(after.cycleCount, 2);
+  assert.match(turns[1].prompt, /"lastOutcome":\{.*"improved"/);
+  assert.doesNotMatch(turns[1].prompt, /a-hash|private-payload/);
+  assert.deepEqual(
+    after.backlog.map(x => x.title),
+    [sort.title, filter.title]
+  );
+  assert.equal(after.roadmapArchive[0].status, 'verified');
+});
+
+test('obsolete targeting retires when the save rate recovers before a build', async t => {
+  const { care, state, config, launches } = fixture(t);
+  state.site = live('a', stats(6, 4));
+  state.tickets = [conflict];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  state.site = live('a', stats(30, 4));
+  await care.tick();
+  assert.equal(launches.length, 0);
+  assert.equal(care.snapshot().a.roadmapArchive[0].status, 'retired');
+});
+
+test('missing outcomes expire and never block owner requests or turn thin evidence into success', async t => {
+  for (const owner of [false, true]) {
+    const { care, state, config, launches, add, advance, turns } = fixture(t);
+    state.site = live('a', stats(6, 4));
+    state.tickets = [conflict];
+    config({ roadmap: true, continuous: true });
+    await care.tick();
+    await care.tick();
+    add('b', 'a', 6);
+    state.site = undefined;
+    await care.tick();
+    advance(owner ? 1 : 7);
+    if (owner) config({ projectId: 'b', brief: 'Show timelines' });
+    await care.tick();
+    if (owner) assert.equal(launches.at(-1).goal, 'Show timelines');
+    else {
+      assert.equal(care.snapshot().b.productOutcome.status, 'inconclusive');
+      assert.equal(turns.length, 2);
+    }
+  }
+});
+
+test('rolling policy is portable without site measurements or extra authority', () => {
+  const state = {
+    continuous: true,
+    cycleCount: 3,
+    roadmap: true,
+    dryCycles: 2,
+    productSignal: { private: 'private' },
+    targetAt: new Date().toISOString()
+  };
+  const policy = portableRoadmap(state);
+  assert.equal(policy.cycleCount, 3);
+  assert.equal(policy.dryCycles, 2);
+  assert.equal(policy.continuous, true);
+  assert.equal(policy.productSignal, undefined);
+  assert.throws(() => portableRoadmap({ ...state, roadmap: false }), /Invalid/);
+  assert.throws(() => portableRoadmap({ ...state, dryCycles: 20 }), /Invalid/);
+});
+
+test('a restatement of the fixed access boundary cannot authorize a broader proposal', async t => {
+  const { care, state, config } = fixture(t);
+  const constraint =
+    'Use existing local records and permissions, preserve revision checks and require an explicit save.';
+  state.tickets = [
+    { ...conflict, requirements: 'Keep drafts. ' + constraint },
+    { ...sort, requirements: 'Change existing local records and permissions.' },
+    { ...filter, requirements: constraint + ' Request additional permissions.' }
+  ];
+  config({ roadmap: true });
+  await care.tick();
+  const queue = care.snapshot().a.backlog;
+  assert.equal(queue.length, 1);
+  assert.equal(
+    queue[0].reason,
+    'Keep drafts. Keep current access unchanged, preserve revision checks and require an explicit save.'
+  );
+});
+
+test('fresh evidence can move a focused fix ahead of remaining features without replacing them', async t => {
+  const { state, care, config, advance, turns, launches, add } = fixture(t);
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  const previous = care.snapshot().a.backlog[1];
+  await care.tick();
+  add('b', 'a', 6);
+  state.site = live('b', stats(6, 4));
+  state.tickets = [sort, conflict];
+  advance();
+  await care.tick();
+  assert.equal(turns.length, 2);
+  const items = care.snapshot().b.backlog;
+  assert.equal(items.length, 2);
+  assert.equal(items[0].target, 'saveSuccess');
+  assert.equal(items[1].id, previous.id);
+  assert.deepEqual(
+    items.map(i => i.priority),
+    [1, 2]
+  );
+  assert.match(turns[1].prompt, /"queued":\["Sort by date"\]/);
+  config({ projectId: 'b', brief: 'Add a chart' });
+  await care.tick();
+  assert.equal(launches.at(-1).goal, 'Add a chart');
+});
+
+test('missing site evidence cannot stall an unused queued target indefinitely', async t => {
+  const { state, care, config, advance, launches } = fixture(t);
+  state.site = live('a', stats(6, 4));
+  state.tickets = [conflict];
+  config({ roadmap: true });
+  await care.tick();
+  state.site = undefined;
+  await care.tick();
+  assert.equal(care.snapshot().a.backlog.length, 1);
+  advance(7);
+  await care.tick();
+  assert.equal(care.snapshot().a.backlog.length, 0);
   assert.equal(launches.length, 0);
 });

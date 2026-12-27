@@ -275,13 +275,16 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
         const selector = modal.querySelector('[name="product"]');
         const maintenance = note.querySelector?.('[name="care"]');
         const roadmap = note.querySelector?.('[name="roadmap"]');
+        const continuous = note.querySelector?.('[name="continuous"]');
         const sync = () => {
           note.hidden = selector.value !== 'self-hosted';
           if (maintenance) maintenance.disabled = note.hidden;
           if (roadmap) roadmap.disabled = note.hidden || !maintenance?.checked;
+          if (continuous) continuous.disabled = note.hidden || !maintenance?.checked || !roadmap?.checked;
         };
         selector.addEventListener('change', sync);
         maintenance?.addEventListener('change', sync);
+        roadmap?.addEventListener('change', sync);
         sync();
       }
     } else if (action === 'goal-deploy' || action === 'goal-offline') {
@@ -324,7 +327,10 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
       goal: values.goal,
       ...(product ? { product } : {}),
       ...(product === 'self-hosted' && state.workspace === 'personal' && values.care === 'on'
-        ? { care: true, ...(values.roadmap === 'on' && { roadmap: true }) }
+        ? {
+            care: true,
+            ...(values.roadmap === 'on' && { roadmap: true, ...(values.continuous === 'on' && { continuous: true }) })
+          }
         : {}),
       ...(cloud ? { cloudTeam } : {}),
       previousProjectId: dialog.key || undefined,
