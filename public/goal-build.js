@@ -140,6 +140,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     const available = state.data.goalAvailable?.[state.workspace] !== false;
     return html`<section class="panel"><div class="toolbar"><h2>Build from a goal</h2><button class="button primary" type="button" data-action="goal-build" ${!available && 'disabled'}>Build from goal</button></div>
   <p>${available ? 'Describe the result. Peyton plans the tickets, builds and tests each change, then delivers a working copy for feedback.' : 'Goal builds need a subscription worker and independent review enabled in this Space.'}</p>
+  ${care.portfolio(builds)}
   ${builds.map(({ project, mission, total, verified, active }) => {
     const plan = runs.find(r => r.projectId === project.id && r.goal);
     const roadmap = goalRoadmapView(mission, ticketById, runById);
@@ -199,7 +200,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
         : team
           ? 'Two programmers are working on this ticket'
           : active?.phaseName || 'Working through the plan';
-    return html`<article class="home-row"><div><p class="hint">${product && product + ' · '}${status}${total > 0 && html` · ${verified} of ${total} ${total === 1 ? 'ticket' : 'tickets'} verified`}</p><h3>${project.name}</h3>
+    return html`<article class="home-row goal-row"><div><p class="hint">${product && product + ' · '}${status}${total > 0 && html` · ${verified} of ${total} ${total === 1 ? 'ticket' : 'tickets'} verified`}</p><h3>${project.name}</h3>
    ${total > 0 && html`<progress aria-label="Tickets verified" max="${total}" value="${verified}"></progress>`}
    ${roadmap?.summary}
    ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy.${checkedWeb && ' Desktop and mobile checks passed.'} ${preview ? 'Preview in Chrome for 10 minutes. Preview data is temporary.' : 'Start with README.md.'}</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? activity : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
