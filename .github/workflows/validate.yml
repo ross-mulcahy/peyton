@@ -17,7 +17,7 @@ jobs:
     name: npm run validate (macOS)
     # Use distinct hosted macOS pools on the first attempt and retry.
     # Both run the complete validation suite.
-    runs-on: ${{ github.run_attempt == '1' && 'macos-26-intel' || 'macos-latest' }}
+    runs-on: ${{ github.run_attempt == '1' && 'macos-latest' || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
