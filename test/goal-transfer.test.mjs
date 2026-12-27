@@ -76,6 +76,7 @@ test('offline handoff verifies the actual app, fences the author, and preserves 
     id: randomUUID(),
     kind: 'feature',
     priority: 2,
+    target: 'workflowCompletion',
     title: 'Explain the answer',
     reason: 'Help with arithmetic',
     acceptance: 'Display a sum.',
@@ -95,6 +96,9 @@ test('offline handoff verifies the actual app, fences the author, and preserves 
     dryCycles: 0,
     targetAt: at,
     productSignal: { secret: 'local-only' },
+    architectureBaseline: { at, statements: 240 },
+    grant: { private: 'local-only' },
+    journey: { secret: 'local-only' },
     backlog: [{ ...feature, extra: 'local-only' }],
     history: [{ detail: 'local-only' }]
   });
@@ -142,6 +146,9 @@ test('offline handoff verifies the actual app, fences the author, and preserves 
   assert.equal(care.cycleCount, 2);
   assert.equal(care.targetAt, at);
   assert.equal(care.productSignal, undefined);
+  assert.deepEqual(care.architectureBaseline, { at, statements: 240 });
+  assert.equal(care.grant, undefined);
+  assert.equal(care.journey, undefined);
   assert.deepEqual(care.backlog, [feature]);
   assert.equal(final.get('projects', id).path, join(to.goalRoot, id, 'Source'));
   final.close();

@@ -530,3 +530,18 @@ test('two failed gates defer speculative starts, reserve resources for repairs, 
   queue.kick();
   await t.waitFor(() => assert.deepEqual(started, ['b']));
 });
+
+test('portfolio grants limit both graph and paired ticket dispatch even on a large machine', t => {
+  machine(t, 16);
+  const app = {
+    store: { get: () => ({ ...project, goalWorkerCap: 1 }) },
+    active: new Map(),
+    queue: { goalDemand: () => 6 }
+  };
+  for (const ticket of [{ goalGraph: true }, { concurrent: {} }]) {
+    assert.equal(goalTurnBudget(mission, [], ticket, 'execute', app), 400000);
+    app.active.set('peer', true);
+    assert.throws(() => goalTurnBudget(mission, [], ticket, 'verification', app), { code: 'PEYTON_WORK_BUSY' });
+    app.active.clear();
+  }
+});

@@ -1,0 +1,89 @@
+import { html } from './html.js';
+
+function comparison(status, changePp) {
+  if (status === 'inconclusive') return 'Inconclusive';
+  const label = { improved: 'Improved', stable: 'Stable', declined: 'Declined' };
+  if (!Object.hasOwn(label, status) || !Number.isFinite(changePp)) return 'Gathering evidence';
+  return html`${label[status]} · ${changePp > 0 && '+'}${changePp} percentage ${Math.abs(changePp) === 1 ? 'point' : 'points'}`;
+}
+
+function saveCounts(label, sample) {
+  if (!sample) return;
+  const { succeeded, attempts, conflicts, days } = sample;
+  return html`<li>${label} · ${succeeded} of ${attempts} saves succeeded · ${conflicts} ${conflicts === 1 ? 'conflict' : 'conflicts'} · ${days} active ${days === 1 ? 'day' : 'days'}</li>`;
+}
+
+function saveEvidence(productSignal, productOutcome) {
+  const saves = productSignal?.metric === 'saveSuccess' && productSignal.current ? productSignal : null;
+  if (!saves && !productOutcome) return;
+  return html`<details>
+    <summary>Save success · ${saves ? comparison(saves.signal, saves.changePp) : 'Last feature outcome'}</summary>
+    ${
+      saves &&
+      html`<ul>${saveCounts('Current release', saves.current)}${saveCounts('Previous release', saves.previous)}</ul>
+    ${saves.signal === 'insufficient' && html`<p class="hint">A comparison needs at least five save attempts on each release.</p>`}`
+    }
+    ${featureOutcome(productOutcome)}
+    <p class="hint">Peyton counts successful saves, conflicts and full storage across the signed-in app. A rate change alone cannot show whether a particular feature caused it.</p>
+  </details>`;
+}
+
+function featureOutcome(outcome) {
+  if (!outcome) return;
+  return html`<p>Latest feature measured · <strong>${outcome.title}</strong> · ${comparison(outcome.status, outcome.changePp)}</p>`;
+}
+
+const features = [
+  ['create', 'Create'],
+  ['edit', 'Edit'],
+  ['search', 'Search'],
+  ['filter', 'Filter'],
+  ['refresh', 'Refresh'],
+  ['inspect', 'Inspect']
+];
+
+function journeyTable({ current, previous }) {
+  const samples = previous ? [current, previous] : [current];
+  const row = (label, read) =>
+    html`<tr><th scope="row">${label}</th>${samples.map(s => html`<td>${read(s) ?? '—'}</td>`)}</tr>`;
+  return html`<table class="journey-table">
+    <thead><tr><th scope="col">Signed-in activity</th><th scope="col">Current release</th>${previous && html`<th scope="col">Previous release</th>`}</tr></thead>
+    <tbody>
+      ${row('Completed edits', s => html`${s.succeeded} of ${s.attempts}`)}
+      ${row('Discarded edits', s => s.cancelled)}
+      ${row('Edits with validation errors or retries', s => s.friction)}
+      ${row('Active days', s => s.days)}
+    </tbody>
+    <tbody>
+      ${row('Page views with an interaction', s => s.views)}
+      ${features.map(([key, name]) => row(name, s => s.features?.[key]))}
+    </tbody>
+  </table>`;
+}
+
+function workflowEvidence(journey, outcome) {
+  const sample = journey?.metric === 'workflowCompletion' && journey.current ? journey : null;
+  if (!sample && !outcome) return;
+  return html`<details>
+    <summary>Workflow completion · ${sample ? comparison(sample.signal, sample.changePp) : 'Last feature outcome'}</summary>
+    ${featureOutcome(outcome)}
+    ${sample && journeyTable(sample)}
+    ${sample?.signal === 'insufficient' && html`<p class="hint">A comparison needs at least five editor exits on each release.</p>`}
+    <p class="hint">An edit counts as complete when the editor closes after submission. Save success is measured separately. Each feature counts once per page view, even when used several times. Counts do not identify people or prove what caused a change.</p>
+  </details>`;
+}
+
+export function productEvidence({ productSignal, productOutcome, journey }) {
+  const workflow = productOutcome?.metric === 'workflowCompletion';
+  return html`${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
+}
+
+export function architectureEvidence(change) {
+  if (!change) return;
+  const { before, after, extracted } = change;
+  if (![before, after, extracted].every(n => Number.isSafeInteger(n) && n > 0) || after >= before) return;
+  return html`<details>
+    <summary>Architecture · Module reduced from ${before} to ${after} statements</summary>
+    <p>The new module has ${extracted} statements and a separate test. Counts include declarations and executable statements.</p>
+  </details>`;
+}

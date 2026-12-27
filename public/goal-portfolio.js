@@ -1,0 +1,25 @@
+import { html } from './html.js';
+
+export function portfolioSummary(portfolio) {
+  if (!portfolio?.projects) return;
+  const { projects, workers, remaining, limit, incidentRemaining, incidentLimit, plannerRemaining, plannerLimit } =
+    portfolio;
+  return html`<section class="goal-portfolio" aria-label="Maintenance portfolio">
+    <h3>Maintenance portfolio · ${projects} ${projects === 1 ? 'project' : 'projects'}</h3>
+    <dl>
+      <div><dt>Worker limit</dt><dd>${workers}</dd></div>
+      <div><dt>Builds left</dt><dd>${remaining} of ${limit}</dd></div>
+      <div><dt>Repairs left</dt><dd>${incidentRemaining} of ${incidentLimit}</dd></div>
+      <div><dt>Planning turns left</dt><dd>${plannerRemaining} of ${plannerLimit}</dd></div>
+    </dl>
+    <p class="hint">Projects share ticket workers. Each build, repair or planning turn counts toward both project and portfolio limits for 24 hours.</p>
+  </section>`;
+}
+
+export function projectAllocation({ enabled, allocation }) {
+  if (!enabled || !allocation || allocation.status === 'paused') return;
+  const { status, workers, maxTokens } = allocation;
+  if (status === 'waiting') return html`<p>Waiting for the next build allowance. Monitoring continues.</p>`;
+  if (!['active', 'eligible'].includes(status) || !workers || !maxTokens) return;
+  return html`<p>${status === 'active' ? 'Current build' : 'Build allowance'} · Up to ${workers} ticket ${workers === 1 ? 'worker' : 'workers'} · ${maxTokens.toLocaleString()} tokens</p>`;
+}

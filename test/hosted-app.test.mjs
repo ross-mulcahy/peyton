@@ -771,3 +771,91 @@ test('save counters bound to a single current receipt expire and cannot follow a
   late(200);
   assert.equal(sample().current.attempts, 0);
 });
+
+test('authenticated journey counters follow healthy deliveries, exclude stale pages and never leave the site', async t => {
+  const f = await boundFixture(t);
+  const { site, dir, add, data } = f;
+  const served = await start(f);
+  const first = await add(null, 'personal', '<!doctype html><html><body>Notes</body></html>');
+  const sync = () => syncSite(site, first.id, dir);
+  const monitor = () => recoverSite(site, f.port, { inspect: async () => null });
+  const report = () => recoveryReports(dir).get(first.id);
+  await sync();
+  await monitor();
+  const { code } = await site.admin('session', {});
+  const auth = await served('/api/unlock', { method: 'POST', headers: { origin }, body: { code } });
+  const headers = { cookie: auth.headers['set-cookie'][0].split(';')[0], origin };
+  const page = async () => (await served('/', { headers })).text.match(/data-scope="([a-f0-9]{64})"/)[1];
+  assert.equal((await served('/')).text, first.page);
+  assert.equal((await served('/', { headers: { cookie: 'invalid' } })).text, first.page);
+  const scope = await page();
+  const record = async (event, h = headers, token = scope) =>
+    (await served('/api/journey', { method: 'POST', headers: h, body: [token, event] })).status;
+  assert.equal(await record('first:create', { origin }), 401);
+  assert.equal(await record('first:create', { cookie: headers.cookie }), 403);
+  assert.equal(await record('first:create', { ...headers, origin: 'https://wrong.test' }), 403);
+  assert.equal(await record('first:create', { ...headers, 'sec-fetch-site': 'cross-site' }), 403);
+  assert.equal(await record('first:private-value'), 400);
+  assert.equal(await record('first:search:private-value'), 400);
+  assert.equal(await record('retry:edit'), 400);
+  assert.equal(report().journey, undefined);
+  for (const event of [
+    'first:create',
+    'more:filter',
+    'first:edit',
+    'exit:succeeded',
+    'retry:cancelled',
+    'retry:left',
+    'retry:succeeded',
+    'exit:succeeded'
+  ]) {
+    assert.equal(await record(event), 204);
+  }
+  const baseline = {
+    attempts: 5,
+    succeeded: 3,
+    cancelled: 1,
+    friction: 3,
+    days: 1,
+    views: 2,
+    features: { create: 1, edit: 1, filter: 1, search: 0, refresh: 0, inspect: 0 }
+  };
+  assert.deepEqual(report().journey, {
+    metric: 'workflowCompletion',
+    current: baseline,
+    previous: null,
+    signal: 'insufficient',
+    changePp: null
+  });
+  const next = await add(first, 'personal', first.page.replace('Notes', 'Sheets'));
+  await sync();
+  assert.equal(report(), undefined);
+  assert.equal(await record('exit:succeeded'), 400);
+  await monitor();
+  assert.deepEqual(report().journey.previous, baseline);
+  assert.equal(report().journey.previousHash, first.hash);
+  assert.equal(report().journey.signal, 'insufficient');
+  const current = await page();
+  assert.notEqual(current, scope);
+  assert.equal(await record('first:edit', headers, current), 204);
+  for (let i = 0; i < 5; i++) assert.equal(await record('exit:succeeded', headers, current), 204);
+  assert.equal(report().journey.signal, 'improved');
+  assert.equal(report().journey.changePp, 40);
+  const db = new DatabaseSync(join(data, 'site.sqlite'));
+  f.cleanup.defer(() => db.close());
+  const rows = JSON.stringify(db.prepare('SELECT * FROM journey_outcomes').all());
+  for (const secret of ['private-value', 'first:', 'exit:', 'retry:', code, headers.cookie, scope, current])
+    assert.ok(!rows.includes(secret));
+  const copy = join(dir, 'saved');
+  await site.backup(copy);
+  const snapshot = new DatabaseSync(join(copy, 'site.sqlite'), { readOnly: true });
+  assert.equal(snapshot.prepare("SELECT name FROM sqlite_schema WHERE name='journey_outcomes'").get(), undefined);
+  snapshot.close();
+  await add(next, 'personal', next.page);
+  await sync();
+  assert.equal(await record('exit:succeeded', headers, current), 400);
+  assert.notEqual(await page(), current);
+  db.exec('DROP TABLE journey_outcomes');
+  assert.equal(report().journey, undefined);
+  assert.equal(report().status, 'healthy');
+});

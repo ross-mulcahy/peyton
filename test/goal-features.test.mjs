@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createStore } from '../lib/store.mjs';
 import { createProviders, meteredProviders, workerProviders } from '../lib/providers.mjs';
 import { createGoalCare } from '../lib/goal-care.mjs';
+import { architectureRequest } from '../lib/goal-architecture.mjs';
 import { roadmapRequest } from '../lib/goal-structure.mjs';
 import { portableFeature, portableRoadmap, shippedSignals } from '../lib/goal-features.mjs';
 import { runCodex } from '../lib/workers.mjs';
@@ -86,7 +87,12 @@ function fixture(t) {
     createGoalCare(app, {
       clock: () => now,
       readSites: () => (state.site ? new Map([['a', state.site]]) : new Map()),
-      replay: async (_, p) => ({ status: 'passed', hints: state.hints, web: state.web ?? p.id }),
+      replay: async (_, p) => ({
+        status: 'passed',
+        hints: state.hints,
+        architecture: state.architecture,
+        web: state.web ?? p.id
+      }),
       launch: async (_, input, reserve) => {
         reserve('b');
         launches.push(input);
@@ -500,4 +506,100 @@ test('missing site evidence cannot stall an unused queued target indefinitely', 
   await care.tick();
   assert.equal(care.snapshot().a.backlog.length, 0);
   assert.equal(launches.length, 0);
+});
+
+test('workflow friction prioritises a bounded editor change and compares editor exits on the intended release', async t => {
+  const { care, state, turns, launches, config, add, advance, restart } = fixture(t);
+  const sample = (succeeded, friction) => ({
+    days: 1,
+    views: 4,
+    attempts: 6,
+    succeeded,
+    friction,
+    cancelled: 0,
+    features: { search: 3, edit: 2, create: 0, filter: 2, inspect: 0, refresh: 0, private: 'never-send' }
+  });
+  const before = sample(3, 3);
+  state.site = { ...live('a', stats(8, 0)), journey: { metric: 'workflowCompletion', current: before } };
+  state.tickets = [
+    sort,
+    {
+      title: 'Help correct errors in the editor',
+      requirements: 'Keep drafts on invalid input.',
+      acceptance: 'Highlight missing required fields.'
+    }
+  ];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  assert.equal(care.snapshot().a.backlog[0].target, 'workflowCompletion');
+  assert.match(turns[0].prompt, /"search":3/);
+  assert.doesNotMatch(turns[0].prompt, /never-send/);
+  await restart().tick();
+  assert.match(launches[0].goal, /error recovery/);
+  add('b', 'a', 6);
+  state.site = {
+    ...live('b', stats(9, 1), stats(6, 4)),
+    journey: { metric: 'workflowCompletion', current: sample(6, 0), previous: before, previousHash: 'wrong' }
+  };
+  await restart().tick();
+  assert.equal(care.snapshot().b.productOutcome.status, 'measuring');
+  state.site.journey.previousHash = 'a-hash';
+  advance();
+  await restart().tick();
+  assert.equal(care.snapshot().b.productOutcome.changePp, 50);
+  assert.equal(care.snapshot().b.productOutcome.metric, 'workflowCompletion');
+});
+
+test('planning turns share a separate rolling allowance, including paused and failed families', async t => {
+  const { care, config, store, turns, restart, advance } = fixture(t);
+  for (let i = 0; i < 6; i++)
+    store.put('local_settings', { id: 'goal-care:past' + i, roadmapAt: new Date().toISOString(), enabled: false });
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  assert.equal(turns.length, 0);
+  assert.equal(care.snapshot().a.roadmapRemaining, 1);
+  advance(1.1);
+  await restart().tick();
+  assert.equal(turns.length, 1);
+});
+
+const opportunity = { path: 'web/app.mjs', before: 400, limit: 360, reason: 'Mixed concerns' };
+test('only ongoing ownership requests an extraction, with no repeat until meaningful regrowth', async t => {
+  const { care, state, config, launches, add, advance, store, restart } = fixture(t);
+  state.architecture = opportunity;
+  config();
+  await care.tick();
+  assert.equal(launches.length, 0);
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  assert.deepEqual(launches[0][architectureRequest], opportunity);
+  add('b', 'a', 6);
+  const mission = store.get('local_settings', 'autopilot:b');
+  mission.delivery.architecture = { before: 400, after: 300, extracted: 100 };
+  store.put('local_settings', mission);
+  state.tickets = [];
+  await restart().tick();
+  assert.equal(care.snapshot().b.architecture.after, 300);
+  advance(6);
+  await restart().tick();
+  assert.equal(launches.length, 1);
+  advance(3);
+  state.architecture = { ...opportunity, before: 310 };
+  await restart().tick();
+  assert.equal(launches.length, 1);
+  advance(1);
+  state.architecture = opportunity;
+  await restart().tick();
+  assert.equal(launches.length, 2);
+});
+test('a failed structural follow-up releases the pending assessment without an automatic repeat', async t => {
+  const { care, state, config, launches, advance, store, restart } = fixture(t);
+  state.architecture = opportunity;
+  state.tickets = [];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  advance(2);
+  await restart().tick();
+  assert.equal(store.get('local_settings', 'goal-care:a').assessment, null);
+  assert.equal(launches.length, 1);
 });

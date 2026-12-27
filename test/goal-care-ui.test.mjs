@@ -542,3 +542,103 @@ test('restructured tickets link preparation to integration in the current plan o
   assert.match(markup, /Integration · #2 Integrate · Waiting · Needs #1/);
   assert.doesNotMatch(markup, /Original ticket 2|<feature>/);
 });
+
+test('shared limits and project grants only accompany eligible Personal deliveries', () => {
+  const { render, state, care, project } = fixture();
+  state.data.goalPortfolio = {
+    projects: 2,
+    workers: 8,
+    remaining: 2,
+    limit: 4,
+    incidentRemaining: 1,
+    incidentLimit: 2,
+    plannerRemaining: 3,
+    plannerLimit: 6
+  };
+  Object.assign(care, {
+    enabled: true,
+    incidentRemaining: 1,
+    allocation: { workers: 4, maxTokens: 2000000, status: 'eligible' }
+  });
+  const granted = render();
+  assert.match(granted, /Maintenance portfolio · 2 projects/);
+  assert.match(granted, /Worker limit<\/dt><dd>8/);
+  assert.match(granted, /Builds left<\/dt><dd>2 of 4/);
+  assert.match(granted, /Repairs left<\/dt><dd>1 of 2/);
+  assert.match(granted, /Planning turns left<\/dt><dd>3 of 6/);
+  assert.ok(granted.includes('Build allowance · Up to 4 ticket workers · ' + (2000000).toLocaleString() + ' tokens'));
+  state.data.goalPortfolio.remaining = 0;
+  care.allocation.status = 'waiting';
+  assert.match(render(), /Builds left<\/dt><dd>0 of 4/);
+  assert.match(render(), /Waiting for the next build allowance/);
+  care.allocation = { status: 'active', workers: 1, maxTokens: 1000000 };
+  assert.match(render(), /Current build · Up to 1 ticket worker ·/);
+  care.enabled = false;
+  assert.doesNotMatch(render(), /Maintenance portfolio|ticket worker ·/);
+  care.enabled = true;
+  project.goalHandedOff = true;
+  assert.doesNotMatch(render(), /Maintenance portfolio|ticket worker ·/);
+  project.goalHandedOff = false;
+  state.workspace = 'work';
+  assert.doesNotMatch(render(), /Maintenance portfolio|ticket worker ·/);
+});
+
+test('workflow evidence separates editor exits from persistence, counts feature views and omits unrecognised details', () => {
+  const { render, state, care } = fixture();
+  const current = {
+    attempts: 5,
+    succeeded: 3,
+    cancelled: 1,
+    friction: 2,
+    days: 2,
+    views: 4,
+    features: { create: 3, edit: 2, search: 4, filter: 1, refresh: 0, inspect: 0, privateKey: 'sensitive' }
+  };
+  Object.assign(care, {
+    enabled: true,
+    journey: { metric: 'workflowCompletion', current, signal: 'insufficient' },
+    backlog: [{ kind: 'feature', title: 'Review changes', target: 'workflowCompletion' }]
+  });
+  const initial = render();
+  assert.match(initial, /Workflow completion · Gathering evidence/);
+  assert.match(initial, /five editor exits on each release/);
+  assert.match(initial, /Target.*share of edits completed/);
+  assert.match(initial, /Completed edits<\/th><td>3 of 5/);
+  assert.match(initial, /Discarded edits<\/th><td>1/);
+  assert.match(initial, /validation errors or retries<\/th><td>2/);
+  assert.match(initial, /Page views with an interaction<\/th><td>4/);
+  assert.match(initial, /Filter<\/th><td>1/);
+  assert.match(initial, /Inspect<\/th><td>0/);
+  assert.doesNotMatch(initial, /privateKey|sensitive|Previous release|percentage points/);
+  Object.assign(care.journey, {
+    signal: 'improved',
+    changePp: 20,
+    previous: { ...current, succeeded: 2 }
+  });
+  care.productOutcome = { metric: 'workflowCompletion', title: '<Editor>', status: 'improved', changePp: 20 };
+  care.productSignal = { metric: 'saveSuccess', current, signal: 'insufficient' };
+  const compared = render();
+  assert.match(compared, /Workflow completion · Improved · \+20 percentage points/);
+  assert.match(compared, /Completed edits<\/th><td>3 of 5<\/td><td>2 of 5/);
+  assert.match(compared, /&lt;Editor&gt;[\s\S]*Save success · Gathering evidence/);
+  assert.equal(compared.match(/&lt;Editor&gt;/g).length, 1);
+  assert.doesNotMatch(compared, /<Editor>|five editor exits/);
+  care.journey = null;
+  assert.match(render(), /Workflow completion · Last feature outcome/);
+  assert.doesNotMatch(render(), /Completed edits/);
+  state.workspace = 'work';
+  assert.doesNotMatch(render(), /&lt;Editor&gt;|Workflow completion|share of edits/);
+});
+
+test('module extraction reports the measured change only on the matching verified release', () => {
+  const { render, care, mission } = fixture();
+  assert.doesNotMatch(render(), /Architecture ·/);
+  care.architecture = { before: 320, after: 222, extracted: 102 };
+  assert.match(render(), /Architecture · Module reduced from 320 to 222 statements/);
+  assert.match(render(), /new module has 102 statements/);
+  care.architecture.after = 320;
+  assert.doesNotMatch(render(), /Architecture ·/);
+  care.architecture.after = 222;
+  mission.projectId = 'previous';
+  assert.doesNotMatch(render(), /Architecture ·/);
+});
