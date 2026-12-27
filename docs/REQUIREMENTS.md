@@ -98,6 +98,12 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 
 
+**GD-46** Measure feature use by active page view and editor completion, cancellation and repeated friction on compatible signed-in managed releases. Bind observations to the active delivery and retain only bounded counters. Use confirmed aggregate evidence for roadmap selection, recheck targets before work and compare the same metric across matching releases. Never treat a browser exit as proof of persistence.
+
+**GD-47** During continuous maintenance, identify oversized modules with mixed responsibilities and extract a tested boundary. Require a measurable reduction, preserved inherited checks and restricted changes, independent review and clean delivery. Avoid repeated churn across upgrades and ownership transfers.
+
+**GD-48** Share maintenance ticket capacity and rolling subscription allowances across Personal self-hosted project families. Rotate access within priority groups, reserve separate incident capacity, persist debits before launch and enforce worker limits at dispatch. Show remaining allowances in Home.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

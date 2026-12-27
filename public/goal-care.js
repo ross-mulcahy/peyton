@@ -1,4 +1,6 @@
 import { html } from './html.js';
+import { portfolioSummary, projectAllocation } from './goal-portfolio.js';
+import { productEvidence, architectureEvidence } from './goal-evidence.js';
 
 const statuses = {
   off: 'Off',
@@ -23,7 +25,7 @@ const recovery = {
 };
 
 const limits =
-  'Peyton checks the app while idle and plans improvements from repeated failures and gaps in test coverage. Across all versions it can start one maintenance build and one separate production repair per 24 hours. Each uses your subscription with a budget of 20 minutes and 2 million tokens.';
+  'Peyton checks the app while idle and can fix recurring problems, fill gaps in test coverage and split oversized modules. Each project can use one maintenance build and one production repair per 24 hours. Each uses your subscription for up to 20 minutes and 2 million tokens, subject to shared portfolio limits.';
 
 const roadmapLimits =
   'Peyton chooses up to three features per cycle and builds them within the maintenance allowance. One subscription planning turn per 24 hours can use up to 3 minutes and 100,000 tokens.';
@@ -75,39 +77,13 @@ function canSetRenewal(care) {
   return canEdit(care) && care.roadmap === true && typeof care.continuous === 'boolean';
 }
 
-function comparison(status, changePp) {
-  if (status === 'inconclusive') return 'Inconclusive';
-  const label = { improved: 'Improved', stable: 'Stable', declined: 'Declined' };
-  if (!Object.hasOwn(label, status) || !Number.isFinite(changePp)) return 'Gathering evidence';
-  return html`${label[status]} · ${changePp > 0 && '+'}${changePp} percentage ${Math.abs(changePp) === 1 ? 'point' : 'points'}`;
-}
-
-function saveCounts(label, sample) {
-  if (!sample) return;
-  const { succeeded, attempts, conflicts, days } = sample;
-  return html`<li>${label} · ${succeeded} of ${attempts} saves succeeded · ${conflicts} ${conflicts === 1 ? 'conflict' : 'conflicts'} · ${days} active ${days === 1 ? 'day' : 'days'}</li>`;
-}
-
-function productEvidence({ productSignal, productOutcome }) {
-  const saves = productSignal?.metric === 'saveSuccess' && productSignal.current ? productSignal : null;
-  if (!saves && !productOutcome) return;
-  return html`<details>
-    <summary>Save success · ${saves ? comparison(saves.signal, saves.changePp) : 'Last feature outcome'}</summary>
-    ${
-      saves &&
-      html`<ul>${saveCounts('Current release', saves.current)}${saveCounts('Previous release', saves.previous)}</ul>
-    ${saves.signal === 'insufficient' && html`<p class="hint">A comparison needs at least five save attempts on each release.</p>`}`
-    }
-    ${productOutcome && html`<p>Latest feature measured · <strong>${productOutcome.title}</strong> · ${comparison(productOutcome.status, productOutcome.changePp)}</p>`}
-    <p class="hint">Peyton counts successful saves, conflicts and full storage across the signed-in app. A rate change alone cannot show whether a particular feature caused it.</p>
-  </details>`;
-}
-
-function allowance({ enabled, remaining, incidentRemaining }) {
+function allowance({ enabled, remaining, incidentRemaining, allocation }) {
   if (!enabled) return limits;
+  if (allocation)
+    return html`Project limits over 24 hours · Builds left ${remaining} of 1 · Production repairs left ${incidentRemaining} of 1`;
   const maintenance = remaining ? 'One maintenance build available.' : 'Maintenance build limit reached.';
   if (incidentRemaining == null) return maintenance;
-  return html`Rolling 24 hours · ${maintenance} ${incidentRemaining ? 'One production repair available.' : 'Production repair limit reached.'}`;
+  return html`Project limit over 24 hours · ${maintenance} ${incidentRemaining ? 'One production repair available.' : 'Production repair limit reached.'}`;
 }
 
 function backlogView(project, care) {
@@ -122,6 +98,7 @@ function backlogView(project, care) {
       item => html`<li>${item.kind === 'feature' && html`<span class="badge neutral">Feature · Priority ${item.priority}</span> `}<strong>${item.title}</strong> · ${item.reason} ${date(item.queuedAt)}
         ${item.kind === 'feature' && item.acceptance && html`<p><strong>Success criteria</strong> · ${item.acceptance}</p>`}
         ${item.kind === 'feature' && item.target === 'saveSuccess' && html`<p><strong>Target</strong> · Increase the share of successful saves.</p>`}
+        ${item.kind === 'feature' && item.target === 'workflowCompletion' && html`<p><strong>Target</strong> · Increase the share of edits completed.</p>`}
         ${editable && html`<button type="button" class="text-button" data-action="care-dismiss" data-id="${project.id}:${item.id}" aria-label="Dismiss ${item.title}">Dismiss</button>`}
       </li>`
     )}</ol>
@@ -190,6 +167,11 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
     return state.data.goalCare?.[project.id];
   }
 
+  function portfolio(builds) {
+    if (builds.some(({ project, mission }) => careFor(project, mission)?.enabled))
+      return portfolioSummary(state.data.goalPortfolio);
+  }
+
   function view(project, mission) {
     const care = careFor(project, mission);
     if (!care) return;
@@ -208,7 +190,9 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
       ${detail && html`<p class="prewrap">${detail}</p>`}
       ${next && html`<p>Follow-up · ${next.name}</p>`}
       <p class="hint">${allowance(care)}${briefPending && !care.backlog?.length && ' Improvement queued.'}</p>
+      ${projectAllocation(care)}
       ${backlogView(project, care)}
+      ${architectureEvidence(care.architecture)}
       ${productEvidence(care)}
       ${featureRoadmap(project, care)}
       ${enabled && care.briefCount >= maxRequests && html`<p class="hint">All ${maxRequests} request slots are full.</p>`}
@@ -323,5 +307,5 @@ export function createGoalCare({ state, api, refresh, openDialog, modal, notify 
     notify('Improvement queued.');
     return true;
   }
-  return { view, handle, submit };
+  return { view, portfolio, handle, submit };
 }

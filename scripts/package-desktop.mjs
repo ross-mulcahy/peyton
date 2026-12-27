@@ -77,9 +77,8 @@ export async function packageDesktop({ dataDir = join(root, 'data') } = {}) {
     'docs'
   ])
     await cp(join(root, path), join(app, path), { recursive: true });
-  await cp(join(root, 'node_modules', 'playwright-core'), join(app, 'node_modules', 'playwright-core'), {
-    recursive: true
-  });
+  for (const name of ['acorn', 'playwright-core'])
+    await cp(join(root, 'node_modules', name), join(app, 'node_modules', name), { recursive: true });
   await mkdir(join(resources, 'node', 'bin'), { recursive: true });
   await cp(join(extracted, 'bin/node'), join(resources, 'node/bin/node'));
   await chmod(join(resources, 'node/bin/node'), 0o755);

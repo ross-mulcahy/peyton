@@ -1156,3 +1156,70 @@ for (const graph of [true, false]) {
     }
   );
 }
+
+test('architectural follow-ups repair cosmetic changes before review and certify the final extraction', async t => {
+  const { architectureOpportunity, architectureGoal } = await import('../lib/goal-architecture.mjs');
+  const bodies = Array.from(
+    { length: 12 },
+    (_, i) => 'function render' + i + '(screen){\n' + '  screen.createElement("section");\n'.repeat(16) + '}\n'
+  ).join('');
+  const head = 'await Promise.resolve(); await Promise.resolve();\n';
+  const original = head + bodies + 'render0(document);';
+  const plan = architectureOpportunity(new Map([['/app.mjs', { body: Buffer.from(original) }]]));
+  assert.equal(plan.before, 207);
+  let attempt = 0;
+  const f = await fixture(t, {
+    titles: ['Rendering'],
+    browserImpl: async config => ({
+      passed: true,
+      viewports: config.viewports.map(v => ({ ...v, passed: true })),
+      checks: config.viewports.map(v => ({ viewport: v.name, passed: true })),
+      evidenceFiles: []
+    }),
+    files: async (_, dir) => {
+      await mkdir(join(dir, 'web'), { recursive: true });
+      await mkdir(join(dir, 'test'), { recursive: true });
+      if (!attempt++)
+        return {
+          'web/index.html':
+            '<button data-testid="go" onclick="this.textContent=2">Show</button><script type="module" src="./app.mjs"></script>',
+          'web/app.mjs': original,
+          'test/entry.test.mjs':
+            "import test from 'node:test';import assert from 'node:assert';import fs from 'node:fs';test('entry',()=>assert.match(fs.readFileSync('web/index.html','utf8'),/Show/));",
+          'README.md': 'Open the home page.',
+          'peyton.browser.json': JSON.stringify({
+            steps: [
+              { action: 'click', testId: 'go' },
+              { action: 'text', testId: 'go', value: '2' }
+            ]
+          })
+        };
+      if (attempt === 2) return { 'web/app.mjs': original.replaceAll('\n', ' ') };
+      const cut = bodies.indexOf('function render3');
+      return {
+        'web/app.mjs': "import {render0} from './sections.mjs';\n" + head + bodies.slice(cut) + 'render0(document);',
+        'web/sections.mjs': 'export ' + bodies.slice(0, cut),
+        'test/sections.test.mjs':
+          "import test from 'node:test';import assert from 'node:assert';import {render0 as draw} from '../web/sections.mjs';test('render',()=>{let calls=0;draw({createElement:()=>calls++}); assert.equal(calls,16)});",
+        'README.md': 'Open the home page. Sections are rendered separately.'
+      };
+    }
+  });
+  const first = await f.post({ product: 'self-hosted', goal: 'Build a web tool.', goalArchitecture: plan });
+  await f.settled(first.projectId);
+  assert.equal(f.app.store.get('projects', first.projectId).goalArchitecture, undefined);
+  // Simulate the coordinator-only authorization on the successor. A public
+  // request alone cannot set this flag or alter the original project.
+  const { put } = f.app.store;
+  t.mock.method(f.app.store, 'put', (table, row) =>
+    put(
+      table,
+      table === 'projects' && row.previousProjectId === first.projectId ? { ...row, goalArchitecture: plan } : row
+    )
+  );
+  const second = await f.post({ previousProjectId: first.projectId, goal: architectureGoal(plan) });
+  const delivery = await f.settled(second.projectId);
+  assert.deepEqual(delivery.architecture, { before: 207, after: 156, extracted: 51 });
+  assert.equal(delivery.tests.count, 2);
+  assert.deepEqual(f.calls, ['scope', 'execute', 'review', 'scope', 'execute', 'execute', 'review']);
+});

@@ -1,3 +1,4 @@
+import { portfolioRequest, portfolio } from '../lib/goal-portfolio.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { journeyMeasures } from '../lib/goal-backlog.mjs';
@@ -84,6 +85,7 @@ test('maintenance is opt-in, pause survives restart and the verified lineage sha
     name: 'Sample · Improvement',
     previousProjectId: 'a',
     goal: 'Add a filter.',
+    [portfolioRequest]: launches[0][portfolioRequest],
     maxTokens: 2000000,
     maxMinutes: 20
   });
@@ -397,4 +399,63 @@ test('a queued quality item survives a managed successor and starts exactly when
   await restart().tick();
   assert.equal(launches.length, 2);
   assert.match(launches[1].goal, /mounted offline regression/);
+});
+
+test('portfolio shares shrink with demand and retain earlier or paused reservations for a full rolling day', () => {
+  const now = Date.now(),
+    at = new Date(now).toISOString();
+  const rows = Array.from({ length: 5 }, (_, i) => ({ state: { id: 'goal-care:' + i, enabled: true } }));
+  const empty = portfolio([], rows, now, 8);
+  assert.deepEqual(empty.allocation(rows[0]), { workers: 2, maxTokens: 1500000, status: 'eligible' });
+  const historic = [
+    ...rows.slice(0, 3).map(({ state }) => ({ ...state, enabled: false, startedAt: at })),
+    { id: 'goal-care:4', handedOff: 'host', incidentAt: at }
+  ];
+  const held = portfolio(historic, rows, now, 8);
+  assert.equal(held.summary.remaining, 0);
+  assert.equal(held.allocation(rows[4]).status, 'waiting');
+  assert.deepEqual(held.allocation(rows[4], true), { workers: 8, maxTokens: 2000000, status: 'eligible' });
+  assert.equal(held.summary.incidentRemaining, 1);
+  assert.equal(portfolio(historic, rows, now + day, 8).summary.remaining, 4);
+});
+
+test('restart rotates maintenance to the oldest unserved project and preserves emergency capacity', async () => {
+  const { add, config, engine, restart, launches, advance, state } = fixture();
+  for (const projectId of ['a', 'b', 'c', 'd', 'e']) {
+    if (projectId !== 'a') add(projectId);
+    config({ projectId, brief: 'Add a control' });
+  }
+  for (let i = 0; i < 5; i++) await restart().tick();
+  assert.deepEqual(
+    launches.map(x => x.previousProjectId),
+    ['a', 'b', 'c', 'd']
+  );
+  assert.ok(launches.every(x => x.maxTokens === 1500000 && x[portfolioRequest] >= 1));
+  assert.equal(engine.portfolio().remaining, 0);
+  assert.equal(engine.snapshot().e.briefCount, 1);
+  state.sites.set('c', siteFor('c', 'rolled_back', 'incident'));
+  await restart().tick();
+  assert.equal(launches.at(-1).previousProjectId, 'c');
+  assert.equal(engine.portfolio().incidentRemaining, 1);
+  advance(day);
+  state.sites.clear();
+  for (const projectId of ['a', 'b', 'c', 'd']) config({ projectId, brief: 'Another improvement' });
+  await restart().tick();
+  await restart().tick();
+  assert.equal(launches.at(-1).previousProjectId, 'e');
+});
+
+test('portfolio rechecks the grant at the commit boundary without consuming a waiting brief', async () => {
+  const { rows, engine, state, config, launches } = fixture();
+  config({ brief: 'Keep this request' });
+  state.beforeCommit = () => {
+    for (let i = 0; i < 3; i++) {
+      const id = 'goal-care:older' + i;
+      rows.local_settings.set(id, { id, startedAt: new Date().toISOString() });
+    }
+  };
+  await engine.tick();
+  assert.equal(launches.length, 0);
+  assert.equal(engine.snapshot().a.briefCount, 1);
+  assert.equal(engine.snapshot().a.remaining, 1);
 });
