@@ -18,7 +18,7 @@ jobs:
     # Use distinct hosted macOS pools on the first attempt and retry.
     # Both run the complete validation suite.
     runs-on: ${{ github.run_attempt == '1' && 'macos-26-intel' || 'macos-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +42,15 @@ jobs:
           gitleaks version
           sudo xcode-select --switch /Library/Developer/CommandLineTools
           xcrun --find swiftc
+
+      # Build the cold Swift module cache before other test processes compete
+      # for the hosted runner. The suite still compiles and tests its own binary.
+      - name: Warm connector module cache
+        run: |
+          mkdir -p .cache/app-connector/module-cache
+          xcrun swiftc -parse-as-library -module-cache-path "$PWD/.cache/app-connector/module-cache" \
+            scripts/connectors/PeytonAppConnector.swift test/fixtures/app-connector.swift \
+            -o "$RUNNER_TEMP/peyton-connector-warmup"
 
       - name: Validate
         run: npm run validate
