@@ -256,3 +256,44 @@ test('adoption will not scan an ancestor or subtree of a project in the other Sp
   projects[0].path = folder;
   await assert.rejects(inspect({ path: join(folder, 'public') }), /other Space/);
 });
+
+test('private web assets survive copying and acceptance while unsupported inputs fail before review', async t => {
+  const { dir } = await temporaryWorkspace(t, 'peyton-assets-');
+  const { adoptionFiles, screenPrivateAssets } = await import('../lib/adoption.mjs');
+  const { createWorkspace, scanFolder } = await import('../lib/ticket-workspace.mjs');
+  const folder = join(dir, 'starter'),
+    dataDir = join(dir, 'data');
+  await mkdir(join(folder, 'web'), { recursive: true });
+  await writeFile(join(folder, 'web/index.html'), '<main>UPS</main>');
+  const asset = 'web/ups.svg';
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>';
+  await writeFile(join(folder, asset), icon);
+  assert.equal((await adoptionFiles(folder, dataDir)).has(asset), false);
+  const options = {
+    folder,
+    dataDir,
+    projectId: crypto.randomUUID(),
+    ticketId: crypto.randomUUID(),
+    adopted: true,
+    privateApp: true
+  };
+  const { path } = await createWorkspace(options);
+  assert.equal(await readFile(join(path, asset), 'utf8'), icon);
+  const check = async () => screenPrivateAssets(path, dataDir, await scanFolder(path, { goal: true }), true);
+  await check();
+  for (const [file, reason] of [
+    ['web/runtime.test.js', /tests outside/],
+    ['web/key.private.svg', /screening/],
+    ['peyton.test-profile.json', /supplies/]
+  ]) {
+    await writeFile(join(path, file), '{}');
+    await assert.rejects(check(), reason);
+    await unlink(join(path, file));
+  }
+  await writeFile(join(path, asset), icon + '\n');
+  const apply = { ...options, target: folder };
+  await applyWorkspace(apply);
+  assert.equal(await readFile(join(folder, asset), 'utf8'), icon + '\n');
+  await revertWorkspace(apply);
+  assert.equal(await readFile(join(folder, asset), 'utf8'), icon);
+});

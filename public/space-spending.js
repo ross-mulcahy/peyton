@@ -35,7 +35,7 @@ export function reviewerForm(state) {
   </form>`;
 }
 
-function choice(state, id) {
+export function choice(state, id) {
   const info = providerDisplay(id),
     connection = state.data.connections?.[id];
   const rate = state.data.billingRates?.find(r => r.model === connection?.model);

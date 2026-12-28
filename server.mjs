@@ -1,4 +1,5 @@
 import { createObjectives } from './lib/server/objectives.mjs';
+import { createProjectSites } from './lib/server/project-sites.mjs';
 import { createGoalCare } from './lib/goal-care.mjs';
 import { recoveryReports } from './lib/guest-sites.mjs';
 import { createPreview } from './lib/preview.mjs';
@@ -197,6 +198,7 @@ export function createApp(
   }
 
   app.objectives = createObjectives(app);
+  app.projectSites = createProjectSites(app);
   app.preview = createPreview(app);
   app.deployments = createGoalDeployments(app);
   const hostedHealth = createGoalHealth(app);
@@ -214,11 +216,13 @@ export function createApp(
     }
     app.autopilot.kick();
     app.objectives.kick();
+    app.projectSites.start();
     kickDecisionReviews();
   });
   async function close() {
     app.closing = true;
     await app.objectives.close();
+    await app.projectSites.close();
     app.projectRecovery?.controller.abort();
     app.routines.close();
     await app.goalCare.close();
