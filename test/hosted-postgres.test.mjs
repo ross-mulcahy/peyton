@@ -122,8 +122,25 @@ test('real PostgreSQL migration, race-safe revisions, rollback, portable backup,
   assert.equal((await send(app, row, 2, null, 'DELETE')).status, 200);
   assert.equal((await other.admin(row)).archived, true);
   await writeFile(join(web, 'index.html'), '<main>Update</main>');
+  await writeFile(
+    join(web, 'peyton.records.json'),
+    JSON.stringify({ version: 1, collections: { notes: { category: '' } } })
+  );
   assert.notEqual(await app.activate(web), first);
+  const updated = 'records/notes/n0';
+  assert.equal((await other.admin(row)).data.category, '');
+  assert.equal((await app.admin(updated)).revision, 1);
+  const saved = await app.current().handle(
+    new Request(origin + '/api/' + updated, {
+      method: 'PUT',
+      headers: { cookie, origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: 1, data: { title: 'Updated', category: 'inventory' } })
+    })
+  );
+  assert.equal(saved.status, 200);
   assert.equal(await app.activate(), first);
+  assert.equal((await send(other, updated, 2, 'Old client')).status, 200);
+  assert.deepEqual((await app.admin(updated)).data, { title: 'Old client', category: 'inventory' });
   assert.equal((await app.status()).used, 65);
   assert.equal(await sql('SELECT count(*) FROM peyton.wp_peyton_records'), '65');
   await assert.rejects(app.migrate(name), /already uses/);
@@ -141,6 +158,7 @@ test('real PostgreSQL migration, race-safe revisions, rollback, portable backup,
   assert.equal((await restored.status()).postgres, undefined);
   assert.equal((await restored.status()).used, 65);
   assert.equal((await restored.admin(row)).archived, true);
+  assert.equal((await restored.admin(updated)).data.category, 'inventory');
   assert.equal((await restored.admin('state?revision=1')).data.title, 'quote? 😊');
   assert.equal((await send(restored, 'state', 2)).status, 401);
   await stop();

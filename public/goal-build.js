@@ -1,3 +1,4 @@
+import { distributedEvidence } from './goal-evidence.js';
 import { goalRoadmapView } from './goal-roadmap.js';
 import { careOption, createGoalCare } from './goal-care.js';
 import { html } from './html.js';
@@ -204,6 +205,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
    ${total > 0 && html`<progress aria-label="Tickets verified" max="${total}" value="${verified}"></progress>`}
    ${roadmap?.summary}
    ${delivery ? html`<p>${delivery.files} files · ${delivery.tests.count} ${delivery.tests.count === 1 ? 'test' : 'tests'} passed in a clean copy.${checkedWeb && ' Desktop and mobile checks passed.'} ${preview ? 'Preview in Chrome for 10 minutes. Preview data is temporary.' : 'Start with README.md.'}</p><p class="prewrap">${delivery.path}</p>` : html`<p>${planning ? 'Turning your goal into tickets' : building ? activity : mission?.stopReason || plan?.goalError || plan?.error || project.goalError || 'No build delivered.'}</p>`}
+   ${distributedEvidence(delivery?.receipts)}
    ${project.goalHandedOff && html`<p class="notice">Ownership handed off. Continue maintenance and feedback on the receiving coordinator.</p>`}
    ${project.goalImported && !project.goalHandedOff && html`<p>Imported verified build. Earlier ticket history stays on the previous coordinator.</p>`}
    ${project.goalSelfHosted && !project.goalHandedOff && html`<p class="hint">Self-hosted project <code>${project.id}</code>. Local previews are temporary. A configured server checks new builds before switching releases.</p>`}

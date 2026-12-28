@@ -1,10 +1,11 @@
-// One authenticated SSH channel, one Codex turn. No listener or workspace database.
+// One authenticated SSH channel, one coding turn or a read-only reply lookup.
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { codexStatus, runCodex } from '../lib/workers.mjs';
 import { efforts } from '../lib/planning.mjs';
 import { frameLimit, releaseHash } from '../lib/goal-worker.mjs';
+import { readReceipt, saveReceipt, validReceipt } from '../lib/goal-worker-receipt.mjs';
 import { packTree, transferText, unpackTree } from '../lib/goal-worker-tree.mjs';
 
 process.env.PATH = process.env.PATH + ':/usr/local/bin';
@@ -42,7 +43,12 @@ async function readInput() {
   const bytes = Buffer.concat(chunks);
   if (bytes.indexOf(10) !== bytes.length - 1) throw Error();
   const job = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  if (Object.hasOwn(job, 'recover')) {
+    if (!validReceipt(job.recover) || Object.keys(job).length !== 1) throw Error();
+    return job;
+  }
   if (
+    !validReceipt(job.receipt) ||
     !transferText(job.prompt) ||
     Buffer.byteLength(job.prompt) > 512 * 1024 ||
     typeof job.model !== 'string' ||
@@ -60,8 +66,11 @@ async function readInput() {
 async function main() {
   const hash = releaseHash();
   if (!hash || !(await codexStatus()).available) throw Error();
-  process.stdout.write(JSON.stringify({ ready: hash }) + '\n');
+  process.stdout.write(JSON.stringify({ ready: hash, receipts: true }) + '\n');
   const job = await readInput();
+  if (job.recover) return readReceipt(job.recover, hash, frameLimit);
+  const frames = [];
+  let size = 0;
   const scratch = await mkdtemp(join(await realpath(tmpdir()), 'peyton-goal-worker-'));
   const directory = join(scratch, 'source');
   try {
@@ -85,13 +94,19 @@ async function main() {
         if (event.type === 'session' || event.type === 'error') return;
         if (event.limitReached) abort();
         const line = JSON.stringify({ event }).replaceAll(directory + '/', '');
-        if (!transferText(line)) return abort();
+        size += Buffer.byteLength(line) + 1;
+        if (size > frameLimit || !transferText(line)) return abort();
+        frames.push(line);
         process.stdout.write(line + '\n');
       }
     });
     signal.throwIfAborted();
     const line = JSON.stringify({ result, tree: await packTree(directory), base: job.tree.hash });
-    if (!transferText(JSON.stringify(result)) || Buffer.byteLength(line) > frameLimit) throw Error();
+    if (!transferText(JSON.stringify(result)) || size + Buffer.byteLength(line) + 1 > frameLimit) throw Error();
+    frames.push(line);
+    // Complete the private receipt before beginning the return transfer.
+    // If temporary storage is unavailable, the original SSH reply still works.
+    await saveReceipt(job.receipt, hash, frames.join('\n'), frameLimit).catch(() => {});
     return line;
   } finally {
     await rm(scratch, { recursive: true, force: true });

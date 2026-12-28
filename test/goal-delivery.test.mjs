@@ -40,7 +40,7 @@ async function fixture(t, options = {}) {
           }
         },
     workers: {
-      codex: async ({ run, directory, onEvent, onRemote, prompt, signal }) => {
+      codex: async ({ run, directory, onEvent, onRemote, onImported, prompt, signal }) => {
         calls.push(run.type);
         if (run.type !== options.noUsage && !(options.skipRetryUsage && calls.length === 2))
           onEvent({ type: 'usage', usage: { input_tokens: 100, output_tokens: 50 }, text: 'synthetic usage' });
@@ -147,6 +147,10 @@ async function fixture(t, options = {}) {
         if (options.shell && run.context.ticket.title === 'Function')
           await writeFile(join(directory, 'extra.js'), 'module.exports = true;');
         for (const [path, content] of Object.entries(files)) await writeFile(join(directory, path), content);
+        if (options.imported && onImported) {
+          const { packTree } = await import('../lib/goal-worker-tree.mjs');
+          onImported({ worker: 2, recovered: true, hash: (await packTree(directory)).hash });
+        }
         onEvent({
           type: 'file_change',
           status: 'completed',
@@ -1352,4 +1356,16 @@ test('goal journeys can grow beyond 40 steps without dropping repeated or reorde
   assert.match(await compare([...steps.slice(0, -2), check, click]), /step 40/);
   assert.equal(await compare([...extended, ...extended, ...steps.slice(0, 8)]), '');
   assert.match(await compare([...extended, ...extended, ...steps.slice(0, 9)]), /96 steps/);
+});
+
+test('delivery ties remote imports to the same locally verified and reviewed ticket trees', async t => {
+  const f = await fixture(t, { imported: true });
+  const { projectId } = await f.post({});
+  const delivery = await f.settled(projectId);
+  assert.equal(delivery.receipts.length, 2);
+  for (const receipt of delivery.receipts) {
+    assert.deepEqual(receipt.privateImport, { worker: 2, recovered: true, hash: receipt.tree });
+    assert.equal(f.app.store.get('runs', receipt.checksRunId).report.tree, receipt.tree);
+    assert.equal(f.app.store.get('runs', receipt.reviewRunId).review.verdict, 'approve');
+  }
 });

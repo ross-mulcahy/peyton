@@ -823,3 +823,115 @@ test('a paused objective does not crowd out unrelated backup alerts or editor is
     [backup.title]
   );
 });
+
+test('a trade-off across workflows revises the next roadmap without counting another release or displacing owner work', async t => {
+  const { care, state, turns, launches, config, advance, restart, add, store } = fixture(t);
+  const old = { ...stats(12, 8), days: 2 };
+  state.site = live('a', old);
+  state.tickets = [conflict];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  await restart().tick();
+  add('b', 'a', 6);
+  state.site = live('b', { ...stats(15, 5), days: 2 }, old);
+  await restart().tick();
+  const first = care.snapshot().b;
+  assert.equal(first.productTrials.length, 1);
+  assert.equal(first.productTrials[0].reliable, true);
+  assert.equal(first.productTrials[0].guardrail, null);
+  assert.equal(first.productOutcome.changePp, 15);
+  const editor = succeeded => ({
+    attempts: 20,
+    succeeded,
+    days: 2,
+    cancelled: 20 - succeeded,
+    friction: 20 - succeeded,
+    views: 8,
+    features: { create: 0, edit: 8, search: 0, filter: 0, refresh: 0, inspect: 0 }
+  });
+  const journey = {
+    metric: 'workflowCompletion',
+    previousHash: 'a-hash',
+    current: editor(10),
+    previous: editor(18)
+  };
+  state.tickets = [sort];
+  state.site.journey = { ...journey, previousHash: 'other-hash' };
+  advance(0.25);
+  await restart().tick();
+  assert.deepEqual(care.snapshot().b.productTrials, first.productTrials);
+  state.site.journey = journey;
+  advance(0.25);
+  await restart().tick();
+  const adjusted = care.snapshot().b;
+  assert.equal(adjusted.productTrials.length, 1);
+  assert.equal(adjusted.productHistory.length, 1);
+  assert.equal(adjusted.productTrials[0].guardrail, 'workflowCompletion');
+  assert.equal(adjusted.productPolicy[0].action, 'rethink');
+  assert.doesNotMatch(JSON.stringify(adjusted.productTrials), /a-hash|b-hash|baselineSuccess|delivery|checks/);
+  const persisted = store.get('local_settings', 'goal-care:a');
+  assert.equal(portableRoadmap(persisted).productTrials, undefined);
+  assert.deepEqual(portableRoadmap(persisted).productPolicy, adjusted.productPolicy);
+  advance(0.5);
+  await restart().tick();
+  assert.equal(care.snapshot().b.backlog[0].title, sort.title);
+  const planned = care.snapshot().b.backlog[0].id;
+  state.tickets = [
+    conflict,
+    {
+      title: 'Correct invalid fields',
+      requirements: 'Keep drafts in the editor.',
+      acceptance: 'Highlight missing fields in the editor.'
+    }
+  ];
+  advance(6);
+  await restart().tick();
+  const updated = care.snapshot().b;
+  assert.equal(updated.backlog[0].target, 'workflowCompletion');
+  assert.equal(updated.backlog[1].id, planned);
+  const prompt = turns.at(-1).prompt;
+  assert.match(prompt, /"guardrail":"workflowCompletion"/);
+  assert.doesNotMatch(prompt, /baselineAttempts|baselineSuccess|a-hash|b-hash/);
+  // A stale comparison cannot outrank fresh save conflicts at dispatch.
+  state.site.journey = { ...journey, previousHash: 'other-hash' };
+  config({ projectId: 'b', brief: 'Show timelines' });
+  await restart().tick();
+  assert.ok(care.snapshot().b.roadmapArchive.some(a => a.status === 'retired' && a.title === 'Correct invalid fields'));
+  assert.equal(launches.at(-1).goal, 'Show timelines');
+});
+
+test('renaming a failed experiment cannot reintroduce its acceptance through later plans after policy expiry', async t => {
+  const { care, state, turns, config, advance, restart, add, store } = fixture(t);
+  const old = { ...stats(12, 8), days: 2 };
+  state.site = live('a', old);
+  state.tickets = [conflict];
+  config({ roadmap: true, continuous: true });
+  await care.tick();
+  await restart().tick();
+  add('b', 'a', 6);
+  state.site = live('b', { ...stats(10, 10), days: 2 }, old);
+  await restart().tick();
+  const recent = store.get('local_settings', 'goal-care:a').productTrials;
+  assert.equal(recent[0].action, 'rethink');
+  assert.match(recent[0].criteria, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(recent), /Show both versions/);
+  const next = {
+    ...conflict,
+    title: 'Resolve a conflict with field choices',
+    acceptance: 'Select individual values before saving.'
+  };
+  state.tickets = [
+    { ...conflict, title: 'Compare drafts in a conflict', acceptance: 'SHOW both versions before saving!' },
+    next
+  ];
+  advance(30);
+  await restart().tick();
+  const after = care.snapshot().b;
+  assert.deepEqual(after.productPolicy, []);
+  assert.deepEqual(
+    after.backlog.map(entry => entry.title),
+    [next.title]
+  );
+  assert.ok(!JSON.stringify(after).includes(recent[0].criteria));
+  assert.ok(!turns.at(-1).prompt.includes(recent[0].criteria));
+});

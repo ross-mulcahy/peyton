@@ -709,3 +709,45 @@ test('Home shows worker placement, shared rules and changing comparisons without
   assert.match(view, /&lt;Quick search&gt;/);
   assert.doesNotMatch(view, /hidden-worker|<Quick search>/);
 });
+
+test('delivery shows only matching verified remote work and counts recovered results', () => {
+  const { mission, render } = fixture();
+  mission.delivery.receipts = [{ tree: 'A', privateImport: { hash: 'B', worker: 1, recovered: true } }];
+  assert.doesNotMatch(render(), /Remote coding/);
+  mission.delivery.receipts.push({ tree: 'C', privateImport: { hash: 'C', worker: 2, recovered: true } });
+  assert.match(render(), /Remote coding · 1 ticket verified/);
+  assert.match(render(), /recovered 1 result after a disconnect/);
+});
+
+test('release comparisons disclose reversals and secondary declines without leaking private trial data', () => {
+  const { care, render } = fixture();
+  const t = {
+    title: '<Draft>',
+    metric: 'workflowCompletion',
+    status: 'improved',
+    changePp: 16,
+    at: '2026-10-12T00:00:00.000Z',
+    attempts: 32,
+    baselineAttempts: 25,
+    guardrail: 'saveSuccess',
+    reliable: true,
+    reversal: true,
+    delivery: 'hidden-proof'
+  };
+  Object.assign(care, {
+    enabled: true,
+    productTrials: [
+      { ...t, title: 'private', metric: 'rawMetric' },
+      t,
+      { ...t, title: 'Later', attempts: 10, reliable: false, guardrail: null, reversal: false }
+    ]
+  });
+  const page = render();
+  assert.match(page, /Last 90 days · 2 targeted releases/);
+  assert.match(page, /32 observations against 25/);
+  assert.match(page, /Save success declined/);
+  assert.match(page, /Early result reversed/);
+  assert.match(page, /Early evidence/);
+  assert.match(page, /Later[\s\S]+&lt;Draft&gt;/);
+  assert.doesNotMatch(page, /hidden-proof|<Draft>|rawMetric/);
+});

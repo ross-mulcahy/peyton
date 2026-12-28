@@ -16,6 +16,8 @@ A local-first AI project manager for Work and Personal. Plan projects, review ti
 
 Up to four independent Personal self-hosted projects can [build concurrently](docs/SELF_HOSTED_APPS.md#sharing-workers-across-projects). Home shows local capacity, remote coding and shared maintenance budgets. The [elastic broker](docs/DISTRIBUTED.md) can balance work across Proxmox nodes. Peyton can use [unresolved searches, validation errors and retries](docs/SELF_HOSTED_APPS.md#measuring-workflow-friction) to choose the next improvement, [revisit outcomes](docs/SELF_HOSTED_APPS.md#following-outcomes-over-time) and pause repeatedly ineffective changes. It can consolidate duplicated validation rules across modules and [extract tested modules](docs/SELF_HOSTED_APPS.md#architectural-maintenance) to separate rendering, shared error types and validation from network code.
 
+If a private worker finishes coding but loses its connection during delivery, Peyton can retrieve the completed reply once without repeating the job. Self-hosted apps can add optional fields to existing records while retaining data through a rollback. Home shows how targeted releases performed over the last 90 days, including early results that reversed and other workflows that declined.
+
 ## Quick start
 
 Requires Node.js 24.11+ (an LTS line). Node 26 LTS is what CI runs and what the desktop app bundles. Native desktop packaging requires macOS. The desktop uses installed Google Chrome. The Debian guest uses Chromium.

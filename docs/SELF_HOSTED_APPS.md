@@ -119,6 +119,14 @@ For seven days after assessing a targeted delivery, Peyton can revise its compar
 
 A stable or declining result prompts a different approach if the issue persists and the normal cooldown expires. A second such release addressing that objective pauses it for 28 days. Improvement clears the restriction. Other objectives, owner requests and repairs remain eligible. The planner uses aggregate history and filters proposals using their descriptions. Wording can affect what it recognises. A managed handoff retains the scheduling restriction and excludes site counters and observation history.
 
+### Comparing targeted releases
+
+Home keeps the latest assessment for up to 12 targeted releases in the past 90 days. An updated observation replaces the previous assessment for that release. A reversal remains visible even if the latest sample changes direction again. The detailed rolling observations stay separate.
+
+Peyton considers the sample large enough for comparisons across releases when the new and previous versions each have at least 20 observations over at least two active days. These minimums do not establish that the feature caused the change. A second workflow that meets the same thresholds and falls by at least 10 percentage points can trigger a rethink even if the target improved. If that decline persists and still meets the usual eligibility rules, the next planning cycle can prioritise it.
+
+Two consecutive weak results on distinct releases for the same target can trigger the pause even after the earlier rethink window ends. This longer comparison requires both samples to meet the minimums. Peyton checks proposed acceptance criteria against a local fingerprint of unsuccessful approaches so a changed title alone cannot bring one back. The planner receives aggregate labels, changes and warning flags. Ownership transfers omit the local journal and fingerprints.
+
 ### Measuring workflow friction
 
 On a managed release the host adds a same-origin observer to compatible signed-in entry pages. It recognises common editor actions and controls through fixed test IDs and HTML attributes. The site counts page views with create, edit, search, filter, refresh or inspect activity once per category per page. The denominator is pages with a recognised interaction. Unrecognised controls, delayed editors, navigation and interrupted requests can leave gaps. These counts cannot identify individual users or establish adoption of an arbitrary feature.
@@ -160,6 +168,28 @@ Use this offline procedure between trusted coordinators running the same release
 5. The operator must explicitly bind the imported project UUID using the site installation procedure. Automatic slots skip imported roots. Migrate site data, DNS and TLS separately before traffic cutover. Restart the coordinators with their own credentials. The receiving account needs a subscription login and enabled review for future coding.
 
 The original retains full local history. Transfers exclude workspace databases, raw logs, deployment grants, login sessions, site records and provider settings. A separate `starter WORKSPACE PROJECT_UUID NEW_DIRECTORY` export creates a reusable example without moving ownership or exporting the maintenance queue. Use `adopt WORKSPACE DIRECTORY SHA256` for a new independent project with care off, `adopt-care` for maintenance `adopt-roadmap` for maintenance plus a single planning cycle, or `adopt-continuous` for automatic renewal. A targeted transfer preserves renewal choices, backoff and reservations. The receiving site must supply fresh measurement evidence. Starter adoption starts with fresh allowances. Use the targeted transfer to move ongoing work.
+
+## Adding optional fields to existing records
+
+During a self-hosted update, Peyton can evolve a collection and its client together. The build declares new optional fields in the public asset `web/peyton.records.json`. This example adds two fields to a collection named `assets`.
+
+```json
+{
+  "version": 1,
+  "collections": {
+    "assets": {
+      "serviceOwner": "",
+      "verified": false
+    }
+  }
+}
+```
+
+Only declare new fields. Use an empty string, `false` or `0` for text, boolean or numeric defaults respectively. Field names start with a lowercase ASCII letter and contain only ASCII letters and digits, up to 32 characters. Avoid prototype names. Use existing collection identifiers. Allow up to 16 collections, 16 fields per collection and 64 fields total within 4 KiB. Keep previous declarations unchanged. The declarations contain only public metadata and travel with the verified web files.
+
+Peyton checks the manifest during final ticket verification, before delivery and during release activation. For Node projects, the integrated build must reference each added key in the updated web client and changed tests, or consume the manifest dynamically. These references complement the ordinary regression, browser and review checks. The authenticated record API supplies missing defaults for individual records, pages and archives without rewriting stored rows or advancing revisions. Existing data takes precedence. Writers should send the declared type, preserve other fields and handle conflicts using the existing revision. Set a field back to its default explicitly to clear it. An edit that omits a declared field keeps its saved value. Undeclared fields still follow replacement semantics. The host rejects a merged record over 8 KiB.
+
+The site stores the list of protected fields in its SQLite control database alongside the release pointers, including for PostgreSQL sites. Activation commits both changes together. An app rollback restores the old release's defaults and keeps saved additions through older client edits. The `recordFields` section of site status reports counts including retained fields. Portable site backups preserve these protections. Upgrade the site service before deploying the first such build and keep it upgraded during app rollbacks. This feature covers self-hosted record collections and their local previews. It does not change the document API, run generated SQL, convert existing types or provide destructive migrations.
 
 ## Storage and backup
 
