@@ -116,6 +116,12 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-54** Reassess targeted feature outcomes for seven days as samples grow. Show recent observations in Home. Change course after a weak result and pause a repeatedly ineffective target for 28 days. Transfer scheduling restrictions without transferring local measurements.
 
+**GD-55** Recover a completed private coding reply once from the same signed-in worker after a transport loss. Verify the release, lease, event prefix, usage and source without rerunning the job. Attribute remote tickets and recovered results only when the imported tree matches the independently tested and reviewed edit.
+
+**GD-56** Support additive record defaults on Personal self-hosted apps. Check the declaration, client changes and regression coverage before delivery. Retain declared values when an older editor omits them, including after a rollback. Apply the same defaults in the browser fixture and the managed SQLite and PostgreSQL services.
+
+**GD-57** Keep one local assessment per targeted release for at most 12 releases and 90 days. Reassess provisional results, surface reversals, consider declines in other measured workflows and use prior unsuccessful experiments when prioritising fresh proposals. Do not transfer raw evidence or private acceptance fingerprints.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

@@ -82,3 +82,29 @@ test('a small coordinator leaves tokens for parallel hosts without granting unco
   app.active.clear();
   assert.equal(budget([]), 100000);
 });
+
+test('only an exact imported edit at the verified build can claim remote credit', async () => {
+  const { reviewedImport } = await import('../lib/goal-fleet.mjs');
+  const tree = 'd'.repeat(64),
+    stamp = { tree, buildRunId: 'accepted' };
+  const privateImport = { worker: 2, recovered: false, hash: tree };
+  const run = {
+    id: 'accepted',
+    type: 'execute',
+    status: 'succeeded',
+    goalChange: { before: 'e'.repeat(64), after: tree },
+    privateImport: { ...privateImport, host: 'private' }
+  };
+  assert.deepEqual(reviewedImport([run], stamp), privateImport);
+  for (const other of [
+    { id: 'earlier' },
+    { status: 'failed' },
+    { goalChange: { before: tree, after: tree } },
+    { privateImport: undefined, events: [privateImport] },
+    ...[{ worker: 17 }, { worker: 0 }, { hash: 'f'.repeat(64) }, { recovered: 'no' }].map(fields => ({
+      privateImport: { ...privateImport, ...fields }
+    }))
+  ]) {
+    assert.equal(reviewedImport([{ ...run, ...other }], stamp), undefined);
+  }
+});

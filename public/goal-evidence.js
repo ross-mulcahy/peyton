@@ -106,12 +106,30 @@ function historyEvidence(history, policy, date) {
   </details>`
   }`;
 }
+function trialEvidence(trials, date) {
+  const recent = trials?.filter(t => Object.hasOwn(metrics, t.metric)).slice(-12);
+  if (!recent?.length) return;
+  return html`<details>
+    <summary>Last 90 days · ${recent.length} targeted ${recent.length === 1 ? 'release' : 'releases'}</summary>
+    <ol>${recent.toReversed().map(
+      t => html`<li>
+      <strong>${t.title}</strong> · ${date(t.at)}<br>
+      ${metrics[t.metric]} · ${comparison(t.status, t.changePp)}
+      ${t.reversal && html`<strong> · Early result reversed</strong>`}
+      ${t.attempts > 0 && html`<p class="hint">${t.attempts} observations against ${t.baselineAttempts} on the previous release · ${t.reliable ? 'Minimum sample reached' : 'Early evidence'}</p>`}
+      ${Object.hasOwn(metrics, t.guardrail) && html`<p><strong>${metrics[t.guardrail]} declined</strong> during the same comparison.</p>`}
+    </li>`
+    )}</ol>
+    <p class="hint">Each release appears once. Peyton looks for at least 20 observations and two active days on each side. Other changes can also affect the result.</p>
+  </details>`;
+}
+
 export function productEvidence(
-  { productSignal, productOutcome, journey, productHistory, productPolicy },
+  { productSignal, productOutcome, journey, productHistory, productPolicy, productTrials },
   date = String
 ) {
   const workflow = ['workflowCompletion', 'lookupRecovery'].includes(productOutcome?.metric);
-  return html`${historyEvidence(productHistory, productPolicy, date)}${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
+  return html`${trialEvidence(productTrials, date)}${historyEvidence(productHistory, productPolicy, date)}${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
 }
 
 export function architectureEvidence(change) {
@@ -125,5 +143,17 @@ export function architectureEvidence(change) {
     ${change.kind === 'sharedError' && html`<p>The controller and network client now use a shared error type.</p>`}
     ${change.kind === 'validation' && html`<p>Data validation now runs separately from network requests.</p>`}
     <p>The new module has ${extracted} statements and a separate test. Counts include declarations and executable statements.</p>
+  </details>`;
+}
+
+export function distributedEvidence(receipts) {
+  const imports = receipts?.filter(r => r.privateImport && r.tree === r.privateImport.hash);
+  if (!imports?.length) return;
+  const workers = new Set(imports.map(r => r.privateImport.worker)).size;
+  const recovered = imports.filter(r => r.privateImport.recovered).length;
+  return html`<details>
+    <summary>Remote coding · ${imports.length} ${imports.length === 1 ? 'ticket' : 'tickets'} verified</summary>
+    <p>Source from ${workers} private ${workers === 1 ? 'worker' : 'workers'} matched the locally tested and reviewed ticket snapshots.</p>
+    ${recovered > 0 && html`<p>Peyton recovered ${recovered} ${recovered === 1 ? 'result' : 'results'} after a disconnect without repeating the coding work.</p>`}
   </details>`;
 }

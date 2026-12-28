@@ -376,3 +376,194 @@ test('a disconnected broker blocks commitment and a throwing dispatch callback c
   await assert.rejects(pool(request, validateResult), /invalid response/);
   assert.deepEqual(attempts, [['first', true], true, ['second', false], false]);
 });
+
+// Retain the actual guest process, signed-in CLI fixture and I/O protocol.
+// Lose the tail of the first SSH transfer *after* the coding process exits.
+const loseReturn = `
+  const {spawn}=require('node:child_process');
+  const worker=spawn(process.execPath,['scripts/goal-worker.mjs']);
+  process.stdin.pipe(worker.stdin);
+  const lines=require('node:readline').createInterface({input:worker.stdout});
+  lines.on('line',line=>{
+    const msg=JSON.parse(line);
+    if(msg.result)process.stdout.write(line.slice(0,20));
+    else if(msg.event?.type!=='usage'||!process.env.LOSE_USAGE)console.log(line);
+  });
+  worker.on('close',code=>{
+    process.stdin.destroy();
+    process.exitCode=code||255;
+  });
+`;
+
+async function recoveryFixture(t) {
+  const { root, request } = await fixture(t);
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  await symlink(process.execPath, join(bin, 'node'));
+  const cli = await readFile('test/fixtures/goal-worker-cli.mjs', 'utf8');
+  await writeFile(
+    join(bin, 'codex'),
+    cli +
+      `
+if(args[0]==='exec')await (await import('node:fs/promises')).appendFile(join(process.env.HOME,'count'),'x')
+`,
+    { mode: 0o700 }
+  );
+  const env = { PATH: bin, HOME: root, TMPDIR: root };
+  return { root, request, env };
+}
+
+for (const missing of [true, false])
+  test(
+    'a lost guest return recovers once with ' + (missing ? 'missing' : 'already reported') + ' usage and no new turn',
+    async t => {
+      const { root, request, env } = await recoveryFixture(t);
+      const calls = [],
+        released = [],
+        placements = [],
+        imported = [];
+      const pool = createGoalWorkerPool('first,second', {
+        allocate: async ([host]) => ({ host, connected: () => true, release: ok => released.push(ok) }),
+        start(_, args) {
+          const first = !calls.length;
+          const child = spawn(process.execPath, first ? ['-e', loseReturn] : ['scripts/goal-worker.mjs'], {
+            env: { ...env, LOSE_USAGE: missing ? '1' : '' }
+          });
+          const send = child.stdin.write.bind(child.stdin);
+          child.stdin.write = data => {
+            const job = JSON.parse(data);
+            calls.push({ host: args.at(-2), keys: Object.keys(job), receipt: job.receipt ?? job.recover });
+            return send(data);
+          };
+          return child;
+        }
+      });
+      request.onRemote = active => placements.push(active);
+      request.onImported = info => imported.push(info);
+      const result = await pool(request, validateResult);
+      assert.equal(result.outcome, 'completed');
+      assert.equal(await readFile(join(root, 'count'), 'utf8'), 'x');
+      assert.equal(await readFile(join(request.directory, 'result.txt'), 'utf8'), 'Guest received synthetic data');
+      assert.deepEqual(
+        calls.map(c => c.host),
+        ['first', 'first']
+      );
+      assert.deepEqual(calls[1].keys, ['recover']);
+      assert.match(calls[0].receipt, /^[a-f0-9]{64}$/);
+      assert.equal(calls[0].receipt, calls[1].receipt);
+      assert.equal(JSON.stringify(request.events).includes(calls[0].receipt), false);
+      for (const type of ['command_execution', 'file_change', 'usage'])
+        assert.equal(request.events.filter(e => e.type === type).length, 1);
+      assert.deepEqual(released, [true]);
+      assert.deepEqual(placements, [true, false]);
+      assert.deepEqual(imported, [{ worker: 1, recovered: true, hash: (await packTree(request.directory)).hash }]);
+      assert.equal(pool.status().available, 2);
+    }
+  );
+
+test('missing sign-in blocks source transfer, including a misleading login status line', async t => {
+  const { root, request, env } = await recoveryFixture(t);
+  await writeFile(join(root, 'bin', 'codex'), "#!/usr/bin/env node\nconsole.log('Not logged in using ChatGPT')\n");
+  let sent = false;
+  const pool = createGoalWorkerPool('first', {
+    start() {
+      const child = spawn(process.execPath, ['scripts/goal-worker.mjs'], { env });
+      child.stdin.write = () => {
+        sent = true;
+        return true;
+      };
+      return child;
+    }
+  });
+  assert.equal(await pool(request, validateResult), undefined);
+  assert.equal(sent, false);
+});
+
+test('post-send recovery is limited to one authenticated lookup and cannot replay or amend recorded events', async t => {
+  const { request } = await fixture(t);
+  const sent = { type: 'usage', text: 'usage', usage: { input_tokens: 1, output_tokens: 1 } };
+  for (const scenario of ['lost', 'mismatch', 'malformed', 'stale', 'lease']) {
+    const hosts = [],
+      released = [];
+    let connected = 0;
+    request.events.length = 0;
+    const pool = createGoalWorkerPool('first,second', {
+      allocate: async ([host]) => ({
+        host,
+        connected: () => ++connected === 1 || scenario !== 'lease',
+        release: ok => released.push(ok)
+      }),
+      start(_, args) {
+        hosts.push(args.at(-2));
+        const first = hosts.length === 1;
+        const hash = !first && scenario === 'stale' ? 'wrong' : releaseHash();
+        const event = first ? sent : { ...sent, text: 'changed' };
+        return spawn(process.execPath, [
+          '-e',
+          `
+          console.log(JSON.stringify({ready:"${hash}",receipts:true}));
+          process.stdin.once('data',()=>{
+            if('${scenario}'==='malformed')console.log('not json');
+            else if(${first}||'${scenario}'==='mismatch')console.log(JSON.stringify({event:${JSON.stringify(event)}}));
+            process.stdin.destroy();
+            process.exitCode=255;
+          })
+        `
+        ]);
+      }
+    });
+    const before = await packTree(request.directory);
+    await assert.rejects(pool(request, validateResult), /invalid response/);
+    assert.deepEqual(hosts, ['lease', 'malformed'].includes(scenario) ? ['first'] : ['first', 'first']);
+    assert.deepEqual(released, [false]);
+    assert.deepEqual(
+      request.events.filter(e => e.type === 'usage'),
+      scenario === 'malformed' ? [] : [sent]
+    );
+    assert.deepEqual(await packTree(request.directory), before);
+    assert.equal(pool.status().cooling, 1);
+  }
+});
+
+test('guest receipts are private, bounded, authenticated to one release and expire even when no new job arrives', async t => {
+  const { root } = await fixture(t);
+  const { readReceipt, saveReceipt } = await import('../lib/goal-worker-receipt.mjs');
+  const { randomBytes } = await import('node:crypto');
+  const { readdir, stat } = await import('node:fs/promises');
+  const original = process.env.TMPDIR;
+  t.after(() => {
+    if (original === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = original;
+  });
+  process.env.TMPDIR = root;
+  const key = randomBytes(32).toString('hex');
+  const hash = releaseHash();
+  const text = 'private project payload from this worker';
+  await assert.rejects(saveReceipt(key, hash, text, 8));
+  await saveReceipt(key, hash, text, 100);
+  await assert.rejects(saveReceipt(key, hash, text, 100));
+  const folder = join(root, 'peyton-replies-' + process.getuid());
+  const [name] = await readdir(folder);
+  assert.notEqual(name, key);
+  const file = join(folder, name);
+  const ciphertext = await readFile(file);
+  assert.ok(!ciphertext.includes(text));
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal(await readReceipt(key, hash, 100), text);
+  await assert.rejects(readReceipt('../' + key, hash, 100));
+  await assert.rejects(readReceipt(key, 'other release', 100));
+  await assert.rejects(readReceipt(key, hash, 8));
+  await chmod(file, 0o644);
+  await assert.rejects(readReceipt(key, hash, 100));
+  await chmod(file, 0o600);
+  const altered = Buffer.from(ciphertext);
+  altered[22] ^= 1;
+  await writeFile(file, altered);
+  await assert.rejects(readReceipt(key, hash, 100));
+  await writeFile(file, ciphertext);
+  const later = Date.now() + 121000;
+  t.mock.method(Date, 'now', () => later);
+  await assert.rejects(readReceipt(key, hash, 100));
+  await saveReceipt(randomBytes(32).toString('hex'), hash, text, 100);
+  await assert.rejects(stat(file), { code: 'ENOENT' });
+});
