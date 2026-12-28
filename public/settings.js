@@ -56,15 +56,15 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
           <li>On the next screen, enter the key and load available models or enter an exact Claude API model ID.</li>
           <li>Save the connection and check model access. Keep keys out of tickets and chat.</li>
         </ol>
-        <p class="hint">Claude can read the text Peyton sends, including code changes for review. This connection cannot browse your folders, edit files or run commands.</p>`,
+        <p class="hint">For coding phases, give Claude read and write access and approve the estimate. Peyton can send file text and test results to Anthropic. Scoping and reviews use text only.</p>`,
       modelHelp: 'Use the same Claude API model ID when confirming prices in Spending controls.',
       checkCopy:
         'Peyton sends the key and model ID to Anthropic to check access. This sends no project content and requests no generated response.',
       checkLabel: 'Check key and model',
       checkLimit: 'A successful check confirms model access. It does not check your balance or test a paid message.',
       useCopy:
-        'Allow Anthropic for Work or Personal in Connections, then enter the model’s rates in Spending controls. Select Anthropic for text work or as your reviewer for code review, guidance and Ask Peyton.',
-      card: 'Paid Claude API for text-only tasks, scoping, independent review and Ask Peyton. Use Codex or OpenRouter for file edits.'
+        'Allow Anthropic for Work or Personal in Connections, then enter the model’s rates in Spending controls. For coding, set a ticket budget, choose Anthropic and grant read and write access. Claude can also handle scoping, code review, guidance and Ask Peyton.',
+      card: 'Paid Claude API for coding, scoping, independent review and Ask Peyton. Coding requires a project folder and passing Node or Python tests.'
     }
   };
   const apiProviders = Object.keys(apiVendors);

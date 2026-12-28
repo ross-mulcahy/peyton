@@ -81,8 +81,7 @@ export function createAutomationUI({
       job => job.ticketId === ticket.id && !['completed', 'cancelled'].includes(job.status)
     );
   const here = rows => rows.filter(row => row.workspace === state.workspace);
-  const budgetCopy =
-    '<p class="hint">USD estimates use your confirmed per-million-token prices. Before a paid call, Peyton reserves a conservative input allowance and up to 6,000 output tokens. Unknown usage keeps that reservation. This controls dispatch, not the provider’s final bill. Codex uses your subscription and its limits.</p>';
+  const budgetCopy = html`<p class="hint">USD estimates use your confirmed per-million-token prices. Text calls allow up to 6,000 output tokens. Coding phases reserve an allowance for multiple requests. Unknown usage keeps its reservation. Your provider determines the final bill. Codex uses your subscription and its limits.</p>`;
   const waitingReview = ticket =>
     (ticket?.decisionReviews ?? []).some(review =>
       ['pending', 'awaiting_provider', 'running', 'ready', 'failed', 'interrupted'].includes(review.status)
@@ -212,6 +211,7 @@ export function createAutomationUI({
 
   function queueDialog(key) {
     const ticket = state.data.tickets.find(t => t.id === key);
+    const next = ticket.phases.find(phase => phase.status !== 'completed');
     const ask = projectAutonomy(state.data.projects.find(p => p.id === ticket.projectId)) === 'L0';
     openDialog(
       'queue-ticket',
@@ -227,11 +227,37 @@ export function createAutomationUI({
           ''
         )}</ol><p class="notice">Uses the saved phase assignments. Save ticket and plan changes first. Questions, errors, manual phases and paid approvals pause this ticket. Final deliverables always await your acceptance.</p>${fileAccessFields(
         state.data.projects.find(p => p.id === ticket.projectId),
-        'queue-access'
+        'queue-access',
+        providerDisplay(next?.assignment?.provider ?? ticket.provider).toolLoop
       )}<p class="hint">The queue runs on this Mac while Peyton is running, even if you close the browser. Restarting Peyton requires explicit resumption.</p><button class="button primary" type="submit">Add ticket to queue</button></form>`
     );
   }
-  function approvalBody(quote) {
+  function approvalBody(quote, key) {
+    if (providerDisplay(quote.provider).toolLoop) {
+      const job = state.data.queue?.find(item => item.id === key);
+      const ticket = state.data.tickets.find(item => item.id === job?.ticketId);
+      const provider = providerName(quote.provider);
+      return html`
+        ${ticket && html`<p><strong>${ticket.title}</strong></p>`}
+        <p>Model · ${quote.model}</p>
+        ${
+          quote.toolLoop
+            ? html`
+          <p>Claude can read and edit a screened copy of the project. Peyton sends requested file text and test results to ${provider}. Keep secrets out of the project folder.</p>
+          <p>Only Node (<code>node --test</code>) and Python (<code>unittest</code>) tests are available. Claude cannot run arbitrary commands. Peyton applies changes only after tests pass on the final edit.</p>
+          <p>This phase allows up to <strong>${quote.maxRequests} API requests</strong> with a combined allowance of ${quote.inputTokenAllowance.toLocaleString('en-US')} input tokens and ${quote.maxOutputTokens.toLocaleString('en-US')} output tokens.</p>`
+            : html`<p>One text request with up to ${quote.maxOutputTokens.toLocaleString('en-US')} output tokens. Claude cannot open files, make changes or run tests.</p>`
+        }
+        <p>Estimated reservation · <strong>${usd(quote.reservationUsd)}</strong>. Available API budget · ${usd(quote.remainingUsd)}.</p>
+        <p class="hint">This estimate uses your confirmed prices. Unknown usage keeps its reservation. Your provider determines the final bill.</p>
+        <div class="checkbox"><input id="approve-paid" name="approvePaid" type="checkbox" required><label for="approve-paid">${
+          quote.toolLoop
+            ? `Approve file access, edits, tests and paid ${provider} requests for this phase.`
+            : `Approve this paid ${provider} call up to the displayed estimated reservation.`
+        }</label></div>
+        <button class="button primary" type="submit" ${!quote.affordable && 'disabled'}>Approve & start paid phase</button>
+        ${!quote.affordable && html`<p class="error">Increase the API budget before approving.</p>`}`;
+    }
     return `<p>Conservative reservation for this call: <strong>${usd(quote.reservationUsd)}</strong>. Available estimated API budget: ${usd(quote.remainingUsd)}.</p><p>Model: ${escape(quote.model)} · ${quote.agentic ? `allowance of ${quote.inputTokenAllowance.toLocaleString()} input and ${quote.maxOutputTokens.toLocaleString()} output tokens across the phase. This is an estimate, not a hard cap: the spending limit on your provider key is the hard stop, and the actual cost is recorded afterwards.` : `maximum ${quote.maxOutputTokens} output tokens.`}</p>${budgetCopy}<p class="notice">This approval is for this phase and current request only. Changes to the request, price or budget require a fresh approval.</p><div class="checkbox"><input id="approve-paid" name="approvePaid" type="checkbox" required><label for="approve-paid">Approve this paid ${escape(providerName(quote.provider))} call up to the displayed estimated reservation.</label></div><button class="button primary" type="submit" ${quote.affordable ? '' : 'disabled'}>Approve & start paid phase</button>${!quote.affordable ? '<p class="error">Increase the ticket API budget before approving.</p>' : ''}`;
   }
   async function handleAction(action, key) {
@@ -284,8 +310,8 @@ export function createAutomationUI({
       openDialog(
         'queue-approve',
         key,
-        'Review paid phase',
-        `<form id="queue-approval-form">${approvalBody(approval.quote)}</form>`
+        approval.quote.toolLoop ? 'Review paid coding phase' : 'Review paid phase',
+        String(html`<form id="queue-approval-form">${raw(approvalBody(approval.quote, key))}</form>`)
       );
     } else if (action === 'updates-read' || action === 'update-read') {
       await api('/api/notifications/read', {
@@ -336,7 +362,7 @@ export function createAutomationUI({
         provider: values.provider,
         model: values.model,
         effort: values.effort,
-        accessMode: values.accessMode ?? 'inherit'
+        accessMode: values.accessMode ?? (providerDisplay(values.provider).toolLoop ? 'read-only' : 'inherit')
       });
       await refresh();
       ticketDialog(dialog.key);

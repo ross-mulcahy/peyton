@@ -41,7 +41,13 @@ Project records, screenshots, credentials and backups are stored locally under `
 2. Save the connection and choose **Check key and model**. This verifies model access without sending a brief, generating a response or checking credit. Peyton keeps saved keys in a private local file. You can also supply `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` in the service environment and enable the connection in Peyton.
 3. Allow Anthropic in the intended Space and enter the model's [input and output rates](https://platform.claude.com/docs/en/about-claude/pricing) per million tokens in **Spending controls**. Confirm rates every 30 days. Refresh old quotes after upgrading.
 
-Use Claude for text scoping and ticket phases. To use it for independent reviews, guidance and Ask Peyton, select Anthropic as reviewer and set the allowances in Spending controls. Reviews can send code changes. This connection has no local file or command access. Connecting alone leaves existing routing, workspace permissions and subscription-only builds unchanged.
+4. For a coding ticket, set a project folder and ticket budget. At **Start ticket**, choose **Anthropic**, select **Read and write for this run** and review the estimate. One approval covers the phase, including test failures and repairs. Each subsequent paid phase needs a fresh approval.
+
+Claude can list and read screened project files, stage edits and run isolated Node or Python tests. Requested file text and test output go to Anthropic. Peyton checks the reported changes and applies them only after a nonempty suite passes on the final edit. Use projects that can run with built-in Node tests or Python unittest discovery. The worker cannot install dependencies, run arbitrary shell commands or deploy. Existing tests can be extended.
+
+Each coding phase allows up to 12 requests and 40 tool calls within 500,000 input and 30,000 output tokens in total. The estimate uses your confirmed rates. Missing usage keeps the full reservation. Stopping a phase discards unpublished edits.
+
+Read-only Claude phases and scoping use a single text response. For independent reviews, guidance and Ask Peyton, select Anthropic as reviewer and set the allowances in Spending controls. Reviews can send code changes. Connecting alone leaves existing routing, workspace permissions and subscription-only builds unchanged.
 
 ## Development
 
