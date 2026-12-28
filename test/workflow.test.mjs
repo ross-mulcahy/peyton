@@ -754,6 +754,7 @@ test('Claude connects without generation, stays opt-in, then uses the real adapt
   assert.equal((await ask()).status, 409, 'connecting alone must not select a paid reviewer');
   const review = chatMaxUsdPerProjectDay =>
     f.request('/api/review/settings', {
+      workspace: f.project.workspace,
       provider: 'anthropic',
       enabled: true,
       deepseekMaxUsdPerTicket: 0.25,
@@ -771,4 +772,102 @@ test('Claude connects without generation, stays opt-in, then uses the real adapt
   assert.equal((await ask()).status, 409);
   assert.equal(messages.length, 2);
   assert.ok(!JSON.stringify([saved, checked, result.state, await snapshot()]).includes(apiKey));
+});
+
+test('Work-only Claude decisions require a separate opt-in and share real ticket costs across retries', async t => {
+  const calls = [];
+  const model = 'claude-workshop-1';
+  const apiKey = 'synthetic-only-work-key';
+  const f = await fixture(t, undefined, {
+    connectionOptions: { env: {} },
+    workers: {
+      anthropic: async ({ run, credentials, onEvent }) => {
+        calls.push(run.type);
+        assert.equal(credentials.apiKey, apiKey);
+        assert.equal(run.model, model);
+        assert.equal(run.allowEdits, false);
+        assert.equal(run.billing.approval, 'automatic-review-allowance');
+        onEvent({ type: 'usage', text: 'synthetic usage', usage: { input_tokens: 1000, output_tokens: 500 } });
+        return assessment();
+      },
+      codex: async () => {
+        calls.push('unexpected subscription');
+        return assessment();
+      }
+    }
+  });
+  const post = async (path, body, status = 200) => {
+    const reply = await f.request(path, body);
+    assert.equal(reply.status, status, JSON.stringify(reply.data));
+    return reply.data;
+  };
+  await post('/api/provider-policies', { work: ['anthropic'], personal: ['codex'] });
+  await post('/api/connections/anthropic', { enabled: true, model, apiKey });
+  await post('/api/billing/rates', { rates: [{ model, inputUsd: 1, outputUsd: 1 }] });
+  const preferences = {
+    workspace: 'work',
+    provider: 'anthropic',
+    enabled: true,
+    deepseekMaxUsdPerTicket: 0.25,
+    chatMaxUsdPerProjectDay: 0.05
+  };
+  const save = (extra, status = 200) => post('/api/review/settings', { ...preferences, ...extra }, status);
+  await save({ allowPaidDecisions: true, workspace: 'personal' }, 403);
+  await save({ allowPaidDecisions: true, workspace: undefined }, 400);
+  await save({ allowPaidDecisions: true, deepseekMaxUsdPerTicket: 0 }, 400);
+  await save({});
+  const ticket = await f.ticket({ provider: 'anthropic' });
+  const path = '/api/tickets/' + ticket.id;
+  const wait = async (status, priorId = '') => {
+    let review;
+    for (let i = 0; i < 500; i++) {
+      review = f.app.store.get('tickets', ticket.id).decisionReviews?.at(-1);
+      if (review?.status === status && review.id !== priorId) return review;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail(JSON.stringify(review));
+  };
+  await post(path + '/notes', { text: 'Keep the original title and check the wording.' });
+  const initial = await wait('awaiting_provider');
+  assert.match(initial.error, /automatic paid decisions/);
+  const spoof = {
+    type: 'decision',
+    ticketId: ticket.id,
+    decisionReviewId: initial.id,
+    provider: 'anthropic',
+    automaticDecisionReview: true,
+    approval: 'automatic-review-allowance'
+  };
+  await post('/api/runs', spoof, 409);
+  assert.deepEqual(calls, []);
+  await save({ allowPaidDecisions: true });
+  await post('/api/runs', spoof, 409);
+  const retry = review => post(path + '/decision-reviews/' + review.id + '/retry', {});
+  await retry(initial);
+  const ready = await wait('ready');
+  assert.deepEqual(calls, ['decision']);
+  const paid = f.app.store.get('runs', ready.runId);
+  assert.equal(paid.billing.accountedUsd, 0.0015);
+  assert.equal(paid.billing.uncertain, false);
+  const snapshot = (await f.request('/api/state', undefined, 'GET')).data;
+  assert.equal(snapshot.reviewSettingsByWorkspace.work.allowPaidDecisions, true);
+  assert.equal(snapshot.reviewSettingsByWorkspace.personal.allowPaidDecisions, false);
+  assert.equal(snapshot.reviewSettingsByWorkspace.personal.provider, 'auto');
+  assert.ok(!JSON.stringify(snapshot).includes(apiKey));
+  await post('/api/provider-policies', { work: ['codex', 'anthropic'], personal: ['codex'] });
+  await save({ allowPaidDecisions: true, deepseekMaxUsdPerTicket: 0.0015 });
+  await retry(ready);
+  const exhausted = await wait('awaiting_provider', initial.id);
+  assert.match(exhausted.error, /allowance/);
+  await save({ allowPaidDecisions: true });
+  await post('/api/connections/anthropic', { removeKey: true });
+  await retry(exhausted);
+  const removed = await wait('awaiting_provider', exhausted.id);
+  assert.match(removed.error, /connect/i);
+  await post('/api/projects/' + f.project.id + '/chat', { question: 'Where to start?' }, 409);
+  await post(path + '/guidance', {});
+  for (let i = 0; i < 200 && f.app.store.get('tickets', ticket.id).guidance?.status !== 'unavailable'; i++)
+    await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(f.app.store.get('tickets', ticket.id).guidance?.status, 'unavailable');
+  assert.deepEqual(calls, ['decision']);
 });

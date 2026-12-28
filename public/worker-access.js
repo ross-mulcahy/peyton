@@ -35,10 +35,10 @@ export function fileAccessFields(project, id = 'run-access', coding = false) {
       id === 'run-access' &&
       html`<div data-coding-access hidden>
       <p class="hint" data-coding-hint role="status"></p>
-      <p class="hint">Each paid phase needs a ticket budget and approval. <button class="text-button" type="button" data-action="ticket-focus-section" data-id="queue">Manage queue & spending</button></p>
+      <p class="hint">Paid phases need a ticket budget and approval unless covered by a project allowance. <button class="text-button" type="button" data-action="ticket-focus-section" data-id="queue">Manage queue & spending</button></p>
     </div>`
     }
-    ${coding && html`<p class="hint">Claude phases default to text only here. To enable coding, choose read and write or a writable project setting. Each paid phase pauses for approval before any files or test results go to Anthropic.</p>`}
+    ${coding && html`<p class="hint">Claude phases default to text only here. To enable coding, choose read and write or a writable project setting. Paid phases need approval unless covered by a project allowance.</p>`}
   </div>`;
 }
 

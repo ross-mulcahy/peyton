@@ -8,7 +8,7 @@ export function createWorkCopyUI({ state, api, refresh, notify, ticketDialog }) 
     return html`<div class="field">
       <label for="project-isolation">Where tickets work</label>
       <select id="project-isolation" name="isolation" aria-describedby="isolation-help">
-        <option value="shared" ${value === 'shared' ? 'selected' : ''}>Shared · every ticket edits the project folder</option>
+        <option value="shared" ${project?.adoption && 'disabled'} ${value === 'shared' ? 'selected' : ''}>Shared · every ticket edits the project folder</option>
         <option value="ticket" ${value === 'ticket' ? 'selected' : ''}>Separate · each ticket works in its own copy</option>
       </select>
       <label class="checkbox"><input type="checkbox" name="integration" ${project?.integration === true && 'checked'}> Require integration checks before applying separate copies</label>

@@ -1,3 +1,5 @@
+import { automaticScope } from './space-spending.js';
+import { bindAdoption } from './adoption.js';
 import { fileAccessFields, syncRunAccess, syncModelOverride } from './worker-access.js';
 import { providerName, providerDisplay } from './provider-display.js';
 import { html, raw } from './html.js';
@@ -229,6 +231,10 @@ function showError(error) {
 }
 async function refresh(render = true) {
   state.data = await api('/api/state', undefined, 'GET');
+  if (state.data.workProfile) {
+    state.workspace = 'work';
+    document.title = 'Peyton · Isolated Work';
+  }
   if (state.projectId && !projectsHere().some(p => p.id === state.projectId)) state.projectId = '';
   automationUI.onPoll();
   if (render) renderApp();
@@ -261,12 +267,14 @@ function renderApp() {
   const selectedKey = `${state.workspace}/${state.projectId}`;
   if (selectedProject && selectedKey !== rememberedProject) rememberProject(localStorage, selectedProject);
   rememberedProject = selectedKey;
-  $('#spaces').innerHTML =
-    `<label for="space-select">Space</label><select id="space-select" name="space">${['work', 'personal'].map(space => `<option value="${space}" ${state.workspace === space ? 'selected' : ''}>${space === 'work' ? 'Work' : 'Personal'}</option>`).join('')}</select>`;
+  $('#spaces').innerHTML = data.workProfile
+    ? String(html`<strong>Work · Isolated</strong><p class="hint">Anthropic only</p>`)
+    : `<label for="space-select">Space</label><select id="space-select" name="space">${['work', 'personal'].map(space => `<option value="${space}" ${state.workspace === space ? 'selected' : ''}>${space === 'work' ? 'Work' : 'Personal'}</option>`).join('')}</select>`;
   const inboxCount = (data.captures ?? []).filter(c => c.workspace === state.workspace && pendingIdea(c)).length;
   const needs = todoList(data, { workspace: state.workspace }).length;
   const nav = ([value, symbol, title], shared = false) =>
     `<button class="nav-button" data-action="view" data-id="${value}" data-scope="${shared ? 'shared' : 'space'}" ${state.view === value && (value !== 'board' || !state.projectId) ? 'aria-current="page"' : ''}><span class="nav-symbol" aria-hidden="true">${symbol}</span>${title}${value === 'updates' && data.notifications.some(u => u.workspace === state.workspace && !u.readAt) ? `<span class="nav-count">${data.notifications.filter(u => u.workspace === state.workspace && !u.readAt).length}</span>` : ''}${value === 'inbox' && inboxCount ? `<span class="nav-count">${inboxCount}</span>` : ''}${value === 'attention' && needs ? `<span class="nav-count">${needs}</span>` : ''}</button>`;
+  $('.shared-settings-hint').hidden = Boolean(data.workProfile);
   $('#workspace-heading').textContent = `${state.workspace === 'work' ? 'Work' : 'Personal'} workspace`;
   $('#views').innerHTML = [
     ['home', '⌂', 'Home'],
@@ -287,10 +295,13 @@ function renderApp() {
     ]
       .map(item => nav(item))
       .join('') +
-    [
-      ['icloud', '☁', 'iCloud · shared'],
-      ['backups', '⇩', 'Backups · shared']
-    ]
+    (data.workProfile
+      ? []
+      : [
+          ['icloud', '☁', 'iCloud · shared'],
+          ['backups', '⇩', 'Backups · shared']
+        ]
+    )
       .map(item => nav(item, true))
       .join('');
   const recent = recentProjects(data.projects, state.workspace, recentIds(localStorage, state.workspace));
@@ -344,7 +355,7 @@ function renderApp() {
   restore();
 }
 function changeSpace(workspace) {
-  if (!['work', 'personal'].includes(workspace)) return;
+  if (state.data?.workProfile || !['work', 'personal'].includes(workspace)) return;
   state.workspace = workspace;
   localStorage.setItem('peyton-space', workspace);
   state.projectId = '';
@@ -397,6 +408,18 @@ function projectDialog(projectId = '') {
     'PROJECTS'
   );
   authoritySummary($('#project-form'));
+  if (!project)
+    bindAdoption($('#project-form'), {
+      api,
+      workspace: state.workspace,
+      async created(saved) {
+        state.projectId = saved.id;
+        state.view = 'board';
+        await refresh();
+        modal.close();
+        notify('Project adopted with separate ticket copies.');
+      }
+    });
   state.dialog.expectedUpdatedAt = project?.updatedAt ?? project?.createdAt;
 }
 function ticketDialog(ticketId = '') {
@@ -570,7 +593,7 @@ function scopeDialog(previous = null) {
     'scope',
     '',
     'What would you like to move forward?',
-    `<form id="scope-form" action="/api/runs" method="post">${fixedProject ? `<p class="notice">Project: <strong>${escape(fixedProject.name)}</strong>. Draft tickets will belong to this project.</p><input type="hidden" id="scope-project" name="projectId" value="${fixedProject.id}">` : `<div class="field"><label for="scope-project">Project *</label><select id="scope-project" name="projectId">${projectOptions(state.projectId)}</select></div>`}<div class="field"><label for="scope-brief">Describe the outcome *</label><p class="hint" id="scope-help">Peyton will use this project’s brief to propose small tickets. Review and edit the drafts before importing them.</p><textarea id="scope-brief" name="brief" required rows="6" maxlength="12000" autofocus aria-describedby="scope-help" placeholder="I want to…"></textarea></div>${workerFields()}<div class="field"><label for="scope-api-budget">Scoping API budget · USD</label><input id="scope-api-budget" name="paidLimitUsd" type="number" min="0" max="10000" step="0.000001" value="0"><p class="hint">Only used for paid scoping. Confirm prices under Spending controls first.</p></div><div class="form-footer"><span class="hint">Read-only scoping. No work is executed.</span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Generate draft tickets</button></div></form>`,
+    `<form id="scope-form" action="/api/runs" method="post">${fixedProject ? `<p class="notice">Project: <strong>${escape(fixedProject.name)}</strong>. Draft tickets will belong to this project.</p><input type="hidden" id="scope-project" name="projectId" value="${fixedProject.id}">` : `<div class="field"><label for="scope-project">Project *</label><select id="scope-project" name="projectId">${projectOptions(state.projectId)}</select></div>`}<div class="field"><label for="scope-brief">Describe the outcome *</label><p class="hint" id="scope-help">Peyton will use this project’s brief to propose small tickets. By default you review the drafts before importing them.</p><textarea id="scope-brief" name="brief" required rows="6" maxlength="12000" autofocus aria-describedby="scope-help" placeholder="I want to…"></textarea></div>${workerFields()}<div class="field"><label for="scope-api-budget">Scoping API budget · USD</label><input id="scope-api-budget" name="paidLimitUsd" type="number" min="0" max="10000" step="0.000001" value="0"><p class="hint">Only used for paid scoping. Confirm prices under Spending controls first.</p></div>${automaticScope(state, fixedProject)}<div class="form-footer"><span class="hint">Scoping itself is read-only.</span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Start planning</button></div></form>`,
     'SCOPE WITH PEYTON'
   );
   if (previous) {
@@ -1058,7 +1081,8 @@ async function poll() {
       state.data.tickets.map(t => [t.id, t.updatedAt]),
       state.data.providerPolicies,
       state.data.connections.context7,
-      state.data.reviewSettings,
+      state.data.reviewSettingsByWorkspace,
+      state.data.projectAllowances,
       state.data.runs.map(r => [r.id, r.status, r.events.length, r.events.at(-1)?.at])
     ]);
     if (signature !== state.lastRunSignature) {

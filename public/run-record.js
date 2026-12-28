@@ -154,6 +154,7 @@ export function createRunRecord({ waitingFor, providerName, date }) {
       ${result && resultSummary(result)}
       ${run.routing && routing(run)}
       ${run.events.length > 0 && activity(run)}
+      ${run.planHold && html`<p class="notice">${run.planHold}</p>`}
       ${run.type === 'scope' && result && html`<p class="hint">${result.tickets.length} draft tickets · ${run.imported ? 'Imported' : 'Awaiting your review'}</p>`}
       ${modelLine(run)}
     </article>`);

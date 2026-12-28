@@ -41,13 +41,36 @@ Project records, screenshots, credentials and backups are stored locally under `
 2. Save the connection and choose **Check key and model**. This verifies model access without sending a brief, generating a response or checking credit. Peyton keeps saved keys in a private local file. You can also supply `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` in the service environment and enable the connection in Peyton.
 3. Allow Anthropic in the intended Space and enter the model's [input and output rates](https://platform.claude.com/docs/en/about-claude/pricing) per million tokens in **Spending controls**. Confirm rates every 30 days. Refresh old quotes after upgrading.
 
-4. For a coding ticket, set a project folder and ticket budget. At **Start ticket**, choose **Anthropic**, select **Read and write for this run** and review the estimate. One approval covers the phase, including test failures and repairs. Each subsequent paid phase needs a fresh approval.
+4. For a coding ticket, set a project folder and ticket budget. At **Start ticket**, choose **Anthropic**, select **Read and write for this run** and review the estimate. One approval covers the phase, including test failures and repairs. Subsequent paid phases need fresh approval unless covered by a project allowance.
 
 Claude can list and read screened project files, stage edits and run isolated Node or Python tests. Requested file text and test output go to Anthropic. Peyton checks the reported changes and applies them only after a nonempty suite passes on the final edit. Use projects that can run with built-in Node tests or Python unittest discovery. The worker cannot install dependencies, run arbitrary shell commands or deploy. Existing tests can be extended.
 
 Each coding phase allows up to 12 requests and 40 tool calls within 500,000 input and 30,000 output tokens in total. The estimate uses your confirmed rates. Missing usage keeps the full reservation. Stopping a phase discards unpublished edits.
 
 Read-only Claude phases and scoping use a single text response. For independent reviews, guidance and Ask Peyton, select Anthropic as reviewer and set the allowances in Spending controls. Reviews can send code changes. Connecting alone leaves existing routing, workspace permissions and subscription-only builds unchanged.
+
+
+### Adopt an existing project
+
+1. Choose **New project → Adopt an existing project → Inspect folder**. Peyton reads local source to suggest entry points, risks and first tickets. It runs no project code and makes no model calls during inspection. The inventory is an estimate. Check for sensitive content before allowing model access. The scan covers up to 5,000 source files and 64 MB.
+2. Adopt the folder. The original stays read-only by default and each ticket gets a separate working copy. Select suggested Inbox tickets only if you want to plan those individually. For automatic planning, start with no open tickets.
+3. For an automatic build, set L3, ticket copies, read and write access, and a test profile. Check the coding connection, confirm prices and select the same provider for independent review in this Space. Under **Spending controls → Automatic ticket execution**, confirm a project ceiling and duration. The bounded coding worker currently available for this path is Anthropic.
+4. Open the project and choose **Scope with Peyton**. Describe the outcome, choose that worker, set a planning budget and select automatic ticket creation. Approving this estimate starts the plan. Peyton creates up to 12 ordered Build tickets, runs checks and requests a fresh review for each. The next ticket can build on its verified predecessor. Review the delivery before applying changes to the original.
+
+Execution funding applies only to newly queued phases. It lasts up to 30 days or until prices expire. A changed connection check, model, price, folder or isolation setting requires a new allowance. Explicit ticket limits still apply. The ceiling includes previous automatic execution charges across renewals. Unknown costs hold further spending. Planning, independent review and individually approved calls are separate. A paid automatic decision review requires its own opt-in and shares the ticket’s guidance and review allowance. Revocation stops future reservations and leaves active calls to finish. Provider invoices may differ from estimates.
+
+### Run a separate Work instance
+
+The desktop boards share one installation, database and credential store. To keep Work separate, use a dedicated non-root operating system account with its own home folder and no access to Personal files. Under that account, run these commands from a checkout with dependencies installed.
+
+```sh
+node scripts/work-instance.mjs --init
+node scripts/work-instance.mjs
+```
+
+Initialize once. Put Work project folders inside `~/.peyton-work-instance/projects/`. Open `http://127.0.0.1:4311/` as `work` using the password in `~/.peyton-work-instance/access-token`. It changes at each start. The API also accepts that token as a bearer credential and requires the usual CSRF header for writes. Keep the service on loopback.
+
+This mode starts with separate data, ignores environment credentials, allows Anthropic only, and restricts checks to the built-in Node and Python test commands. Configure the key, model, prices and reviewer separately. Existing desktop records stay where they are. Shared backups, iCloud, remote source control and hosted deployments are unavailable in this mode. Running both services under the same operating system account leaves their files accessible to that account.
 
 ## Development
 
