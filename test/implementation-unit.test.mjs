@@ -444,3 +444,35 @@ test('a test correction must preserve the identity and assertions of the earlier
   assert.equal(preservesRegression(before, 'def test_total(): pass', proof), false);
   assert.equal(preservesRegression(before, 'def test_other(): self.assertEqual(value, 7)', proof), false);
 });
+
+test('AU-128 a new checked review can fund a distinct repair, never the same review twice', () => {
+  const target = { sha, reviewId: 'r' };
+  const upcoming = {
+    ...unit,
+    repair: true,
+    index: 5,
+    passed: ['AC1', 'AC2', 'AC3', 'AC4', 'AC5', 'AC6'],
+    parentId: 'b',
+    sha,
+    reviewTargets: target
+  };
+  const previous = {
+    ...build,
+    unit: { ...upcoming, reviewTargets: { sha: 'old', reviewId: 'first' } },
+    usage: { inputTokens: 175000, outputTokens: 5000 }
+  };
+  const review = {
+    ...ref,
+    id: 'r',
+    type: 'review',
+    status: 'succeeded',
+    allowEdits: false,
+    review: { verdict: 'changes_requested' },
+    reviewOf: { checkpoint: { sha, runId: 'b' } }
+  };
+  const allocate = () => unitAllocation(mission, [previous, review], 'a', upcoming, 400000);
+  assert.ok(allocate().allowance >= 48000);
+  assert.ok(allocate().allowance <= allocate().remaining - allocate().reviewReserve);
+  previous.unit.reviewTargets.reviewId = 'r';
+  assert.equal(allocate().allowance, 0);
+});

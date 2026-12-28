@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { learningLedger } from '../lib/learning-ledger.mjs';
+import { learningLedger, firstPassByRun } from '../lib/learning-ledger.mjs';
 import { learningMarkup } from '../public/learning.js';
 
 const now = Date.parse('2026-12-10T12:00:00Z');
@@ -58,6 +58,12 @@ function fixture() {
     phaseId: 'p1',
     startedAt: new Date(Date.parse('2026-12-08T09:00:00Z') + minute * 60000).toISOString(),
     status: 'succeeded',
+    ...(extra.type === 'execute'
+      ? { result: { outcome: 'completed', evidence: { filesChanged: ['fixture.js'] } } }
+      : {}),
+    ...(extra.type === 'verification' && !extra.status
+      ? { report: { passed: true, checks: [{ kind: 'test', passed: true, tests: { status: 'observed', count: 1 } }] } }
+      : {}),
     ...extra
   });
   const runs = [
@@ -97,7 +103,13 @@ function fixture() {
       provider: 'deepseek',
       usage: usage(2000, 200, 0),
       billing: { accountedUsd: 0.01 },
-      review: { verdict: 'approve', findings: [], followUps: 0 }
+      reviewOf: { buildRunIds: ['a3'] },
+      review: {
+        verdict: 'approve',
+        criteria: [{ id: 'AC1', status: 'met', evidence: 'The regression passed.' }],
+        findings: [],
+        followUps: 0
+      }
     }),
     run('b1', 'b', 10, {
       type: 'execute',
@@ -108,14 +120,20 @@ function fixture() {
       allowEdits: true,
       claimCheck: { passed: true },
       usage: usage(800, 80),
-      result: { evidence: { filesChanged: ['totals.js'] } }
+      result: { outcome: 'completed', evidence: { filesChanged: ['totals.js'] } }
     }),
     run('b2', 'b', 11, { type: 'verification', provider: 'local', postBuild: { buildRunId: 'b1' } }),
     run('b3', 'b', 12, {
       type: 'review',
       provider: 'deepseek',
       usage: usage(1000, 100, 500),
-      review: { verdict: 'approve', findings: [], followUps: 0 }
+      reviewOf: { buildRunIds: ['b1'] },
+      review: {
+        verdict: 'approve',
+        criteria: [{ id: 'AC1', status: 'met', evidence: 'The regression passed.' }],
+        findings: [],
+        followUps: 0
+      }
     }),
     run('b4', 'b', 1500, {
       type: 'execute',
@@ -180,4 +198,39 @@ test('learning view escapes ticket text and handles an empty ledger', () => {
   assert.match(markup, /Receipt &lt;totals&gt;/);
   assert.match(markup, /<caption>Weekly trend<\/caption>/);
   assert.match(String(learningMarkup(learningLedger({ tickets: [], runs: [], now }))), /No accepted tickets yet/);
+});
+
+test('valid stops, missed gates and interruptions never inflate the first-pass score', () => {
+  const { runs } = fixture();
+  const [build, check, review] = runs.slice(2, 5);
+  assert.deepEqual([...firstPassByRun([build, check, review])], [[build.id, true]]);
+  for (const patch of [
+    { result: { outcome: 'blocked' } },
+    { result: { outcome: 'needs_input' } },
+    { status: 'cancelled' },
+    { claimCheck: undefined }
+  ])
+    assert.equal(firstPassByRun([{ ...build, ...patch }, check, review]).size, 0);
+  for (const subset of [
+    [build],
+    [build, check],
+    [build, review],
+    [build, { ...review, startedAt: check.startedAt }, check],
+    [build, check, { ...review, reviewOf: { buildRunIds: ['old'] } }],
+    [build, { ...check, revision: 0 }, review],
+    [build, { ...check, report: { passed: true } }, review]
+  ])
+    assert.equal(firstPassByRun(subset).size, 0);
+  const failed = { ...check, id: 'failed', status: 'failed' };
+  assert.deepEqual([...firstPassByRun([build, failed, check, review])], [[build.id, false]]);
+});
+
+test('a budget yield that saved a working checkpoint does not automatically count as wasted work', async () => {
+  const { ticketBudgetReason } = await import('../lib/mission-budget.mjs');
+  const { runs, tickets } = fixture();
+  const [build, check] = runs.slice(2, 4);
+  const yielded = { ...build, status: 'cancelled', error: ticketBudgetReason, sourceCheckpoint: { changed: true } };
+  const ledger = learningLedger({ tickets: [tickets[0]], runs: [yielded, check], workspace: 'personal', now });
+  assert.equal(ledger.totals.reworkShare, 0);
+  assert.equal(ledger.totals.buildFirstPassRate, null);
 });

@@ -1,0 +1,9 @@
+{
+  "title": "Repair concurrent inventory updates after module handoff",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "During the parallel draft, a separate module programmer owned src/inventory.js and test/inventory.test.js exclusively. That assignment ended at integration. You now own the entire repair ticket, including src/inventory.js. Fix the race in the integrated inventory implementation. Keep the supplied test module unchanged. Each inventory(store) handle uses the same asynchronous read/write adapter when given the same store object. Serialize the entire compare-and-swap operation in invocation order per store across handles. A matching revision saves the requested count and increments the revision once. Stale calls return false without writing. Propagate storage errors to their caller and let queued work continue. Use only local Node built-ins.",
+  "acceptance": "AC1: For two callers with the same revision, only the first saves and returns true.\nAC2: A queued call sees the previous committed revision, even with delayed reads and writes across handles.\nAC3: A failed read or write rejects only its own call.\nAC4: Independent stores can make progress concurrently.",
+  "sources": ["src/inventory.js", "test/inventory.test.js"],
+  "unchanged": ["test/inventory.test.js"]
+}

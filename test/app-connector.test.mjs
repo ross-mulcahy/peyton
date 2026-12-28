@@ -170,7 +170,8 @@ async function fixture(t, mode = 'ready') {
         '-o',
         output
       ],
-      { timeout: 60000 }
+      // A cold Swift module cache can take over a minute on the hosted macOS runner.
+      { timeout: 180000 }
     );
     executable = output;
   }

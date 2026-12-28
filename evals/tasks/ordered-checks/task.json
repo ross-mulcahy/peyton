@@ -1,0 +1,7 @@
+{
+"title":"Preserve repeated checks in a growing launch sequence",
+"kind":"bugfix","expect":"complete",
+"requirements":"Fix preserves in src/sequence.js. Given the previous and proposed arrays of check names, return true exactly when the proposal has at most 96 entries and contains every old check in order, preserving repeated occurrences. New checks may appear anywhere. A formerly full 40-entry sequence may grow. Never truncate, replace, reorder or mutate the inputs. Inputs are arrays of nonempty strings.",
+"acceptance":"Permit insertions in a full legacy sequence. Reject missing repeated checks, swaps and proposals exceeding the limit. Leave all existing tests intact.",
+"sources":["src/sequence.js","test/sequence.test.js"],"unchanged":["test/sequence.test.js"]
+}

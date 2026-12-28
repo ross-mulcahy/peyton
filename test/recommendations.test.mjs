@@ -181,3 +181,17 @@ test('recommendation API is advisory, records run choices, preserves manual over
   app.store.put('workspace_policies', { ...app.store.get('workspace_policies', 'work'), providers: [] });
   assert.equal((await req(endpoint)).data.recommendations[0].selection, null);
 });
+
+test('paid coding recommendations require a permitted worker, a folder and a routine ticket', () => {
+  const input = fixture({
+    providers: ['anthropic'],
+    connections: { anthropic: { available: true, model: 'claude-workshop-1' } },
+    phase: { id: 'phase', name: 'Build', assignment: {} },
+    project: { path: '/trial' }
+  });
+  assert.equal(phaseRecommendation(input).selection?.provider, 'anthropic');
+  assert.equal(phaseRecommendation({ ...input, providers: [] }).selection, null);
+  assert.equal(phaseRecommendation({ ...input, project: { path: '' } }).selection, null);
+  input.ticket.requirements = 'Implement OAuth authentication';
+  assert.equal(phaseRecommendation(input).selection, null);
+});

@@ -134,3 +134,22 @@ test('AI-15: outcome markup escapes project names and labels empty results hones
   assert.doesNotMatch(markup, /<img/);
   assert.doesNotMatch(markup, /<button/);
 });
+
+test('outcome tracking reads activity only to fill missing accepted token counters', () => {
+  const f = fixture();
+  const calls = [];
+  f.store.runEvents = id => {
+    calls.push(id);
+    return [{ type: 'usage', usage: { input_tokens: 10, output_tokens: 8 } }];
+  };
+  f.store.put('tickets', ticket('accepted', [decision('accept', 600)]));
+  f.store.put('tickets', ticket('pending'));
+  f.store.put('runs', run('complete', 'accepted', 100));
+  f.store.put('runs', run('partial', 'accepted', 300, 1, { inputTokens: 12 }));
+  f.store.put('runs', run('unknown', 'pending', 300, 1, null));
+  const tracker = f.tracker();
+  // First launch computes both the frozen baseline and the current comparison.
+  assert.deepEqual(calls, ['partial', 'partial']);
+  assert.equal(tracker.read('personal').before.medianTokens, 45);
+  assert.deepEqual(calls, ['partial', 'partial']);
+});

@@ -31,7 +31,12 @@ async function fixture(t, worker, { isolation = 'shared', autonomy = 'L1' } = {}
     workers: {
       codex: async args =>
         args.run.type === 'review'
-          ? { verdict: 'approve', summary: 'Matches the fixture criteria.', criteria: [], findings: [] }
+          ? {
+              verdict: 'approve',
+              summary: 'Matches the fixture criteria.',
+              criteria: [{ id: 'AC1', status: 'met', evidence: 'app.js:1' }],
+              findings: []
+            }
           : worker(args)
     }
   });

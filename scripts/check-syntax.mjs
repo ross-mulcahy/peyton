@@ -11,7 +11,7 @@ const patterns = [
   ['.', /^server\.mjs$/, false],
   ['lib', /\.mjs$/, true],
   ['public', /\.js$/, false],
-  ['scripts', /\.mjs$/, false],
+  ['scripts', /\.mjs$/, true],
   ['evals', /\.mjs$/, false]
 ];
 const files = patterns

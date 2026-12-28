@@ -10,8 +10,8 @@ import { openRouterCodexConfig, runOpenRouter } from '../lib/workers.mjs';
 import { withoutCredentials } from '../lib/child-env.mjs';
 
 test('OpenRouter is a metered provider that works in the Codex harness', () => {
-  assert.deepEqual(workerProviders, ['codex', 'deepseek', 'openrouter']);
-  assert.deepEqual(meteredProviders, ['deepseek', 'openrouter']);
+  assert.deepEqual(workerProviders, ['codex', 'deepseek', 'openrouter', 'anthropic']);
+  assert.deepEqual(meteredProviders, ['deepseek', 'openrouter', 'anthropic']);
   const c = capabilities('openrouter');
   assert.equal(c.billing, 'metered');
   assert.equal(c.localFiles, true);

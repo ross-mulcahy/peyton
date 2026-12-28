@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, cp, readFile, writeFile, rm, symlink } from 'node:fs/promises';
+import { realpath, mkdtemp, cp, readFile, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testProfile, runVerification, previewTestProfile, browserSetup } from '../lib/verification.mjs';
+import { testProfile, runVerification, previewTestProfile, browserSetup, browserCheck } from '../lib/verification.mjs';
 import { interestProfile } from './fixtures/browser-interest/profile.mjs';
 const fixtureURL = new URL('./fixtures/browser-interest/', import.meta.url);
 async function fixture(t, cleanup = true) {
@@ -316,3 +316,36 @@ test(
     await assert.rejects(preview.open('t', body), /current passing/);
   }
 );
+
+test('goal evidence measures empty search hints at 320px and restores the original journey', needsChrome, async t => {
+  const root = await realpath(await fixture(t));
+  await writeFile(
+    join(root, 'index.html'),
+    `<!doctype html>
+    <style>input{font:16px monospace;width:260px;padding:4px} @media(max-width:340px){input{width:160px}}</style>
+    <input type="search" data-testid="query" placeholder="Synthetic long hint">
+    <input type="search" placeholder="Never record">
+    <button onclick="this.textContent=innerWidth" data-testid="width">Test</button>`
+  );
+  const result = await browserCheck(
+    {
+      webRoot: '.',
+      viewports: [{ name: 'mobile', width: 390, height: 844 }],
+      steps: [
+        { action: 'visible', testId: 'query' },
+        { action: 'click', testId: 'width' },
+        { action: 'text', testId: 'width', value: '390' }
+      ]
+    },
+    { root, output: root, signal: new AbortController().signal, onEvent() {}, measureLayout: true }
+  );
+  assert.equal(result.passed, true, JSON.stringify(result.errors));
+  const layout = result.viewports[0].layout;
+  assert.equal(layout.length, 3);
+  assert.equal(layout[1].narrow, true);
+  assert.equal(layout[1].overflow, 0);
+  assert.ok(layout[0].search[0].textWidth < layout[0].search[0].available);
+  assert.ok(layout[1].search[0].textWidth > layout[1].search[0].available);
+  assert.ok(layout[1].search[1].textWidth < layout[1].search[1].available);
+  assert.doesNotMatch(JSON.stringify(layout), /Synthetic|Never/);
+});

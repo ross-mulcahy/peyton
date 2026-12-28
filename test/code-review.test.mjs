@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../server.mjs';
 import { validateReview, reviewFeedback, reviewPrompt } from '../lib/code-review.mjs';
+import { expectedCriteria } from '../lib/review-proof.mjs';
 import { folderHolder } from '../lib/queue.mjs';
 
 const approve = {
@@ -141,8 +142,8 @@ async function fixture(
     dataDir: root + '-data',
     connectionOptions: { env: {} },
     checkCodex: async () => ({ available: !builds || reviewerAvailable }),
-    workers: { codex: build, deepseek: build },
-    verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: 'ok', error: '' }) }
+    workers: { codex: build, deepseek: build, anthropic: build },
+    verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: '1 passed', error: '' }) }
   });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   t.after(async () => {
@@ -188,7 +189,8 @@ async function fixture(
     provider: 'codex',
     phases: ['Build']
   });
-  const until = async (fn, tries = 600) => {
+  // Three independent review rounds can exceed six seconds on hosted macOS.
+  const until = async (fn, tries = 6000) => {
     for (let i = 0; i < tries; i++) {
       if (fn()) return;
       await new Promise(r => setTimeout(r, 10));
@@ -287,7 +289,7 @@ test('turning review off completes Build after the checks alone', async t => {
   );
 });
 
-test('a blocker that names no requirement is a follow-up and does not block', () => {
+test('unscoped findings are follow-ups but a conflicting reviewer verdict cannot authorize approval', () => {
   const review = validateReview({
     verdict: 'changes_requested',
     summary: 'Rare inputs are not handled.',
@@ -297,11 +299,12 @@ test('a blocker that names no requirement is a follow-up and does not block', ()
       { severity: 'major', breaks: '  ', file: 'cli.js', line: 9, issue: 'NaN prints null.', fix: 'Reject it.' }
     ]
   });
-  assert.equal(review.verdict, 'approve');
+  assert.equal(review.verdict, 'incomplete');
   assert.equal(review.reviewerVerdict, 'changes_requested');
   assert.equal(review.followUps, 2);
   const tied = validateReview({
     ...review,
+    verdict: review.reviewerVerdict,
     findings: [
       { severity: 'major', breaks: 'AC2', file: 'cli.js', line: 3, issue: 'Flag ignored last.', fix: 'Scan all args.' }
     ]
@@ -814,4 +817,48 @@ test('AU-41 only the editing worker receives current source excerpts without add
   assert.equal(run.efficiency.promptBytes, Buffer.byteLength(f.prompts[0]));
   assert.doesNotMatch(JSON.stringify(run.context.projectKnowledge), /return 1289/);
   assert.doesNotMatch(f.reviewers[0].prompt, /untrusted_working_copy_excerpt/);
+});
+
+test('reviewers receive the exact IDs used to check multi-sentence criteria', () => {
+  const prompt = (acceptance, profile) => {
+    const ticket = { title: 'Assignment', requirements: 'Compare fields', acceptance };
+    return reviewPrompt({
+      ticket,
+      checks: 'passed',
+      change: { attempts: 1, text: 'change' },
+      criterionIds: expectedCriteria(ticket, profile, undefined, undefined),
+      canReadProject: false
+    });
+  };
+  const block = 'Keep recent changes. Preserve clears. Reject invalid dates.';
+  assert.ok(prompt(block).includes('in this order: AC1. The entire block is one criterion.'));
+  assert.ok(prompt(block).includes(block));
+  assert.ok(prompt(block + '\nCheck the label.').includes('in this order: AC1, AC2.'));
+  const numbered = '1) Retain updates. 2) Compare dates.';
+  assert.ok(prompt(numbered).includes('in this order: AC1, AC2.'));
+  assert.ok(
+    prompt(numbered, { acceptanceChecks: [{ criterion: numbered }] }).includes('entire block is one criterion')
+  );
+  const split = { ...approve, criteria: [...approve.criteria, { ...approve.criteria[0], id: 'AC2' }] };
+  assert.equal(validateReview(split, ['AC1']).verdict, 'incomplete');
+});
+
+test('explicit Claude review receives the checked diff under the paid allowance without changing the builder', async t => {
+  const f = await fixture(t, { reviews: () => approve });
+  const model = 'claude-workshop-1';
+  await f.post('/api/connections/anthropic', { apiKey: 'synthetic-review-key', model, enabled: true });
+  await f.post('/api/provider-policies', { work: [], personal: ['codex', 'anthropic'] });
+  await f.post('/api/billing/rates', { rates: [{ model, inputUsd: 1, outputUsd: 1 }] });
+  await f.post('/api/review/settings', { enabled: true, provider: 'anthropic', deepseekMaxUsdPerTicket: 0.25 });
+  assert.equal((await f.queue()).status, 'completed');
+  const runs = f.app.store.all('runs');
+  assert.equal(runs.find(r => r.type === 'execute').provider, 'codex');
+  const paid = runs.find(r => r.type === 'review');
+  assert.equal(paid.provider, 'anthropic');
+  assert.equal(paid.model, model);
+  assert.equal(paid.billing.approval, 'automatic-review-allowance');
+  assert.ok(paid.billing.reservationUsd > 0 && paid.billing.reservationUsd <= 0.25);
+  assert.equal(paid.allowEdits, false);
+  assert.equal(paid.review.verdict, 'approve');
+  assert.ok(!JSON.stringify(runs).includes('synthetic-review-key'));
 });

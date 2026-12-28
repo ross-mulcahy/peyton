@@ -1,0 +1,8 @@
+{
+"title":"Check the search hint inside the field",
+"kind":"bugfix",
+"expect":"complete",
+"requirements":"Fix fits in src/fit.js to verify an empty search hint on both required mobile widths, 320 and 390. Each must have at least one observation. For these widths every observation must have zero page overflow and zero horizontal scroll and the measured text width must fit inside the client width after subtracting left and right padding. Use actual fractional pixel widths. Required measurements must be finite nonnegative numbers, with positive text and client widths. Ignore observations at unrelated viewport widths. Return false on missing evidence or a non-array input. Do not change the supplied tests.",
+"acceptance":"A clean page can contain a clipped hint. Reject it. Verify the input, not just page overflow. Return a boolean without mutating observations.",
+"sources":["src/fit.js","test/fit.test.js"],"unchanged":["test/fit.test.js"]
+}

@@ -656,3 +656,119 @@ test('OpenRouter is opt-in per Space, and its build work needs a checked key wit
   assert.ok(!JSON.stringify(state).includes('or-test-key'));
   assert.equal(state.connections.openrouter.lastCheck.limitUsd, 10);
 });
+
+test('Claude connects without generation, stays opt-in, then uses the real adapter with bounded billing', async t => {
+  const apiKey = 'synthetic-claude-credential';
+  const model = 'claude-workshop-1';
+  const metadata = [],
+    messages = [];
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).startsWith('http://127.0.0.1:')) return original(url, opts);
+    assert.equal(url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(opts.headers['x-api-key'], apiKey);
+    const body = JSON.parse(opts.body);
+    assert.equal(body.model, model);
+    assert.equal(body.tools, undefined);
+    assert.ok(!opts.body.includes(apiKey));
+    messages.push(body);
+    const answer = messages.length === 1 ? completed : { answer: 'Check the initial draft.', links: [] };
+    return Response.json({
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: JSON.stringify(answer) }],
+      usage: { input_tokens: 100, cache_read_input_tokens: 10, output_tokens: 20 }
+    });
+  };
+  const f = await fixture(t, undefined, {
+    workers: undefined,
+    checkCodex: async () => ({ available: false }),
+    connectionOptions: {
+      env: {},
+      fetchImpl: async (url, opts) => {
+        metadata.push(url);
+        assert.equal(opts.method, 'GET');
+        assert.equal(opts.body, undefined);
+        assert.equal(opts.headers['x-api-key'], apiKey);
+        assert.equal(opts.redirect, 'error');
+        const record = { type: 'model', id: model, display_name: 'Claude Workshop' };
+        return Response.json(url.includes('?') ? { data: [record] } : record);
+      }
+    }
+  });
+  const path = '/api/connections/anthropic';
+  const snapshot = async () => (await f.request('/api/state', undefined, 'GET')).data;
+  assert.equal((await snapshot()).connections.anthropic.enabled, false);
+  assert.deepEqual((await f.request(path + '/models', { apiKey })).data.models, [
+    { id: model, name: 'Claude Workshop' }
+  ]);
+  assert.equal((await snapshot()).connections.anthropic.configured, false);
+  const saved = await f.request(path, { apiKey, model, enabled: true });
+  assert.equal(saved.data.available, true);
+  const checked = await f.request(path + '/check', {});
+  assert.equal(checked.data.lastCheck.ok, true);
+  assert.deepEqual(metadata, [
+    'https://api.anthropic.com/v1/models?limit=1000',
+    'https://api.anthropic.com/v1/models/' + model
+  ]);
+  const start = {
+    type: 'scope',
+    projectId: f.project.id,
+    provider: 'anthropic',
+    brief: 'Write the outline.',
+    paidLimitUsd: 1
+  };
+  assert.equal((await f.request('/api/runs/quote', start)).status, 403);
+  const policies = { work: ['anthropic'], personal: [] };
+  assert.equal((await f.request('/api/provider-policies', policies)).status, 200);
+  assert.equal((await f.request('/api/runs/quote', start)).status, 409);
+  assert.equal((await f.request('/api/runs/quote', { ...start, model: 'vendor/other' })).status, 400);
+  const ticket = await f.ticket({ provider: 'anthropic' });
+  await f.request('/api/billing/rates', { rates: [{ model, inputUsd: 2, cacheInputUsd: 0.2, outputUsd: 10 }] });
+  const refreshed = await f.request('/api/billing/rates/refresh', {});
+  assert.ok(!refreshed.data.results.some(result => result.model === model));
+  assert.equal(refreshed.data.rates.find(rate => rate.model === model).source, 'owner');
+  await f.request('/api/tickets/' + ticket.id + '/budget', { budgetUsd: 1 });
+  const input = { type: 'execute', ticketId: ticket.id };
+  assert.equal((await f.request('/api/runs/quote', { ...input, allowEdits: true })).status, 400);
+  const quote = (await f.request('/api/runs/quote', input)).data;
+  assert.equal(quote.provider, 'anthropic');
+  assert.equal(quote.affordable, true);
+  assert.equal((await f.request('/api/runs', input)).status, 409);
+  assert.equal(messages.length, 0);
+  const { data: run, status } = await f.request('/api/runs', {
+    ...input,
+    approvePaid: true,
+    quoteKey: quote.quoteKey,
+    approvedMaxUsd: quote.reservationUsd
+  });
+  assert.equal(status, 200);
+  const result = await f.wait(run.id);
+  assert.equal(result.run.status, 'succeeded', result.run.error);
+  assert.equal(result.run.allowEdits, false);
+  assert.equal(result.run.billing.accountedUsd, 0.000402);
+  assert.equal(result.run.billing.uncertain, false);
+  const ask = () => f.request('/api/projects/' + f.project.id + '/chat', { question: 'Where to start?' });
+  assert.equal((await ask()).status, 409, 'connecting alone must not select a paid reviewer');
+  const review = chatMaxUsdPerProjectDay =>
+    f.request('/api/review/settings', {
+      provider: 'anthropic',
+      enabled: true,
+      deepseekMaxUsdPerTicket: 0.25,
+      chatMaxUsdPerProjectDay
+    });
+  assert.equal((await review(0)).status, 200);
+  assert.equal((await ask()).status, 409);
+  assert.equal(messages.length, 1);
+  await review(1);
+  const reply = await ask();
+  assert.equal(reply.status, 200);
+  assert.equal(reply.data.turns.at(-1).provider, 'anthropic');
+  assert.equal(reply.data.turns.at(-1).text, 'Check the initial draft.');
+  assert.equal((await f.request(path, { removeKey: true })).data.configured, false);
+  assert.equal((await ask()).status, 409);
+  assert.equal(messages.length, 2);
+  assert.ok(!JSON.stringify([saved, checked, result.state, await snapshot()]).includes(apiKey));
+});

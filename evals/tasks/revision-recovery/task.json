@@ -1,0 +1,9 @@
+{
+  "title": "Keep local drafts while adopting a newer catalog revision",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix recover in src/catalog.js. After a successful refresh, return a new object with exactly revision, items, drafts, validation and storageError. Always use the current server revision and its full ordered items array. Keep local drafts and field validation for surviving IDs, even on a newer revision or a conflicting change to a label. Do not copy drafts into confirmed items. Drop drafts and validation for removed IDs. Clear the storageError to null even for unchanged data. IDs are nonempty strings, drafts and validation are plain dictionaries keyed by ID. Preserve empty draft values and do not mutate inputs. Keep existing tests unchanged.",
+  "acceptance": "An actual revision advance does not erase the losing edit.\nSuccessful recovery clears only stale connection feedback.\nRemoved rows do not retain drafts.",
+  "sources": ["src/catalog.js", "test/catalog.test.js"],
+  "unchanged": ["test/catalog.test.js"]
+}

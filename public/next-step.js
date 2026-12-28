@@ -101,6 +101,7 @@ export function todoList(data, { workspace, projectId } = {}) {
   return (data.tickets ?? [])
     .filter(
       ticket =>
+        !ticket.goalRunId &&
         openTicket(ticket) &&
         (!workspace || ticket.workspace === workspace) &&
         (!projectId || ticket.projectId === projectId)

@@ -1,3 +1,4 @@
+import { providerDisplay } from './provider-display.js';
 import { awaitingObservation } from './blocker-guidance.js';
 import { plainReason } from './plain-reason.js';
 import { ownerFileRequest } from './owner-file.js';
@@ -272,7 +273,7 @@ export function ticketStatusSummary(ticket, data) {
       active.type === 'decision' ? 'Reviewing new input' : `${active.phaseName || next?.name || 'Work'} is running`,
       active.type === 'decision'
         ? 'Peyton'
-        : `Peyton · ${{ codex: 'Codex', deepseek: 'DeepSeek', openrouter: 'OpenRouter', local: 'local tests' }[active.provider] || 'assigned worker'}`,
+        : `Peyton · ${active.provider === 'local' ? 'local tests' : (providerDisplay(active.provider).label ?? 'assigned worker')}`,
       'No action needed from you while this run continues.',
       'running'
     );

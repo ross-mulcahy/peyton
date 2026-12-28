@@ -1,0 +1,9 @@
+{
+  "title": "Check historical port occupancy after early release",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Repair validTimeline(rows) in src/ports.js. Each row describes a network port reservation with a nonempty string port and nonnegative safe integer start and end ticks, start strictly before end. Optional released is null, absent, or a nonnegative safe integer no later than end. Each row has an optional nonnegative safe integer created tick defaulting to start, no later than start or release. Check both the requested interval [start,end) and the lifetime of the reservation [created,released or end). Reject two reservations on the same port when their requested intervals overlap and their lifetimes also overlap. Even a release before start cannot excuse a conflict that already existed when a reservation was made. Empty lifetimes never conflict. Return false for any invalid input. Accept unordered rows and empty arrays. Do not mutate inputs. Keep the public tests unchanged and use only Node built-ins.",
+  "acceptance": "Historical occupancy remains checked after release.\nAdjacent intervals, early releases and independent ports work.\nMalformed input and conflicting records return false.",
+  "sources": ["src/ports.js", "test/ports.test.js"],
+  "unchanged": ["test/ports.test.js"]
+}

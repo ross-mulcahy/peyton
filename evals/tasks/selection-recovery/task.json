@@ -1,0 +1,9 @@
+{
+  "title": "Keep the selected print profile through temporary validation errors",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix createPicker in src/picker.js. A valid list contains unique nonempty profile names in display order. update(null) signals a temporarily invalid search during typing. It must return null and disable submission by making value() return null, but remember the last selected profile through any number of invalid updates. On the next valid update, restore that selection if available. Otherwise select the first profile or null for a valid empty result. A valid empty list permanently clears the selection. select(name) changes selection only when the name is present in the current valid list. update and select both return the current value. Keep instances independent, do not mutate inputs and keep existing tests unchanged.",
+  "acceptance": "Incomplete searches cannot submit a remembered selection.\nA corrected search restores an available selection.\nA valid result that excludes a profile resets the preference.",
+  "sources": ["src/picker.js", "test/picker.test.js"],
+  "unchanged": ["test/picker.test.js"]
+}

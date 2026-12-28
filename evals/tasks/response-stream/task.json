@@ -1,0 +1,8 @@
+{
+"title":"Distinguish interrupted status responses from invalid or degraded reports",
+"kind":"bugfix",
+"expect":"complete",
+"requirements":"Fix readReport(load) in src/report.js. Call the injected async load exactly once to obtain a successful HTTP Response. Return one status string. Return offline when the load rejects or reading the body fails, even after headers arrived. Return invalid for a complete body that is not valid JSON or is not an object, or lacks a boolean ok. Return degraded for ok false or a nonempty errors array or errors object, even with ok true. Return ready for ok true with absent, null or empty errors. No retries, extra network calls, payload details or exception text in results. Preserve existing tests.",
+"acceptance":"Distinguish network interruption at either stage from malformed JSON. A report with object-shaped errors cannot be healthy. Empty error collections permit recovery.",
+"sources":["src/report.js","test/report.test.js"],"unchanged":["test/report.test.js"]
+}

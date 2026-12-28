@@ -1,0 +1,8 @@
+{
+"title":"Keep editing disabled until the catalog has loaded",
+"kind":"bugfix",
+"expect":"complete",
+"requirements":"Fix createCatalog in src/catalog.js. reload(load) calls the async loader for a complete array of names. Initially and while a load is pending, add must return false without making changes. On any failure keep the last complete array, propagate the error and block additions until a successful reload. A successful empty array is valid. Only the most recently started load can change readiness or replace the array. Copy the loaded array. add(name) appends one name and returns true only when ready. list() always returns a copy. Keep existing tests unchanged.",
+"acceptance":"An initial load error cannot be mistaken for an empty catalog.\nSuccessful recovery retains all server entries.\nStale completions cannot enable or disable editing.",
+"sources":["src/catalog.js","test/catalog.test.js"],"unchanged":["test/catalog.test.js"]
+}

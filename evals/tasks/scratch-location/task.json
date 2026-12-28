@@ -1,0 +1,9 @@
+{
+  "title": "Use the verifier's scratch directory when testing a read-only build",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix withScratch in src/scratch.js. The checkout and working directory can be read-only. Use an isolated new folder directly inside the operating system temporary directory selected at call time by node:os.tmpdir(). Invoke the callback once, return its awaited value and remove only that scratch folder including nested files on success or error. Propagate callback errors. Parallel invocations must be independent. No external packages or changes to existing tests.",
+  "acceptance": "Use the configured temporary root.\nConcurrent tests do not share files.\nRetain unrelated files and clean up rejected tests.",
+  "sources": ["src/scratch.js", "test/scratch.test.js"],
+  "unchanged": ["test/scratch.test.js"]
+}

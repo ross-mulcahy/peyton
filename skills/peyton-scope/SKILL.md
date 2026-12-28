@@ -7,4 +7,4 @@ Turn the requested outcome into small tickets within this project. Separate know
 
 Give each ticket numbered, observable acceptance criteria, the smallest useful phases and its ordering or dependencies. Size a ticket so one worker run can build and test it, and split anything larger. Keep phase names short and put detailed instructions in requirements. When an outcome depends on an external account, separate the local checks from the real-service check, and plan only tools that are available.
 
-Explain the plan, boundaries, risks and recommended order in the summary and return the supplied scope schema. The drafts wait for owner review.
+Explain the plan, boundaries, risks and recommended order in the summary and return the supplied scope schema. For a delegated local build, Peyton queues the ordered tickets automatically. Ordinary scoping drafts wait for owner review.

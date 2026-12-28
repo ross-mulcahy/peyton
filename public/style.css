@@ -1378,6 +1378,9 @@
   flex: 0 0 auto;
   margin-block-start: 0.25rem;
 }
+#model-choices {
+  grid-template-columns: minmax(0, 1fr);
+}
 .connection-card .prewrap {
   overflow-wrap: anywhere;
 }
@@ -2354,6 +2357,69 @@
 .home-columns .panel {
   min-width: 0;
   margin: 0;
+}
+.goal-row > div {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (min-width: 601px) {
+  .goal-row > .actions {
+    flex-shrink: 0;
+    max-width: 10rem;
+    align-self: flex-start;
+    justify-content: flex-end;
+  }
+}
+.goal-portfolio {
+  margin-block: 1rem;
+  padding: 1rem;
+  background: var(--surface);
+  border-radius: 0.6rem;
+}
+.goal-portfolio dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-block: 0.6rem;
+}
+@media (max-width: 900px) {
+  .goal-portfolio dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.goal-portfolio dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.goal-portfolio dd {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.journey-table {
+  width: min(100%, 38rem);
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-block: 0.5rem;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.journey-table :is(th, td) {
+  text-align: end;
+  padding-block: 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.journey-table th:first-child {
+  text-align: start;
+  width: 42%;
+}
+.journey-table tbody th {
+  font-weight: 400;
+}
+.journey-table tbody + tbody tr:first-child > * {
+  padding-top: 0.75rem;
+  font-weight: 650;
 }
 .home-card progress {
   display: block;

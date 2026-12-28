@@ -51,9 +51,27 @@ async function setup(t, withTest = false) {
     const verified = { revision: 1, buildRunId: id + '-edit', checksRunId: id + '-test', reviewRunId: id + '-review' };
     const common = { revision: 1, ticketId: id, projectId: 'p', status: 'succeeded' };
     runs.push(
-      { ...common, id: verified.buildRunId, type: 'execute', activityLedger: { files: ['lib.py'] } },
-      { ...common, id: verified.checksRunId, type: 'verification', report: { passed: true } },
-      { ...common, id: verified.reviewRunId, type: 'review', review: { verdict: 'approve' } }
+      {
+        ...common,
+        id: verified.buildRunId,
+        type: 'execute',
+        claimCheck: { passed: true },
+        activityLedger: { files: ['lib.py'] }
+      },
+      {
+        ...common,
+        id: verified.checksRunId,
+        type: 'verification',
+        postBuild: { buildRunId: verified.buildRunId },
+        report: { passed: true, checks: [{ kind: 'test', passed: true, tests: { status: 'observed', count: 1 } }] }
+      },
+      {
+        ...common,
+        id: verified.reviewRunId,
+        type: 'review',
+        reviewOf: { buildRunIds: [verified.buildRunId] },
+        review: { verdict: 'approve', criteria: [{ id: 'AC1', status: 'met', evidence: 'app.js:1' }] }
+      }
     );
     tickets.push({
       id,

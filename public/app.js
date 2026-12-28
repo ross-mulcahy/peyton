@@ -1,3 +1,5 @@
+import { fileAccessFields, syncRunAccess, syncModelOverride } from './worker-access.js';
+import { providerName, providerDisplay } from './provider-display.js';
 import { html, raw } from './html.js';
 import { createViewState, compactNavigation, deliveryReturn } from './view-state.js';
 import { createHistory } from './history.js';
@@ -52,16 +54,6 @@ const label = value =>
     cancelled: 'Cancelled',
     changes_requested: 'Changes requested'
   })[value] ?? value;
-const providerName = value =>
-  value === 'codex'
-    ? 'Codex'
-    : value === 'deepseek'
-      ? 'DeepSeek'
-      : value === 'openrouter'
-        ? 'OpenRouter'
-        : value === 'local'
-          ? 'Local tests · no AI'
-          : 'Unassigned';
 const permitted = (workspace = state.workspace) => state.data.providerPolicies?.[workspace] ?? ['codex', 'deepseek'];
 const date = value =>
   new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -253,7 +245,11 @@ function openDialog(kind, key, title, body, eyebrow = '') {
   modal.showModal();
 }
 modal.addEventListener('close', () => {
-  if (!modal.open) state.dialog = null;
+  if (!modal.open) {
+    // Cancelled setup must not leave an unsaved secret inside the hidden dialog.
+    modal.querySelector('#api-setup-form')?.reset();
+    state.dialog = null;
+  }
 });
 
 function renderApp() {
@@ -422,7 +418,7 @@ function ticketDialog(ticketId = '') {
     ticket ? ticket.title : 'Capture the next piece of work',
     `<div id="ticket-progress">${ticket ? progressPanel(runs[0], ticket) : ''}</div>${ticket ? `<div id="ticket-automation">${automationUI.ticketSummary(ticket)}</div>` : ''}<section><form id="ticket-form" action="/api/tickets" method="post"><div class="form-grid">${fixedProject ? `<div class="field"><p>Project: <strong>${escape(fixedProject.name)}</strong></p><input type="hidden" id="ticket-project" name="projectId" value="${fixedProject.id}"></div>` : `<div class="field"><label for="ticket-project">Project *</label><select id="ticket-project" name="projectId" ${ticket ? 'disabled' : ''}>${projectOptions(selectedProject)}</select></div>`}<div class="field"><label for="ticket-priority">Priority</label><select id="ticket-priority" name="priority">${options(['low', 'medium', 'high'], ticket?.priority || 'medium', v => v[0].toUpperCase() + v.slice(1))}</select></div></div><div class="field"><label for="ticket-title">Title *</label><input id="ticket-title" name="title" required maxlength="200" value="${escape(ticket?.title)}" autofocus ${running ? 'disabled' : ''}></div><div class="field"><label for="ticket-requirements">Requirements</label><textarea id="ticket-requirements" name="requirements" rows="4" maxlength="20000" ${running ? 'disabled' : ''} placeholder="Describe the outcome, boundaries, and necessary context.">${escape(ticket?.requirements)}</textarea></div><div class="field"><label for="ticket-acceptance">Acceptance criteria</label><textarea id="ticket-acceptance" name="acceptance" rows="3" maxlength="20000" ${running ? 'disabled' : ''} placeholder="What observable evidence will show this is finished?">${escape(ticket?.acceptance)}</textarea></div><div class="form-grid"><div class="field"><label for="ticket-phases">Phases · one per line</label><textarea id="ticket-phases" name="phases" maxlength="800" ${running ? 'disabled' : ''}>${escape(ticket?.phases.map(p => p.name).join('\n') || 'Execute\nVerify')}</textarea></div><div><div class="field"><label for="ticket-provider">Default worker</label><select id="ticket-provider" name="provider">${workerOptions(ticket ? ticket.provider : (permitted()[0] ?? null), state.workspace, true)}</select></div>${ticket ? `<div class="field"><label for="ticket-status">Board status</label><select id="ticket-status" name="status" ${running ? 'disabled' : ''}>${options(['inbox', 'ready', ...(running ? ['in_progress'] : []), 'review', 'done'], ticket.status)}</select></div>` : ''}</div></div><div class="form-footer"><span class="hint">${ticket ? `Revision ${ticket.revision}. ${ticket.baseline ? 'Scope is locked. Use Questions & Decisions to propose updates.' : 'Changing requirements or phases resets phase progress. Changing phase names clears phase assignments.'}` : 'Start small. You can refine this before running it.'}</span>${ticket ? `<button class="button danger" type="button" data-action="delete-item" data-kind="tickets" data-id="${ticket.id}" ${state.data.active ? 'disabled' : ''}>Delete ticket</button>` : ''}<button class="button primary" type="submit" ${running ? 'disabled' : ''}>${ticket ? 'Save ticket' : 'Create ticket'}</button></div></form></section>` +
       (ticket
-        ? `${planningUI.ticketSummary(ticket)}${workCopyUI.ticketMarkup(ticket, project)}<section><div class="toolbar"><h2>Phases</h2><button type="button" class="button" data-action="phase-recommendations" data-id="${ticket.id}" data-target="run">Review model recommendations</button><button class="button" data-action="review" data-id="${ticket.id}">Review deliverables</button></div><div id="phase-recommendations" role="region" aria-label="Phase recommendations"></div><ol class="phase-list" role="list">${ticket.phases.map((phase, index) => `<li class="phase-item"><span class="phase-number ${phase.status}">${phase.status === 'completed' ? '✓' : index + 1}</span><div class="phase-description"><strong>${escape(phase.name)}</strong><p class="hint">${escape(planningUI.assignmentLabel(ticket, phase))}</p><p>${phase.status === 'completed' ? escape(phase.evidence) : next?.id === phase.id ? 'Next phase' : 'Waiting for an earlier phase'}</p></div>${next?.id === phase.id && !running ? `<button class="text-button" data-action="manual-phase" data-id="${escape(ticket.id)}" ${planningUI.blocked(ticket).length ? 'disabled' : ''}>Complete manually</button>` : ''}</li>`).join('')}</ol>${next?.assignment?.provider === 'manual' ? '<p class="notice">This phase is assigned to you. Use Complete manually to record your evidence, or Edit plan to assign an AI worker.</p>' : next && queuedJob ? `<div class="notice" role="status"><p><strong>In the queue · ${escape(queuedJob.status.replaceAll('_', ' '))}</strong>. ${escape(queuedJob.reason || `${next.name} starts when the queue reaches this ticket, using the saved plan.`)}</p><button class="button" type="button" data-action="ticket-focus-section" data-id="queue">Manage queue</button></div>` : next ? `<form id="execute-form" action="/api/queue" method="post"><div class="notice">${running ? 'A run is active. Live progress appears at the top of this ticket. You can close it and return later.' : `Next: ${escape(next.name)}. ${ticket.baseline ? 'Uses the approved ticket revision.' : 'Save ticket changes before starting.'} ${project.path ? `Project folder: ${escape(project.path)}` : 'No project folder set; Codex can produce text deliverables.'}`}</div>${workerFields(next.assignment?.provider === 'manual' ? null : (next.assignment?.provider ?? ticket.provider), ticket.workspace)}${fileAccessFields(project)}<div class="field"><label for="execution-mode">After this phase</label><select id="execution-mode" name="mode"><option value="continue" selected>Continue through assigned phases (recommended)</option><option value="one">Pause after the next phase only</option></select><p class="hint">Build hands off to Verify automatically. Questions, approvals, failures and manual work pause the ticket. Final acceptance remains yours.</p></div><button class="button primary" type="submit" ${state.data.active || ticket.questions.some(q => !q.answer) ? 'disabled' : ''}>Start ${escape(next.name)} &amp; follow plan</button></form>` : `<div class="notice">All phases are complete. Open Review deliverables to inspect the outputs, then accept or request changes.</div>`}</section><section><h2>Questions & decisions</h2>${ticket.questions.map(question => `<div class="question" data-question-id="${question.id}"><strong>${escape(question.question)}</strong>${question.answer ? `<p class="answer prewrap">${escape(question.answer)}</p>` : `<form data-form="answer" data-id="${escape(question.id)}" action="/api/tickets/${ticket.id}/questions/${question.id}" method="post"><label for="answer-${question.id}">Your answer</label><textarea id="answer-${question.id}" name="answer" required maxlength="10000"></textarea><button class="button" type="submit">Save answer</button></form>`}</div>`).join('')}${automationUI.questionHandoff(ticket)}${ticket.notes.map(note => `<div class="panel"><p class="prewrap">${escape(note.text)}</p><p class="hint">${ticket.notes.some(other => other.supersedes === note.id) ? 'Replaced decision' : 'Current decision'} · ${date(note.createdAt)}</p></div>`).join('')}<form id="note-form" action="/api/tickets/${ticket.id}/notes" method="post"><div class="field"><label for="ticket-note">Add a decision or context for the next run</label><textarea id="ticket-note" name="text" required maxlength="10000" ></textarea></div><button class="button" type="submit">Save decision & review</button></form></section>${checkScreenshotsMarkup(ticket, state.data.runs, { date })}${screenshotUI.markup(ticket)}<section><h2>Run history & deliverables</h2><div id="ticket-runs">${runs.length ? runs.map(runMarkup).join('') : '<p class="hint">No runs yet. Start the next phase when the requirements are ready.</p>'}</div><div id="ticket-refresh" hidden class="notice">New updates are available. <button class="text-button" data-action="ticket-refresh-view" data-id="${escape(ticket.id)}">Show new updates</button></div></section>`
+        ? `${planningUI.ticketSummary(ticket)}${workCopyUI.ticketMarkup(ticket, project)}<section><div class="toolbar"><h2>Phases</h2><button type="button" class="button" data-action="phase-recommendations" data-id="${ticket.id}" data-target="run">Review model recommendations</button><button class="button" data-action="review" data-id="${ticket.id}">Review deliverables</button></div><div id="phase-recommendations" role="region" aria-label="Phase recommendations"></div><ol class="phase-list" role="list">${ticket.phases.map((phase, index) => `<li class="phase-item"><span class="phase-number ${phase.status}">${phase.status === 'completed' ? '✓' : index + 1}</span><div class="phase-description"><strong>${escape(phase.name)}</strong><p class="hint">${escape(planningUI.assignmentLabel(ticket, phase))}</p><p>${phase.status === 'completed' ? escape(phase.evidence) : next?.id === phase.id ? 'Next phase' : 'Waiting for an earlier phase'}</p></div>${next?.id === phase.id && !running ? `<button class="text-button" data-action="manual-phase" data-id="${escape(ticket.id)}" ${planningUI.blocked(ticket).length ? 'disabled' : ''}>Complete manually</button>` : ''}</li>`).join('')}</ol>${next?.assignment?.provider === 'manual' ? '<p class="notice">This phase is assigned to you. Use Complete manually to record your evidence, or Edit plan to assign an AI worker.</p>' : next && queuedJob ? `<div class="notice" role="status"><p><strong>In the queue · ${escape(queuedJob.status.replaceAll('_', ' '))}</strong>. ${escape(queuedJob.reason || `${next.name} starts when the queue reaches this ticket, using the saved plan.`)}</p><button class="button" type="button" data-action="ticket-focus-section" data-id="queue">Manage queue</button></div>` : next ? `<form id="execute-form" action="/api/queue" method="post"><div class="notice">${running ? 'A run is active. Live progress appears at the top of this ticket. You can close it and return later.' : `Next: ${escape(next.name)}. ${ticket.baseline ? 'Uses the approved ticket revision.' : 'Save ticket changes before starting.'} ${project.path ? `Project folder: ${escape(project.path)}` : 'No project folder set. Only text work is available.'}`}</div>${workerFields(next.assignment?.provider === 'manual' ? null : (next.assignment?.provider ?? ticket.provider), ticket.workspace)}${fileAccessFields(project)}<div class="field"><label for="execution-mode">After this phase</label><select id="execution-mode" name="mode"><option value="continue" selected>Continue through assigned phases (recommended)</option><option value="one">Pause after the next phase only</option></select><p class="hint">Build hands off to Verify automatically. Questions, approvals, failures and manual work pause the ticket. Final acceptance remains yours.</p></div><button class="button primary" type="submit" ${state.data.active || ticket.questions.some(q => !q.answer) ? 'disabled' : ''}>Start ${escape(next.name)} &amp; follow plan</button></form>` : `<div class="notice">All phases are complete. Open Review deliverables to inspect the outputs, then accept or request changes.</div>`}</section><section><h2>Questions & decisions</h2>${ticket.questions.map(question => `<div class="question" data-question-id="${question.id}"><strong>${escape(question.question)}</strong>${question.answer ? `<p class="answer prewrap">${escape(question.answer)}</p>` : `<form data-form="answer" data-id="${escape(question.id)}" action="/api/tickets/${ticket.id}/questions/${question.id}" method="post"><label for="answer-${question.id}">Your answer</label><textarea id="answer-${question.id}" name="answer" required maxlength="10000"></textarea><button class="button" type="submit">Save answer</button></form>`}</div>`).join('')}${automationUI.questionHandoff(ticket)}${ticket.notes.map(note => `<div class="panel"><p class="prewrap">${escape(note.text)}</p><p class="hint">${ticket.notes.some(other => other.supersedes === note.id) ? 'Replaced decision' : 'Current decision'} · ${date(note.createdAt)}</p></div>`).join('')}<form id="note-form" action="/api/tickets/${ticket.id}/notes" method="post"><div class="field"><label for="ticket-note">Add a decision or context for the next run</label><textarea id="ticket-note" name="text" required maxlength="10000" ></textarea></div><button class="button" type="submit">Save decision & review</button></form></section>${checkScreenshotsMarkup(ticket, state.data.runs, { date })}${screenshotUI.markup(ticket)}<section><h2>Run history & deliverables</h2><div id="ticket-runs">${runs.length ? runs.map(runMarkup).join('') : '<p class="hint">No runs yet. Start the next phase when the requirements are ready.</p>'}</div><div id="ticket-refresh" hidden class="notice">New updates are available. <button class="text-button" data-action="ticket-refresh-view" data-id="${escape(ticket.id)}">Show new updates</button></div></section>`
         : ''),
     ticket ? `${code(ticket)} · ${project.name}` : `${fixedProject?.name || state.workspace.toUpperCase()} / NEW TICKET`
   );
@@ -468,9 +464,10 @@ function syncRunOptions() {
     state.workspace;
   const allowed = permitted(workspace);
   select.disabled = allowed.length === 0;
-  $('#run-effort').disabled = select.value !== 'codex';
+  $('#run-effort').disabled = !providerDisplay(select.value).reasoningEffort;
+  syncModelOverride($('#run-model'), select.value);
   const access = $('#run-access');
-  if (access) access.disabled = select.value !== 'codex' || !projectOf(ticket)?.path || state.data.active;
+  if (access) syncRunAccess(access, select.value, ticket && projectOf(ticket), state.data.active);
   const form = $('#execute-form') || $('#scope-form') || $('#idea-project-form');
   const submit = form?.querySelector('button[type="submit"]');
   const activeRun = state.data.runs.find(run => run.status === 'running');
@@ -522,13 +519,9 @@ function syncRunOptions() {
     ? `Allowed in ${workspace === 'work' ? 'Work' : 'Personal'}: ${allowed.map(providerName).join(', ')}. Permissions are managed in Connections.`
     : `AI providers are disabled for ${workspace === 'work' ? 'Work' : 'Personal'}. Manual ticket work is still available. Enable providers in Connections to run AI phases.`;
 }
-function fileAccessFields(project, id = 'run-access') {
-  const writable = project?.folderAccess?.mode === 'read-write' && project.folderAccess.path === project.path;
-  return `<div class="field"><label for="${id}">Project folder access</label><select id="${id}" name="accessMode" ${!project?.path ? 'disabled' : ''}><option value="inherit">Use project setting · ${writable ? 'Read and write' : 'Read-only'}</option><option value="read-only">Read-only for this run</option><option value="read-write">Read and write for this run</option></select><p class="hint">${project?.path ? `Folder: ${escape(project.path)}. The project setting persists across runs, queues and model changes. Change it in Edit project. Overrides apply only to this attempt.` : 'Configure a project folder for file access.'} Scoping and decision reviews remain read-only.</p></div>`;
-}
 function workerFields(selected, workspace = state.workspace) {
   selected ??= permitted(workspace).find(provider => state.data.connections[provider]?.available) ?? '';
-  return `<div class="form-grid"><div class="field"><label for="run-provider">Worker</label><select id="run-provider" name="provider">${workerOptions(selected, workspace)}</select></div><div class="field"><label for="run-effort">Codex reasoning effort</label><select id="run-effort" name="effort">${options(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium', v => v[0].toUpperCase() + v.slice(1))}</select></div></div><details><summary>Model override & usage</summary><div class="field"><label for="run-model">Model ID (optional)</label><input id="run-model" name="model" maxlength="100" placeholder="Use the provider default" autocapitalize="none" spellcheck="false"></div><p class="hint">Codex uses your ChatGPT allowance. DeepSeek is a paid text-only API call with thinking disabled; the Codex effort setting does not apply to it. OpenRouter runs the model you choose in the Codex sandbox, paid with your OpenRouter key. No provider fallback or automatic retry.</p></details>`;
+  return `<div class="form-grid"><div class="field"><label for="run-provider">Worker</label><select id="run-provider" name="provider">${workerOptions(selected, workspace)}</select></div><div class="field"><label for="run-effort">Codex reasoning effort</label><select id="run-effort" name="effort">${options(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium', v => v[0].toUpperCase() + v.slice(1))}</select></div></div><details><summary>Model override & usage</summary><div class="field"><label for="run-model">Model ID (optional)</label><input id="run-model" name="model" maxlength="100" placeholder="Use the provider default" autocapitalize="none" spellcheck="false"></div><p class="hint">Codex uses your ChatGPT allowance. DeepSeek handles paid text work. Anthropic supports paid text work and approved coding phases with write access. OpenRouter runs the model you choose in the Codex sandbox, paid with your OpenRouter key. No provider fallback or automatic retry.</p></details>`;
 }
 async function planProject(project, values) {
   const input = {
@@ -577,7 +570,7 @@ function scopeDialog(previous = null) {
     'scope',
     '',
     'What would you like to move forward?',
-    `<form id="scope-form" action="/api/runs" method="post">${fixedProject ? `<p class="notice">Project: <strong>${escape(fixedProject.name)}</strong>. Draft tickets will belong to this project.</p><input type="hidden" id="scope-project" name="projectId" value="${fixedProject.id}">` : `<div class="field"><label for="scope-project">Project *</label><select id="scope-project" name="projectId">${projectOptions(state.projectId)}</select></div>`}<div class="field"><label for="scope-brief">Describe the outcome *</label><p class="hint" id="scope-help">Peyton will use this project’s brief to propose small tickets. Review and edit the drafts before importing them.</p><textarea id="scope-brief" name="brief" required rows="6" maxlength="12000" autofocus aria-describedby="scope-help" placeholder="I want to…"></textarea></div>${workerFields()}<div class="field"><label for="scope-api-budget">DeepSeek scoping API budget · USD</label><input id="scope-api-budget" name="paidLimitUsd" type="number" min="0" max="10000" step="0.000001" value="0"><p class="hint">Only used for paid scoping. Confirm prices under Spending controls first.</p></div><div class="form-footer"><span class="hint">Read-only scoping. No work is executed.</span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Generate draft tickets</button></div></form>`,
+    `<form id="scope-form" action="/api/runs" method="post">${fixedProject ? `<p class="notice">Project: <strong>${escape(fixedProject.name)}</strong>. Draft tickets will belong to this project.</p><input type="hidden" id="scope-project" name="projectId" value="${fixedProject.id}">` : `<div class="field"><label for="scope-project">Project *</label><select id="scope-project" name="projectId">${projectOptions(state.projectId)}</select></div>`}<div class="field"><label for="scope-brief">Describe the outcome *</label><p class="hint" id="scope-help">Peyton will use this project’s brief to propose small tickets. Review and edit the drafts before importing them.</p><textarea id="scope-brief" name="brief" required rows="6" maxlength="12000" autofocus aria-describedby="scope-help" placeholder="I want to…"></textarea></div>${workerFields()}<div class="field"><label for="scope-api-budget">Scoping API budget · USD</label><input id="scope-api-budget" name="paidLimitUsd" type="number" min="0" max="10000" step="0.000001" value="0"><p class="hint">Only used for paid scoping. Confirm prices under Spending controls first.</p></div><div class="form-footer"><span class="hint">Read-only scoping. No work is executed.</span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Generate draft tickets</button></div></form>`,
     'SCOPE WITH PEYTON'
   );
   if (previous) {
@@ -586,7 +579,6 @@ function scopeDialog(previous = null) {
     $('#run-provider').value = previous.provider;
     $('#run-effort').value = previous.effort;
     $('#run-model').value = previous.model;
-    $('#run-effort').disabled = previous.provider === 'deepseek';
   }
   syncRunOptions();
 }
@@ -659,7 +651,7 @@ async function prepareModelRetry(runId) {
 
 function runDialog(runId) {
   const run = state.data.runs.find(r => r.id === runId);
-  const review = run.type === 'scope' && run.status === 'succeeded' && !run.imported;
+  const review = !run.goal && run.type === 'scope' && run.status === 'succeeded' && !run.imported;
   openDialog(
     'run',
     runId,
@@ -820,7 +812,7 @@ document.addEventListener('change', event => {
     state.projectId = event.target.value;
     renderApp();
   }
-  if (event.target.id === 'run-provider') syncRunOptions();
+  if (event.target.id === 'run-provider' || event.target.id === 'run-access') syncRunOptions();
   if (event.target.id === 'execution-mode') {
     const ticket = state.data.tickets.find(t => t.id === state.dialog?.key),
       phase = ticket?.phases.find(p => p.status !== 'completed');
@@ -1081,7 +1073,8 @@ async function poll() {
       if (modal.open && state.dialog?.kind === 'run') {
         const run = state.data.runs.find(r => r.id === state.dialog.key);
         const previous = old?.runs.find(r => r.id === run.id);
-        if (previous?.status === 'running' && run.status !== 'running' && run.type === 'scope') runDialog(run.id);
+        if (previous?.status === 'running' && run.status !== 'running' && !run.goal && run.type === 'scope')
+          runDialog(run.id);
         else if ($('#run-live') && !$('#import-form')) {
           const issue = providerIssue(run);
           if (issue?.at !== providerIssue(previous ?? {})?.at && issue)
@@ -1113,7 +1106,11 @@ async function poll() {
       state.lastRunSignature = signature;
     }
     updateProgressPanels();
-    if (wasActive && !state.data.active) {
+    if (
+      wasActive &&
+      !state.data.active &&
+      !old?.runs.some(r => r.status === 'running' && (r.goal || r.context?.ticket?.goalRunId))
+    ) {
       if (modal.open) $('#dialog-announcement').textContent = 'Run finished. Review its output and any questions.';
       else notify('Run finished. Review its output and any questions.');
     }

@@ -138,14 +138,23 @@ test('a ticket is verified only when checks and an approving review follow its l
     claimCheck: { passed: true },
     result: { evidence: { filesChanged: ['a.js'] } }
   };
-  const checks = { id: 'c', ticketId: 't', revision: 1, type: 'verification', status: 'succeeded' };
+  const checks = {
+    id: 'c',
+    ticketId: 't',
+    revision: 1,
+    type: 'verification',
+    status: 'succeeded',
+    postBuild: { buildRunId: 'b' },
+    report: { passed: true, checks: [{ kind: 'test', passed: true, tests: { status: 'observed', count: 1 } }] }
+  };
   const review = {
     id: 'r',
     ticketId: 't',
     revision: 1,
     type: 'review',
     status: 'succeeded',
-    review: { verdict: 'approve', followUps: 2 }
+    reviewOf: { buildRunIds: ['b'] },
+    review: { verdict: 'approve', criteria: [{ id: 'AC1', status: 'met', evidence: 'app.js:1' }], followUps: 2 }
   };
   assert.deepEqual(verificationStamp(ticket, [build, checks, review]), {
     revision: 1,
@@ -154,6 +163,37 @@ test('a ticket is verified only when checks and an approving review follow its l
     reviewRunId: 'r',
     followUps: 2
   });
+  for (const reviewOf of [
+    { buildRunIds: ['different'] },
+    { buildRunIds: ['b'], truncated: true },
+    { buildRunIds: ['b'], checksRunId: 'different' }
+  ])
+    assert.equal(verificationStamp(ticket, [build, checks, { ...review, reviewOf }]), null);
+  for (const criteria of [
+    [],
+    [...review.review.criteria, ...review.review.criteria],
+    [{ id: 'AC1', status: 'unclear', evidence: 'unknown' }],
+    [{ id: 'AC2', status: 'met', evidence: 'app.js:1' }]
+  ])
+    assert.equal(
+      verificationStamp(ticket, [build, checks, { ...review, review: { ...review.review, criteria } }]),
+      null
+    );
+  for (const report of [
+    null,
+    { passed: true, checks: [] },
+    { passed: true, checks: [{ kind: 'test', passed: true, tests: { status: 'unknown', count: null } }] }
+  ])
+    assert.equal(verificationStamp(ticket, [build, { ...checks, report }, review]), null);
+  assert.equal(
+    verificationStamp(ticket, [
+      build,
+      checks,
+      { ...review, review: { ...review.review, reviewerVerdict: 'changes_requested' } }
+    ]),
+    null
+  );
+  assert.equal(verificationStamp(ticket, [{ ...build, claimCheck: undefined }, checks, review]), null);
   assert.equal(verificationStamp(ticket, [build, review]), null);
   assert.equal(verificationStamp(ticket, [build, checks]), null);
   assert.equal(verificationStamp(ticket, [checks, review, build]), null);
