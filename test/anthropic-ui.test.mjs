@@ -4,6 +4,7 @@ import { createSettingsUI } from '../public/settings.js';
 import { createAutomationUI } from '../public/automation.js';
 import { providerName, providerDisplay } from '../public/provider-display.js';
 import { progressContent } from '../public/progress.js';
+import { fileAccessFields, syncRunAccess, syncModelOverride } from '../public/worker-access.js';
 import { escapeHtml } from '../public/html.js';
 import { capabilities, workerProviders } from '../lib/providers.mjs';
 
@@ -33,6 +34,9 @@ function fixture(respond = () => ({})) {
     state,
     $,
     escape: escapeHtml,
+    fileAccessFields,
+    ticketDialog: () => {},
+    modal: { close() {} },
     refresh: async () => {},
     notify: () => {},
     api: async (path, body) => {
@@ -156,9 +160,119 @@ test('Anthropic prices, reviewer, paid scoping and decision review use the right
     assert.equal(calls.at(-1).body.type, type);
     assert.match(latest().title, /paid Anthropic/);
     assert.match(latest().body, /Approve this paid Anthropic call/);
+    assert.match(latest().body, /One text request/);
+    assert.doesNotMatch(latest().body, /Approve file access/);
     assert.doesNotMatch(latest().body, /DeepSeek/);
   }
   assert.equal(calls.length, 2);
+});
+
+test('switching to Claude keeps model overrides separate and preserves edits when polling', () => {
+  const input = { value: 'codex-test' };
+  syncModelOverride(input, 'codex');
+  syncModelOverride(input, 'anthropic');
+  assert.equal(input.value, '');
+  input.value = 'claude-test';
+  syncModelOverride(input, 'anthropic');
+  assert.equal(input.value, 'claude-test');
+  syncModelOverride(input, 'codex');
+  assert.equal(input.value, 'codex-test');
+  syncModelOverride(input, 'anthropic');
+  assert.equal(input.value, 'claude-test');
+});
+
+test('switching to Claude requires an explicit edit choice even on writable projects', () => {
+  const project = { path: '/test/<folder>', folderAccess: { mode: 'read-write', path: '/test/<folder>' } };
+  const markup = String(fileAccessFields(project));
+  assert.match(markup, /Use project setting · Read and write/);
+  assert.match(markup, /\/test\/&lt;folder&gt;/);
+  const hint = {};
+  const details = { querySelector: () => hint };
+  const access = { value: 'inherit', dataset: {}, parentElement: { querySelector: () => details } };
+  syncRunAccess(access, 'anthropic', project);
+  assert.equal(access.value, 'read-only');
+  assert.equal(access.disabled, false);
+  assert.match(hint.textContent, /one text response/);
+  for (const granted of ['read-write', 'inherit']) {
+    access.value = granted;
+    syncRunAccess(access, 'anthropic', project, true);
+    assert.equal(access.disabled, true);
+    syncRunAccess(access, 'anthropic', project);
+    assert.equal(access.value, granted);
+    assert.match(hint.textContent, /file text and test results to Anthropic/);
+  }
+  syncRunAccess(access, 'anthropic', { ...project, path: '/moved' });
+  assert.match(hint.textContent, /one text response/);
+  syncRunAccess(access, 'anthropic', {});
+  assert.equal(access.disabled, true);
+  assert.match(hint.textContent, /Set a project folder/);
+  access.value = 'read-write';
+  syncRunAccess(access, 'codex', project);
+  assert.equal(access.value, 'inherit');
+  assert.equal(details.hidden, true);
+  syncRunAccess(access, 'deepseek', project);
+  assert.equal(access.disabled, true);
+});
+
+test('a saved Claude assignment starts in text mode and exposes coding costs and permissions before approval', async () => {
+  const quote = {
+    provider: 'anthropic',
+    model: 'claude-<example>',
+    toolLoop: true,
+    agentic: true,
+    maxRequests: 12,
+    inputTokenAllowance: 500000,
+    maxOutputTokens: 30000,
+    reservationUsd: 1.95,
+    remainingUsd: 2,
+    affordable: true,
+    quoteKey: 'coding-grant',
+    expectedUpdatedAt: 'test-revision'
+  };
+  const { automation, state, latest, calls } = fixture(() => quote);
+  state.data.projects.push({ id: 'p', path: '/p', folderAccess: { mode: 'read-write', path: '/p' } });
+  state.data.tickets.push({
+    id: 't',
+    title: '<change>',
+    projectId: 'p',
+    phases: [{ name: 'Build', assignment: { provider: 'anthropic' } }]
+  });
+  await automation.handleAction('queue-ticket', 't');
+  assert.match(latest().body, /value="read-only" selected/);
+  assert.match(latest().body, /Claude phases default to text only/);
+  const values = { provider: 'anthropic', mode: 'one', model: 'claude-example' };
+  await automation.handleSubmit({ id: 'execute-form' }, values, { key: 't' });
+  assert.equal(calls.at(-1).body.accessMode, 'read-only');
+  await automation.handleSubmit({ id: 'execute-form' }, { ...values, accessMode: 'read-write' }, { key: 't' });
+  assert.deepEqual(calls.at(-1), {
+    path: '/api/queue',
+    body: { ...values, ticketId: 't', effort: undefined, accessMode: 'read-write' }
+  });
+  state.data.queue = [{ id: 'job', ticketId: 't' }];
+  await automation.handleAction('queue-approve', 'job');
+  assert.equal(calls.at(-1).path, '/api/queue/job/estimate');
+  const { title, body } = latest();
+  assert.match(title, /paid coding phase/);
+  assert.match(body, /&lt;change&gt;/);
+  assert.match(body, /claude-&lt;example&gt;/);
+  assert.match(body, /12 API requests/);
+  assert.match(body, /500,000 input tokens and 30,000 output tokens/);
+  assert.match(body, /\$1\.95/);
+  assert.match(body, /name="approvePaid" type="checkbox" required/);
+  assert.match(body, /Approve file access, edits, tests and paid Anthropic requests/);
+  assert.match(body, /node --test/);
+  assert.match(body, /unittest/);
+  assert.match(body, /after tests pass on the final edit/);
+  assert.doesNotMatch(body, /One text request|hard stop|disabled/);
+  await automation.handleSubmit({ id: 'queue-approval-form' }, { approvePaid: 'on' }, latest());
+  assert.deepEqual(calls.at(-1), {
+    path: '/api/queue/job/approve',
+    body: { approvePaid: true, maxUsd: 1.95, quoteKey: 'coding-grant', expectedUpdatedAt: 'test-revision' }
+  });
+  quote.affordable = false;
+  await automation.handleAction('queue-approve', 'job');
+  assert.match(latest().body, /type="submit" disabled/);
+  assert.match(latest().body, /Increase the API budget/);
 });
 
 test('browser labels and controls agree with the worker registry', () => {
@@ -170,6 +284,7 @@ test('browser labels and controls agree with the worker registry', () => {
     assert.equal(Boolean(info.reasoningEffort), caps.reasoningEffort);
     assert.equal(Boolean(info.localFiles), caps.localFiles);
     assert.equal(Boolean(info.textOnly), !caps.localFiles);
+    assert.equal(Boolean(info.toolLoop), Boolean(caps.toolLoop));
   }
   const markup = progressContent({
     provider: 'anthropic',
@@ -179,4 +294,12 @@ test('browser labels and controls agree with the worker registry', () => {
   });
   assert.match(markup, /Waiting for Anthropic/);
   assert.doesNotMatch(markup, /DeepSeek/);
+  const coding = progressContent({
+    provider: 'anthropic',
+    allowEdits: true,
+    status: 'running',
+    startedAt: new Date().toISOString(),
+    events: []
+  });
+  assert.doesNotMatch(coding, /Waiting for Anthropic/);
 });

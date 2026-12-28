@@ -1,4 +1,5 @@
 import { providerName, providerDisplay } from './provider-display.js';
+import { html } from './html.js';
 import { runProgress, activityLabel } from './run-status.js';
 
 const escape = value =>
@@ -22,6 +23,8 @@ function detail(event) {
 export function progressContent(run, ticket, { now = Date.now(), disconnected = false } = {}) {
   const progress = runProgress(run, now, ticket);
   const active = run.status === 'running';
+  const provider = providerDisplay(run.provider);
+  const singleResponse = provider.textOnly || (provider.toolLoop && !run.allowEdits);
   const currentLabel = progress.issue
     ? progress.issue.text
     : progress.current
@@ -48,7 +51,7 @@ export function progressContent(run, ticket, { now = Date.now(), disconnected = 
     <div class="progress-times"><span>Elapsed <strong data-progress-elapsed>${escape(progress.elapsed)}</strong></span><span>Last worker update <strong data-progress-age>${escape(progress.lastActivity)}</strong></span></div>
     ${disconnected && active ? '<p class="notice">Unable to reach Peyton. Displaying saved activity; reconnecting automatically. The worker may still be running.</p>' : ''}
     ${active && progress.quiet ? '<p class="notice">No worker activity reported for over a minute. This does not confirm the task is stuck. You can keep waiting or cancel.</p>' : ''}
-    ${active && providerDisplay(run.provider).textOnly ? `<p class="hint">Waiting for ${providerName(run.provider)}’s response. This adapter does not provide intermediate steps.</p>` : ''}
+    ${active && singleResponse ? html`<p class="hint">Waiting for ${providerName(run.provider)}’s response. This request does not provide intermediate steps.</p>` : ''}
     ${active ? `<p class="progress-current"><strong>${escape(currentLabel)}</strong></p>${!progress.issue && progress.current ? `<p class="progress-detail">${escape(detail(progress.current))}</p>` : ''}` : `<p class="progress-detail">${escape(progress.resolvedEvidence || run.error || run.result?.summary || 'This attempt has ended.')}</p>`}
     ${
       ticket
