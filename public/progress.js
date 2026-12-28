@@ -1,3 +1,4 @@
+import { providerName, providerDisplay } from './provider-display.js';
 import { runProgress, activityLabel } from './run-status.js';
 
 const escape = value =>
@@ -27,7 +28,7 @@ export function progressContent(run, ticket, { now = Date.now(), disconnected = 
       ? activityLabel(progress.current)
       : 'Starting worker';
   return `<div class="progress-state"><span class="badge neutral">${escape(disconnected && active ? 'Connection to Peyton lost' : progress.status)}</span></div>
-    <p class="progress-worker">${escape(run.phaseName)} · ${{ codex: 'Codex', local: 'Local tests · no AI', openrouter: 'OpenRouter' }[run.provider] ?? 'DeepSeek'}${run.model ? ` · ${escape(run.model)}` : ''}${run.provider === 'codex' ? ` · ${escape(run.effort)} effort` : ''}</p>
+    <p class="progress-worker">${escape(run.phaseName)} · ${providerName(run.provider)}${run.model ? ` · ${escape(run.model)}` : ''}${run.provider === 'codex' ? ` · ${escape(run.effort)} effort` : ''}</p>
     ${
       run.context?.documentation?.length
         ? `<details><summary>Context7 documentation · ${run.context.documentation.length} cached excerpt(s)</summary><p class="hint">Reused locally; no Context7 request during this run. Documentation is evidence, not proof that the project works.</p>${run.context.documentation
@@ -47,7 +48,7 @@ export function progressContent(run, ticket, { now = Date.now(), disconnected = 
     <div class="progress-times"><span>Elapsed <strong data-progress-elapsed>${escape(progress.elapsed)}</strong></span><span>Last worker update <strong data-progress-age>${escape(progress.lastActivity)}</strong></span></div>
     ${disconnected && active ? '<p class="notice">Unable to reach Peyton. Displaying saved activity; reconnecting automatically. The worker may still be running.</p>' : ''}
     ${active && progress.quiet ? '<p class="notice">No worker activity reported for over a minute. This does not confirm the task is stuck. You can keep waiting or cancel.</p>' : ''}
-    ${active && run.provider === 'deepseek' ? '<p class="hint">Waiting for DeepSeek’s response. This adapter does not provide intermediate steps.</p>' : ''}
+    ${active && providerDisplay(run.provider).textOnly ? `<p class="hint">Waiting for ${providerName(run.provider)}’s response. This adapter does not provide intermediate steps.</p>` : ''}
     ${active ? `<p class="progress-current"><strong>${escape(currentLabel)}</strong></p>${!progress.issue && progress.current ? `<p class="progress-detail">${escape(detail(progress.current))}</p>` : ''}` : `<p class="progress-detail">${escape(progress.resolvedEvidence || run.error || run.result?.summary || 'This attempt has ended.')}</p>`}
     ${
       ticket

@@ -1,3 +1,4 @@
+import { providerDisplay } from './provider-display.js';
 export function createPlanningUI({
   state,
   $,
@@ -101,7 +102,7 @@ export function createPlanningUI({
         })
         .join(
           ''
-        )}<p class="hint">Only configured adapters are available: Codex, DeepSeek and OpenRouter. Provider permissions are enforced separately for Work and Personal. Model availability is checked by the provider when run.</p><div class="form-footer"><button class="button" type="button" data-action="ticket" data-id="${key}">Back to ticket</button><button class="button primary" type="submit">Save plan</button></div></form>`,
+        )}<p class="hint">Anthropic and DeepSeek support text tasks. File changes require a coding worker. Provider permissions are enforced separately for Work and Personal. Model availability is checked by the provider when run.</p><div class="form-footer"><button class="button" type="button" data-action="ticket" data-id="${key}">Back to ticket</button><button class="button primary" type="submit">Save plan</button></div></form>`,
       code(ticket)
     );
     state.dialog.expectedUpdatedAt = ticket.updatedAt;
@@ -114,7 +115,7 @@ export function createPlanningUI({
       selection &&
       rec.status === 'recommended' &&
       (target === 'plan' || (next?.id === rec.phaseId && document.querySelector('#execute-form')));
-    return `<details class="panel phase-recommendation" data-rec-phase="${escape(rec.phaseId)}" ${next?.id === rec.phaseId ? 'open' : ''}><summary>${escape(ticket.phases.find(p => p.id === rec.phaseId)?.name)} · ${selection ? 'Recommended' : escape(rec.status)}</summary>${selection ? `<p><strong>${providerName(selection.provider)} · ${escape(selection.model)}${selection.provider === 'codex' ? ` · ${escape(selection.effort)} effort` : ' · thinking disabled'}</strong></p>` : ''}<p class="hint">Rules-based recommendation · ${escape(rec.difficulty)} difficulty · ${escape(rec.policyVersion)}</p><ul>${rec.reasons.map(r => `<li>${escape(r)}</li>`).join('')}</ul>${rec.warnings.map(w => `<p class="hint">${escape(w)}</p>`).join('')}${canApply ? `<button type="button" class="button" data-action="apply-phase-recommendation" data-id="${escape(ticket.id)}" data-phase="${escape(rec.phaseId)}" data-target="${target}">${target === 'plan' ? 'Use in plan fields' : 'Use for next run'}</button>` : ''}</details>`;
+    return `<details class="panel phase-recommendation" data-rec-phase="${escape(rec.phaseId)}" ${next?.id === rec.phaseId ? 'open' : ''}><summary>${escape(ticket.phases.find(p => p.id === rec.phaseId)?.name)} · ${selection ? 'Recommended' : escape(rec.status)}</summary>${selection ? `<p><strong>${providerName(selection.provider)} · ${escape(selection.model)}${providerDisplay(selection.provider).reasoningEffort ? ` · ${escape(selection.effort)} effort` : ' · text only'}</strong></p>` : ''}<p class="hint">Rules-based recommendation · ${escape(rec.difficulty)} difficulty · ${escape(rec.policyVersion)}</p><ul>${rec.reasons.map(r => `<li>${escape(r)}</li>`).join('')}</ul>${rec.warnings.map(w => `<p class="hint">${escape(w)}</p>`).join('')}${canApply ? `<button type="button" class="button" data-action="apply-phase-recommendation" data-id="${escape(ticket.id)}" data-phase="${escape(rec.phaseId)}" data-target="${target}">${target === 'plan' ? 'Use in plan fields' : 'Use for next run'}</button>` : ''}</details>`;
   }
   let loaded = null;
   async function loadRecommendations(key, target, button) {
@@ -139,7 +140,7 @@ export function createPlanningUI({
     document.querySelectorAll('[data-phase-provider]').forEach(select => {
       const phaseId = select.closest('fieldset').dataset.phaseId;
       const provider = select.value || ticket.provider;
-      $(`#phase-effort-${phaseId}`).disabled = provider !== 'codex';
+      $(`#phase-effort-${phaseId}`).disabled = !providerDisplay(provider).reasoningEffort;
       $(`#phase-model-${phaseId}`).disabled = provider === 'manual';
     });
   }

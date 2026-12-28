@@ -142,7 +142,7 @@ async function fixture(
     dataDir: root + '-data',
     connectionOptions: { env: {} },
     checkCodex: async () => ({ available: !builds || reviewerAvailable }),
-    workers: { codex: build, deepseek: build },
+    workers: { codex: build, deepseek: build, anthropic: build },
     verificationOptions: { commandImpl: async () => ({ passed: true, exitCode: 0, log: '1 passed', error: '' }) }
   });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -841,4 +841,24 @@ test('reviewers receive the exact IDs used to check multi-sentence criteria', ()
   );
   const split = { ...approve, criteria: [...approve.criteria, { ...approve.criteria[0], id: 'AC2' }] };
   assert.equal(validateReview(split, ['AC1']).verdict, 'incomplete');
+});
+
+test('explicit Claude review receives the checked diff under the paid allowance without changing the builder', async t => {
+  const f = await fixture(t, { reviews: () => approve });
+  const model = 'claude-workshop-1';
+  await f.post('/api/connections/anthropic', { apiKey: 'synthetic-review-key', model, enabled: true });
+  await f.post('/api/provider-policies', { work: [], personal: ['codex', 'anthropic'] });
+  await f.post('/api/billing/rates', { rates: [{ model, inputUsd: 1, outputUsd: 1 }] });
+  await f.post('/api/review/settings', { enabled: true, provider: 'anthropic', deepseekMaxUsdPerTicket: 0.25 });
+  assert.equal((await f.queue()).status, 'completed');
+  const runs = f.app.store.all('runs');
+  assert.equal(runs.find(r => r.type === 'execute').provider, 'codex');
+  const paid = runs.find(r => r.type === 'review');
+  assert.equal(paid.provider, 'anthropic');
+  assert.equal(paid.model, model);
+  assert.equal(paid.billing.approval, 'automatic-review-allowance');
+  assert.ok(paid.billing.reservationUsd > 0 && paid.billing.reservationUsd <= 0.25);
+  assert.equal(paid.allowEdits, false);
+  assert.equal(paid.review.verdict, 'approve');
+  assert.ok(!JSON.stringify(runs).includes('synthetic-review-key'));
 });

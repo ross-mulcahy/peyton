@@ -1,3 +1,6 @@
+import { html } from './html.js';
+import { providerName } from './provider-display.js';
+
 export function createSettingsUI({ state, $, escape, api, openDialog, refresh, notify }) {
   let wizard = { provider: 'deepseek', step: 1 };
   const date = value => new Date(value).toLocaleString();
@@ -15,20 +18,11 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
           'Understand separate API billing'
         ]
       ]
-    },
-    claude: {
-      title: 'Claude & Claude Code',
-      text: 'Claude and Claude Code are not connected in this build. A future adapter can use the Claude API or Claude Agent SDK. Buying a subscription or creating a key alone will not enable an adapter in Peyton.',
-      links: [
-        ['https://platform.claude.com/settings/keys', 'Claude API keys'],
-        ['https://code.claude.com/docs/en/agent-sdk/overview', 'Claude Agent SDK']
-      ]
     }
   };
 
   const apiVendors = {
     deepseek: {
-      name: 'DeepSeek',
       monogram: 'd',
       keyStep: `<h2>Get your DeepSeek API key</h2><ol class="instructions"><li>Sign in to ${link('https://platform.deepseek.com/', 'DeepSeek Platform')} with your existing account.</li><li>Open API keys and create a key for Peyton, or use a key you already have.</li><li>Check your account has API credit. You can use your existing balance.</li><li>Keep the key ready to enter on the next step. Do not paste it into a ticket or this chat.</li></ol><p class="hint">DeepSeek uses API billing. This connection supports text work; it does not read local project files or run commands.</p><p>${link('https://api-docs.deepseek.com/', 'DeepSeek’s official setup guide')}</p>`,
       modelHelp: 'Use a model ID supported by your DeepSeek account. You can override it for each run.',
@@ -39,7 +33,6 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       card: 'Text-only scoping and drafting through your API account. Paid task calls start only when you start a run.'
     },
     openrouter: {
-      name: 'OpenRouter',
       monogram: 'o',
       keyStep: `<h2>Get an OpenRouter API key with a spending limit</h2><ol class="instructions"><li>Sign in to ${link('https://openrouter.ai/settings/keys', 'OpenRouter keys')} and add credit if needed.</li><li>Create a key for Peyton and give it a credit limit. Build work makes many model calls per phase, so the key’s limit is the hard stop on spending.</li><li>In ${link('https://openrouter.ai/settings/privacy', 'privacy settings')}, keep prompt logging off. Peyton also asks OpenRouter to skip providers that train on prompts for reviews.</li><li>Pick a model from ${link('https://openrouter.ai/models', 'the model list')} and copy its ID, for example a provider/model slug.</li></ol><p class="hint">OpenRouter build work runs in the same Codex sandbox as Codex itself, with your OpenRouter key instead of your ChatGPT sign-in. The Codex CLI must be installed. Independent reviews are one direct API call.</p>`,
       modelHelp:
@@ -49,15 +42,44 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       useCopy:
         'After setup, allow OpenRouter for a Space below, confirm the model’s prices in Spending controls, set a ticket budget, then choose OpenRouter as a phase worker or as the independent reviewer. Build results with a new model are unproven until you run the outcome benchmark with it.',
       card: 'Any OpenRouter model as a paid worker in the Codex sandbox, or as the independent reviewer. Needs a key with a spending limit.'
+    },
+    anthropic: {
+      monogram: 'A',
+      pickerLabel: 'Claude API key',
+      modelPicker: html`<button type="button" class="button" data-action="anthropic-models" aria-describedby="model-disclosure">Load models</button>
+        <p id="model-disclosure" class="hint">Sends the key to Anthropic to list available models. No key is saved and no message is generated.</p>
+        <p class="hint" id="model-status" role="status"></p>
+        <div class="field" id="model-choices" hidden><label for="anthropic-models">Available Claude models</label><select id="anthropic-models"></select></div>`,
+      keyStep: html`<h2>Connect Claude through Anthropic</h2>
+        <ol class="instructions">
+          <li>Create a key for Peyton in the <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>. API usage is billed separately from your Claude subscription.</li>
+          <li>On the next screen, enter the key and load available models or enter an exact Claude API model ID.</li>
+          <li>Save the connection and check model access. Keep keys out of tickets and chat.</li>
+        </ol>
+        <p class="hint">Claude can read the text Peyton sends, including code changes for review. This connection cannot browse your folders, edit files or run commands.</p>`,
+      modelHelp: 'Use the same Claude API model ID when confirming prices in Spending controls.',
+      checkCopy:
+        'Peyton sends the key and model ID to Anthropic to check access. This sends no project content and requests no generated response.',
+      checkLabel: 'Check key and model',
+      checkLimit: 'A successful check confirms model access. It does not check your balance or test a paid message.',
+      useCopy:
+        'Allow Anthropic for Work or Personal in Connections, then enter the model’s rates in Spending controls. Select Anthropic for text work or as your reviewer for code review, guidance and Ask Peyton.',
+      card: 'Paid Claude API for text-only tasks, scoping, independent review and Ask Peyton. Use Codex or OpenRouter for file edits.'
     }
   };
   const apiProviders = Object.keys(apiVendors);
-  const providerLabel = provider => (provider === 'codex' ? 'Codex' : (apiVendors[provider]?.name ?? provider));
+
+  function permissionHint(provider) {
+    const status = state.data.connections[provider];
+    if (!status?.available) return 'Connection setup needed';
+    if (!apiVendors[provider]) return 'Connected';
+    return status.lastCheck ? (status.lastCheck.ok ? 'Key checked' : 'Last check failed') : 'Enabled · unchecked';
+  }
 
   function providerPermissions() {
     const policies = state.data.providerPolicies ?? { work: ['codex', 'deepseek'], personal: ['codex', 'deepseek'] };
     const all = ['codex', ...apiProviders];
-    return `<section class="panel"><h2 id="provider-permissions-heading">Providers allowed by workspace</h2><p class="muted">Choose which providers may receive tasks from Work and Personal. A provider must also be connected before it can run.</p><form id="provider-policy-form" action="/api/provider-policies" method="post" aria-labelledby="provider-permissions-heading"><div class="policy-grid">${['work', 'personal'].map(workspace => `<fieldset class="policy-group"><legend>${workspace === 'work' ? 'Work' : 'Personal'}</legend>${all.map(provider => `<div class="checkbox"><input id="policy-${workspace}-${provider}" name="${workspace}-${provider}" type="checkbox" ${policies[workspace].includes(provider) ? 'checked' : ''}><label for="policy-${workspace}-${provider}">Allow ${providerLabel(provider)}<span class="hint">${state.data.connections[provider]?.available ? 'Connected' : 'Connection setup needed'}</span></label></div>`).join('')}</fieldset>`).join('')}</div><p class="hint">Uncheck every provider to keep a workspace manual-only. Saved assignments and history remain visible. Finish or cancel an active run before changing these permissions.</p><div class="form-footer"><span id="policy-save-status" role="status" class="hint"></span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save provider permissions</button></div></form></section>`;
+    return `<section class="panel"><h2 id="provider-permissions-heading">Providers allowed by workspace</h2><p class="muted">Choose which providers may receive tasks from Work and Personal. A provider must also be connected before it can run.</p><form id="provider-policy-form" action="/api/provider-policies" method="post" aria-labelledby="provider-permissions-heading"><div class="policy-grid">${['work', 'personal'].map(workspace => `<fieldset class="policy-group"><legend>${workspace === 'work' ? 'Work' : 'Personal'}</legend>${all.map(provider => `<div class="checkbox"><input id="policy-${workspace}-${provider}" name="${workspace}-${provider}" type="checkbox" ${policies[workspace].includes(provider) ? 'checked' : ''}><label for="policy-${workspace}-${provider}">Allow ${providerName(provider)}<span class="hint">${permissionHint(provider)}</span></label></div>`).join('')}</fieldset>`).join('')}</div><p class="hint">Uncheck every provider to keep a workspace manual-only. Saved assignments and history remain visible. Finish or cancel an active run before changing these permissions.</p><div class="form-footer"><span id="policy-save-status" role="status" class="hint"></span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save provider permissions</button></div></form></section>`;
   }
 
   function context7Card() {
@@ -80,12 +102,30 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
     const v = apiVendors[provider],
       c = state.data.connections[provider];
     if (!c) return '';
-    return `<section class="connection-card"><span class="connection-monogram" aria-hidden="true">${v.monogram}</span><h2>${v.name}</h2><span class="badge ${c.available ? '' : 'neutral'}">${c.available ? 'Enabled' : c.configured ? 'Disabled' : 'Not configured'}</span><p>${escape(c.message)}</p><p>${v.card}</p><p class="hint">Model: ${escape(c.model || 'not chosen')} · Key source: ${escape(c.source)}</p>${c.lastCheck ? `<p class="hint">Last check: ${escape(c.lastCheck.message)} (${escape(date(c.lastCheck.at))})</p>` : '<p class="hint">Key not checked yet.</p>'}<div class="actions"><button class="button primary" data-action="vendor-setup" data-id="${provider}">${c.configured ? `Review ${v.name} setup` : `Set up ${v.name}`}</button>${c.available ? `<button class="text-button" data-action="disable-api" data-id="${provider}">Disable connection</button>` : ''}</div></section>`;
+    return html`<section class="connection-card">
+      <span class="connection-monogram" aria-hidden="true">${v.monogram}</span>
+      <h2>${providerName(provider)}</h2>
+      <span class="badge ${c.available ? '' : 'neutral'}">${c.available ? 'Enabled' : c.configured ? 'Disabled' : 'Not configured'}</span>
+      <p>${c.message}</p><p>${v.card}</p>
+      <p class="hint prewrap">Model · ${c.model || 'not chosen'}<br>Key source · ${c.source}</p>
+      ${c.lastCheck ? html`<p class="${c.lastCheck.ok ? 'hint' : 'error'}">Last check · ${c.lastCheck.message} (${date(c.lastCheck.at)})</p>` : html`<p class="hint">Key not checked yet.</p>`}
+      <div class="actions">
+        <button class="button primary" data-action="vendor-setup" data-id="${provider}">${c.configured ? `Review ${providerName(provider)} setup` : `Set up ${providerName(provider)}`}</button>
+        ${c.enabled && c.configured && html`<button class="text-button" data-action="disable-api" data-id="${provider}">Disable connection</button>`}
+      </div>
+      ${
+        c.source === 'Local settings' &&
+        html`<details><summary>Remove saved key</summary>
+        <p>This disables the connection and removes its key from Peyton. The key stays valid at ${providerName(provider)} until you revoke it there.</p>
+        <button class="button danger" type="button" data-action="remove-api-key" data-id="${provider}">Remove key and disable</button>
+      </details>`
+      }
+    </section>`;
   }
 
   function connectionsView() {
     const { codex } = state.data.connections;
-    return `<div class="page-heading"><div><h1 id="page-title" tabindex="-1">Connections</h1><p>Accounts are shared on this Mac. Choose permissions separately for Work and Personal.</p></div><button class="button primary" data-action="vendor-picker">Add or set up a vendor</button></div>${providerPermissions()}${context7Card()}<div class="connection-grid"><section class="connection-card"><span class="connection-monogram" aria-hidden="true">⌘</span><h2>Codex</h2><span class="badge ${codex.available ? '' : 'neutral'}">${codex.available ? 'ChatGPT connected' : 'Setup needed'}</span><p>${escape(codex.message)}</p><p>Local coding and research using your ChatGPT sign-in. Subscription limits apply.</p><button class="button" data-action="vendor-setup" data-id="codex">Walk through Codex setup</button></section>${apiProviders.map(apiCard).join('')}</div><section class="panel"><h2>Peyton diagnostic logs</h2><p>Local workflow, queue, provider and request metadata for debugging. Ticket text, answers, prompts, credentials and raw errors are excluded. Both Spaces share this local diagnostic export.</p><p class="hint">Rotated automatically: up to 5 MiB across five files; retained for at most 7 days. Logs are separate from workspace backups.</p><button class="button" data-action="diagnostic-status">View logging status</button> <a class="button" href="/api/diagnostics/download" download>Download diagnostic logs</a></section><section class="panel"><h2>Other vendors</h2><p class="muted">Get setup notes before adding another paid service. These adapters are not connected yet.</p><div class="actions"><button class="button" data-action="vendor-notes" data-id="claude">Claude & Claude Code</button><button class="button" data-action="vendor-notes" data-id="openai">Direct OpenAI API</button></div></section><section class="panel"><h2>Keep a copy of your workspace</h2><p class="muted">Back up both boards, project context, tickets, decisions, and saved run outputs. Connection keys are excluded.</p><button class="button" data-action="view" data-id="backups">Open backups & restore</button></section>`;
+    return `<div class="page-heading"><div><h1 id="page-title" tabindex="-1">Connections</h1><p>Connections are shared across this Peyton installation. Choose permissions separately for Work and Personal.</p></div><button class="button primary" data-action="vendor-picker">Add or set up a vendor</button></div>${providerPermissions()}${context7Card()}<div class="connection-grid"><section class="connection-card"><span class="connection-monogram" aria-hidden="true">⌘</span><h2>Codex</h2><span class="badge ${codex.available ? '' : 'neutral'}">${codex.available ? 'ChatGPT connected' : 'Setup needed'}</span><p>${escape(codex.message)}</p><p>Local coding and research using your ChatGPT sign-in. Subscription limits apply.</p><button class="button" data-action="vendor-setup" data-id="codex">Walk through Codex setup</button></section>${apiProviders.map(apiCard).join('')}</div><section class="panel"><h2>Peyton diagnostic logs</h2><p>Local workflow, queue, provider and request metadata for debugging. Ticket text, answers, prompts, credentials and raw errors are excluded. Both Spaces share this local diagnostic export.</p><p class="hint">Rotated automatically: up to 5 MiB across five files; retained for at most 7 days. Logs are separate from workspace backups.</p><button class="button" data-action="diagnostic-status">View logging status</button> <a class="button" href="/api/diagnostics/download" download>Download diagnostic logs</a></section><section class="panel"><h2>Other vendors</h2><p class="muted">Direct OpenAI API access is not available yet.</p><div class="actions"><button class="button" data-action="vendor-notes" data-id="openai">Direct OpenAI API</button></div></section><section class="panel"><h2>Keep a copy of your workspace</h2><p class="muted">Back up both boards, project context, tickets, decisions, and saved run outputs. Connection keys are excluded.</p><button class="button" data-action="view" data-id="backups">Open backups & restore</button></section>`;
   }
 
   function picker() {
@@ -93,15 +133,22 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       'vendor-picker',
       '',
       'Choose a tool to set up',
-      `<p class="hint">Codex, DeepSeek and OpenRouter are supported now. Additional vendors have setup notes.</p><div class="setup-choices"><button class="button" data-action="vendor-setup" data-id="codex">Codex · ChatGPT sign-in</button><button class="button primary" data-action="vendor-setup" data-id="deepseek">DeepSeek · API key</button><button class="button" data-action="vendor-setup" data-id="openrouter">OpenRouter · API key</button><button class="button" data-action="vendor-notes" data-id="claude">Claude · setup notes</button><button class="button" data-action="vendor-notes" data-id="openai">OpenAI API · setup notes</button></div>`,
+      html`<p class="hint">Choose a subscription or a paid API connection.</p>
+        <div class="setup-choices">
+          <button class="button" data-action="vendor-setup" data-id="codex">Codex · ChatGPT sign-in</button>
+          ${apiProviders.map(id => html`<button class="button" data-action="vendor-setup" data-id="${id}">${providerName(id)} · ${apiVendors[id].pickerLabel ?? 'API key'}</button>`)}
+          <button class="button" data-action="vendor-notes" data-id="openai">OpenAI API · setup notes</button>
+        </div>`,
       'VENDOR WALKTHROUGH'
     );
   }
 
   function walkthrough(provider = wizard.provider, step = 1) {
+    if (provider !== 'codex' && (!apiVendors[provider] || !state.data.connections[provider]))
+      throw new Error('Refresh Connections before setting up this provider.');
     wizard = { provider, step };
-    const conn = state.data.connections[provider] ?? state.data.connections.deepseek;
-    const v = apiVendors[provider] ?? apiVendors.deepseek;
+    const conn = state.data.connections[provider];
+    const v = apiVendors[provider];
     const codex = state.data.connections.codex;
     let body;
     if (provider === 'codex') {
@@ -117,19 +164,64 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
     } else if (step === 2) {
       body =
         steps(['Get a key', 'Save locally', 'Check connection'], step) +
-        `<form id="api-setup-form" action="/api/connections/${provider}" method="post"><h2>Save the connection on this Mac</h2><div class="field"><label for="setup-key">${v.name} API key ${conn.configured ? '(leave blank to keep the current key)' : '*'}</label><input id="setup-key" name="apiKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" ${conn.configured ? '' : 'required'} autofocus aria-describedby="key-storage"><p class="hint" id="key-storage">Stored in a local file readable by your Mac user account only. The saved key is never returned to the browser or included in workspace backups.</p></div><div class="field"><label for="setup-model">Default ${v.name} model *</label><input id="setup-model" name="model" value="${escape(conn.model)}" required maxlength="100" spellcheck="false" autocapitalize="none"><p class="hint">${v.modelHelp}</p></div><p class="notice">Saving enables the connection immediately. It does not send a model request or start a task.</p><div class="form-footer"><button class="button" type="button" data-action="setup-step" data-id="1">Back</button><button class="button primary" type="submit">Save connection & continue</button></div></form>`;
+        `<form id="api-setup-form" action="/api/connections/${provider}" method="post"><h2>Save the connection locally</h2><div class="field"><label for="setup-key">${providerName(provider)} API key ${conn.configured ? '(leave blank to keep the current key)' : '*'}</label><input id="setup-key" name="apiKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" ${conn.configured ? '' : 'required'} autofocus aria-describedby="key-storage"><p class="hint" id="key-storage">Stored in a private local file under the account running Peyton. The saved key is never returned to the browser or included in workspace backups.</p></div>${v.modelPicker ?? ''}<div class="field"><label for="setup-model">Default ${providerName(provider)} model ID *</label><input id="setup-model" name="model" value="${escape(conn.model)}" required maxlength="100" spellcheck="false" autocapitalize="none"><p class="hint">${v.modelHelp}</p></div><p class="notice">Saving enables the connection immediately. It does not send a model request or start a task.</p><div class="form-footer"><button class="button" type="button" data-action="setup-step" data-id="1">Back</button><button class="button primary" type="submit">Save connection & continue</button></div></form>`;
     } else {
       body =
         steps(['Get a key', 'Save locally', 'Check connection'], step) +
-        `<h2>Check the key before starting work</h2><p>${v.checkCopy}</p>${conn.lastCheck ? `<div class="${conn.lastCheck.ok ? 'notice' : 'error'}" role="status">${escape(conn.lastCheck.message)}</div>` : '<p class="notice">Connection saved. It has not been checked yet.</p>'}<button class="button primary" data-action="check-api" data-id="${provider}">${conn.lastCheck ? 'Check key again' : 'Check key'}</button><p class="hint">The key check verifies account authentication and reported credit availability. It does not verify the selected model’s availability.</p><p>${v.useCopy}</p><div class="form-footer"><button class="button" data-action="setup-step" data-id="2">Edit connection</button><button class="button" data-action="finish-setup">${conn.lastCheck?.ok ? 'Finish setup' : 'Finish without a successful check'}</button></div>`;
+        `<h2>${v.checkLabel ?? 'Check the key before starting work'}</h2><p>${v.checkCopy}</p>${conn.lastCheck ? `<div class="${conn.lastCheck.ok ? 'notice' : 'error'}" role="status">${escape(conn.lastCheck.message)}</div>` : '<p class="notice">Connection saved. It has not been checked yet.</p>'}<button class="button primary" data-action="check-api" data-id="${provider}">${v.checkLabel ?? 'Check key'}${conn.lastCheck ? ' again' : ''}</button><p class="hint">${v.checkLimit ?? 'The check verifies the key and reported credit availability. It does not verify model access.'}</p><p>${v.useCopy}</p><div class="form-footer"><button class="button" data-action="setup-step" data-id="2">Edit connection</button><button class="button" data-action="finish-setup">${conn.lastCheck?.ok ? 'Finish setup' : 'Finish without a successful check'}</button></div>`;
     }
     openDialog(
       'vendor-setup',
       provider,
-      provider === 'codex' ? 'Set up Codex' : `Set up ${v.name}`,
+      provider === 'codex' ? 'Set up Codex' : `Set up ${providerName(provider)}`,
       body,
       `STEP ${step} OF ${provider === 'codex' ? 2 : 3}`
     );
+    if (step === 2 && v?.modelPicker) {
+      const field = $('#setup-model'),
+        key = $('#setup-key'),
+        select = $('#anthropic-models');
+      select.onchange = () => {
+        if (select.value) field.value = select.value;
+      };
+      field.oninput = () => {
+        select.value = '';
+      };
+      key.oninput = () => {
+        $('#model-status').textContent = '';
+        $('#model-choices').hidden = true;
+        select.innerHTML = '';
+      };
+    }
+  }
+
+  async function loadModels(button) {
+    const key = $('#setup-key'),
+      status = $('#model-status'),
+      select = $('#anthropic-models');
+    if (!key.reportValidity()) return;
+    if ($('#dialog-error')) $('#dialog-error').hidden = true;
+    button.disabled = true;
+    const apiKey = key.value;
+    status.textContent = 'Loading available models…';
+    $('#model-choices').hidden = true;
+    try {
+      const { models } = await api('/api/connections/anthropic/models', { apiKey });
+      if (!button.isConnected || key.value !== apiKey) return;
+      select.innerHTML = String(
+        html`<option value="">Choose a model</option>${models.map(m => html`<option value="${m.id}">${m.name && m.name !== m.id ? `${m.name} · ${m.id}` : m.id}</option>`)}`
+      );
+      $('#model-choices').hidden = !models.length;
+      status.textContent = models.length
+        ? 'Select a model below or enter its ID manually.'
+        : 'No models returned. Enter a model ID manually.';
+    } catch (error) {
+      if (!button.isConnected || key.value !== apiKey) return;
+      status.textContent = 'Enter a model ID manually or try loading again.';
+      throw error;
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function backupsView() {
@@ -178,6 +270,8 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       );
     } else if (action === 'vendor-picker') picker();
     else if (action === 'vendor-setup') walkthrough(key);
+    else if (action === 'anthropic-models' && apiVendors[wizard.provider]?.modelPicker && wizard.step === 2)
+      await loadModels(button);
     else if (action === 'setup-step') walkthrough(wizard.provider, Number(key));
     else if (action === 'finish-setup') {
       $('#modal').close();
@@ -202,7 +296,12 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       button.disabled = true;
       await api(`/api/connections/${key}`, { enabled: false });
       await refresh();
-      notify(`${apiVendors[key].name} disabled. Saved credentials remain local.`);
+      notify(`${providerName(key)} disabled. Saved credentials remain local.`);
+    } else if (action === 'remove-api-key' && apiVendors[key]) {
+      button.disabled = true;
+      await api(`/api/connections/${key}`, { enabled: false, removeKey: true });
+      await refresh();
+      notify(`${providerName(key)} disabled. The locally saved key was removed.`);
     } else if (action === 'create-backup') {
       button.disabled = true;
       const backup = await api('/api/backups', {});
@@ -257,7 +356,9 @@ export function createSettingsUI({ state, $, escape, api, openDialog, refresh, n
       $('#policy-save-status').textContent = 'Provider permissions saved for Work and Personal.';
       notify('Provider permissions saved.');
     } else if (form.id === 'api-setup-form') {
-      const provider = apiVendors[wizard.provider] ? wizard.provider : 'deepseek';
+      const provider = wizard.provider;
+      if (!apiVendors[provider] || dialog.key !== provider || wizard.step !== 2)
+        throw new Error('Reopen connection setup before saving a key.');
       await api(`/api/connections/${provider}`, { ...values, enabled: true });
       // Remove the entered secret from the DOM before rendering the next step.
       form.reset();

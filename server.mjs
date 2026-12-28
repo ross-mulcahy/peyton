@@ -14,6 +14,7 @@ import { createDiagnostics } from './lib/diagnostics.mjs';
 import { createQueue } from './lib/queue.mjs';
 import { createAutopilot } from './lib/autopilot.mjs';
 import { createStore } from './lib/store.mjs';
+import { runAnthropic } from './lib/anthropic.mjs';
 import { codexStatus, runCodex, runDeepSeek, runOpenRouter, listCodexModels } from './lib/workers.mjs';
 import { acquireServerLock } from './lib/server/lock.mjs';
 import { instrumentStore } from './lib/server/store-diagnostics.mjs';
@@ -40,7 +41,7 @@ if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 export function createApp(
   {
     dataDir = join(root, 'data'),
-    workers = { codex: runCodex, deepseek: runDeepSeek, openrouter: runOpenRouter },
+    workers = { codex: runCodex, deepseek: runDeepSeek, openrouter: runOpenRouter, anthropic: runAnthropic },
     checkCodex = codexStatus,
     getModels = listCodexModels,
     connectionOptions,

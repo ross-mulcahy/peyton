@@ -15,7 +15,7 @@ export function createBenchmarkUI({ state, api, openDialog, escape, refresh, not
       if (allowed.includes('deepseek') && state.data.connections.deepseek.available)
         for (const model of new Set([
           state.data.connections.deepseek.model,
-          ...state.data.billingRates.map(r => r.model)
+          ...state.data.billingRates.filter(r => r.model.startsWith('deepseek-')).map(r => r.model)
         ]))
           for (const effort of ['none', 'low', 'high']) choices.push({ provider: 'deepseek', model, effort });
       if (allowed.includes('codex') && state.data.connections.codex.available)
