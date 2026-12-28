@@ -122,6 +122,14 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-57** Keep one local assessment per targeted release for at most 12 releases and 90 days. Reassess provisional results, surface reversals, consider declines in other measured workflows and use prior unsuccessful experiments when prioritising fresh proposals. Do not transfer raw evidence or private acceptance fingerprints.
 
+**GD-58** Recover completed private worker replies after an unexpected coordinator exit. Bind a private dispatch journal to the original run, release, pool, worker and unchanged source. Require matching event history, valid usage, an intact verified dependency chain and remaining budget before resuming the interrupted queue. Never replay a possibly billed coding turn. Keep receipt material out of workspace history and transfers.
+
+**GD-59** Support reversible field renames and lossless changes in representation for declared self-hosted records. Read and write through either name before and after application rollback. Check existing data, including archives, before activation. Reject ambiguous mappings, lossy conversions and conflicting writes. Keep the original value and revision until an editor saves a change. Apply the same contract to SQLite, PostgreSQL and preview clients.
+
+**GD-60** Monitor same-release save, edit and search outcomes across separate weekly windows for continuous projects. Show aggregate comparisons in Home. Two consecutive qualifying declines can bring planning forward once per episode. Preserve the reservation across restarts. Respect owner priorities, budgets, cooldowns and new live evidence. Keep observations on their original coordinator. Suppress automatic proposals to add per-field draft reconciliation when the shipped editor already offers those choices. Preserve owner requests.
+
+**GD-61** If a managed follow-up’s final independent review yields because its next tool turn could exceed the allowance, permit one review of the complete verified edit with tools disabled. Retain the original deadline, usage and approval requirements. Never retry a manual pause, missing evidence or a changed ticket this way.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

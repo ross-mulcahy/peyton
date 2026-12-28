@@ -161,11 +161,46 @@ test('real PostgreSQL migration, race-safe revisions, rollback, portable backup,
   assert.equal((await restored.admin(updated)).data.category, 'inventory');
   assert.equal((await restored.admin('state?revision=1')).data.title, 'quote? 😊');
   assert.equal((await send(restored, 'state', 2)).status, 401);
+  // A nonnumeric category cannot be projected as an integer. A rejected
+  // switch leaves the release pointer, ledger and all product rows intact.
+  const prior = await app.activate();
+  const change = async initial => {
+    await writeFile(
+      join(web, 'peyton.records.json'),
+      JSON.stringify({
+        version: 2,
+        collections: { notes: { category: '', group: initial } },
+        aliases: { notes: { group: 'category' } }
+      })
+    );
+    return app.activate(web);
+  };
+  await assert.rejects(change(0), /losslessly/);
+  assert.equal(app.current().hash, prior);
+  assert.equal((await app.status()).recordFields.version, 1);
+  const previous = await sql('SELECT sum(revision) FROM peyton.wp_peyton_records');
+  const evolved = await change('');
+  assert.equal((await other.admin(updated)).data.group, 'inventory');
+  assert.equal((await other.admin(row)).data.group, '');
+  assert.equal(await sql('SELECT sum(revision) FROM peyton.wp_peyton_records'), previous);
+  const renamed = await app.current().handle(
+    new Request(origin + '/api/' + updated, {
+      method: 'PUT',
+      headers: { cookie, origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: 3, data: { group: 'restore' } })
+    })
+  );
+  assert.equal(renamed.status, 200);
+  assert.equal(await app.activate(), prior);
+  assert.equal((await other.admin(updated)).data.category, 'restore');
+  assert.equal((await send(other, updated, 4, 'Older')).status, 200);
+  assert.equal(await app.activate(), evolved);
   await stop();
   await assert.rejects(app.status(), /unavailable/);
   await assert.rejects(send(other, 'state', 2), /unavailable/);
   await start();
   assert.equal((await app.status()).revision, 2);
+  assert.deepEqual((await app.admin(updated)).data, { category: 'restore', group: 'restore', title: 'Older' });
   assert.equal((await other.admin(row)).archived, true);
   await sql('UPDATE peyton.identity SET capacity=123');
   await assert.rejects(app.status(), /mismatched/);

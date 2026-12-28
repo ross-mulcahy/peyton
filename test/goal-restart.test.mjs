@@ -1,4 +1,10 @@
 import test from 'node:test';
+import childProcess, { execFileSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { EventEmitter } from 'node:events';
+import { PassThrough, Writable } from 'node:stream';
+import { releaseHash, frameLimit } from '../lib/goal-worker.mjs';
+import { readReceipt } from '../lib/goal-worker-receipt.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFile, readFile } from 'node:fs/promises';
@@ -171,8 +177,9 @@ async function fixture(t, boundary = 'review') {
       app.store.where('runs', 'projectId', projectId).map(r => [r.type, r.status, r.error, r.goalError])
     ]);
 
-  const restart = async () => {
+  const restart = async (crash = '') => {
     await app.close();
+    if (crash) execFileSync(process.execPath, ['test/fixtures/goal-restart-crash.mjs', dir, crash], { timeout: 25000 });
     app = launch();
     // Trigger the normal change feed without opening a listening socket.
     app.store.put('local_settings', { id: 'fixture' });
@@ -195,6 +202,8 @@ async function fixture(t, boundary = 'review') {
     calls,
     jobs,
     projectId,
+    dir,
+    current: () => app.store,
     store: app.store,
     stop: () => autopilot.stop(projectId),
     restart,
@@ -361,3 +370,68 @@ test('restart resumes after a verified intermediate gate without duplicating rep
   assert.deepEqual(state.limits, initial.limits);
   assert.deepEqual(f.calls.slice(executed), ['execute', 'review', 'execute', 'review']);
 });
+
+for (const phase of ['usage', 'before', 'expired', 'contradiction'])
+  test('a hard coordinator exit while returning a completed reply, ' + phase, async t => {
+    const f = await fixture(t, 'scope');
+    for (const [name, value] of Object.entries({
+      HOME: f.dir,
+      TMPDIR: f.dir,
+      PEYTON_GOAL_WORKERS: 'synthetic',
+      PEYTON_ELASTIC: '0'
+    })) {
+      const old = process.env[name];
+      t.after(() => {
+        if (old === undefined) delete process.env[name];
+        else process.env[name] = old;
+      });
+      process.env[name] = value;
+    }
+    const original = childProcess.spawn;
+    let lookups = 0;
+    const mocked = t.mock.method(childProcess, 'spawn', (cmd, args, opts) => {
+      if (cmd !== '/usr/bin/ssh') return original(cmd, args, opts);
+      lookups++;
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), kill: () => {} });
+      child.stdin = new Writable({
+        write(bytes, _, done) {
+          const job = JSON.parse(bytes);
+          assert.deepEqual(Object.keys(job), ['recover']);
+          readReceipt(job.recover, releaseHash(), frameLimit).then(payload => {
+            if (phase !== 'expired')
+              child.stdout.write(
+                (phase === 'contradiction' ? payload.replace('synthetic usage', 'changed usage') : payload) + '\n'
+              );
+            child.emit('close', phase === 'expired' ? 1 : 0);
+          });
+          done();
+        }
+      });
+      setImmediate(() => child.stdout.write(JSON.stringify({ ready: releaseHash(), receipts: true }) + '\n'));
+      return child;
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      mocked.mock.restore();
+      syncBuiltinESMExports();
+    });
+    await f.restart(phase);
+    await f.settle();
+    const current = f.state();
+    assert.equal(lookups, 1, f.diagnostic());
+    if (phase === 'expired' || phase === 'contradiction') {
+      assert.equal(current.status, 'stopped');
+      assert.deepEqual(f.calls, ['scope']);
+      return;
+    }
+    assert.equal(current.status, 'finished', f.diagnostic());
+    assert.equal(current.report.tokens, 750);
+    assert.equal(current.restart.recoveredReplies, 1);
+    assert.deepEqual(f.calls, ['scope', 'review', 'execute', 'review']);
+    const run = f.current().get('runs', current.delivery.receipts[0].buildRunId);
+    assert.equal(run.privateImport.recovered, true);
+    assert.equal(run.privateImport.hash, run.goalChange.after);
+    assert.ok(run.artifacts.length);
+    assert.equal(run.events.filter(e => e.type === 'usage').length, 1);
+    assert.equal(run.events.filter(e => e.type === 'file_change').length, 1);
+  });

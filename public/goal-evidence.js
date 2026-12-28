@@ -90,6 +90,31 @@ const metrics = {
   workflowCompletion: 'Completed edits',
   saveSuccess: 'Save success'
 };
+const watchLabels = {
+  baseline: 'Baseline established',
+  stable: 'No sustained decline',
+  watching: 'One weaker week',
+  declined: 'Sustained decline',
+  recovered: 'Recovered'
+};
+
+function weeklyEvidence(watch, date) {
+  const rows = watch?.filter(row => Object.hasOwn(metrics, row.metric) && Object.hasOwn(watchLabels, row.status));
+  if (!rows?.length) return;
+  const decline = rows.some(row => row.status === 'declined');
+  return html`<details>
+    <summary>Weekly trends · ${decline ? 'Sustained decline' : 'Current release'}</summary>
+    <ul>${rows.map(
+      row => html`<li>
+        <strong>${metrics[row.metric]}</strong> · ${watchLabels[row.status]}
+        ${row.status !== 'baseline' && Number.isFinite(row.changePp) && html` · ${row.changePp > 0 && '+'}${row.changePp} percentage ${Math.abs(row.changePp) === 1 ? 'point' : 'points'}`}
+        <p class="hint">Week ending ${date(row.at)} · ${row.attempts} attempts${row.status !== 'baseline' && html` · Baseline of ${row.baselineAttempts} ending ${date(row.baselineAt)}`}</p>
+      </li>`
+    )}</ul>
+    <p class="hint">Peyton compares separate weeks on the same release. Each needs 20 attempts across at least two active days. Two consecutive weeks down at least 10 percentage points can bring planning forward.</p>
+  </details>`;
+}
+
 function historyEvidence(history, policy, date) {
   const observations = (history ?? []).filter(row => Object.hasOwn(metrics, row.metric)).slice(-14);
   const plans = (policy ?? []).filter(
@@ -125,11 +150,11 @@ function trialEvidence(trials, date) {
 }
 
 export function productEvidence(
-  { productSignal, productOutcome, journey, productHistory, productPolicy, productTrials },
+  { productSignal, productOutcome, journey, productHistory, productPolicy, productTrials, productWatch },
   date = String
 ) {
   const workflow = ['workflowCompletion', 'lookupRecovery'].includes(productOutcome?.metric);
-  return html`${trialEvidence(productTrials, date)}${historyEvidence(productHistory, productPolicy, date)}${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
+  return html`${weeklyEvidence(productWatch, date)}${trialEvidence(productTrials, date)}${historyEvidence(productHistory, productPolicy, date)}${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
 }
 
 export function architectureEvidence(change) {

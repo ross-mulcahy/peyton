@@ -8,7 +8,7 @@ import { createProviders, meteredProviders, workerProviders } from '../lib/provi
 import { createGoalCare } from '../lib/goal-care.mjs';
 import { architectureRequest } from '../lib/goal-architecture.mjs';
 import { roadmapRequest } from '../lib/goal-structure.mjs';
-import { portableFeature, portableRoadmap, shippedSignals } from '../lib/goal-features.mjs';
+import { portableFeature, portableRoadmap, shippedSignals, overlapsDelivery } from '../lib/goal-features.mjs';
 import { runCodex } from '../lib/workers.mjs';
 
 const day = 86400000;
@@ -934,4 +934,119 @@ test('renaming a failed experiment cannot reintroduce its acceptance through lat
   );
   assert.ok(!JSON.stringify(after).includes(recent[0].criteria));
   assert.ok(!turns.at(-1).prompt.includes(recent[0].criteria));
+});
+
+async function delayedDecline(t) {
+  const f = fixture(t);
+  const { config, state, restart, advance } = f;
+  config({ roadmap: true, continuous: true });
+  const report = succeeded => ({
+    ...live('a', { ...stats(15, 5), days: 2 }),
+    journey: {
+      metric: 'workflowCompletion',
+      current: {
+        days: 2,
+        views: 20,
+        attempts: 20,
+        succeeded,
+        cancelled: 0,
+        friction: 20 - succeeded,
+        features: { create: 0, edit: 20, search: 0, filter: 0, refresh: 0, inspect: 0 }
+      }
+    }
+  });
+  state.tickets = [];
+  state.site = report(20);
+  for (const gap of [0, 1, 3]) {
+    advance(gap);
+    await restart().tick();
+  }
+  state.site = report(13);
+  advance(3); // Day seven, the next dry-cycle turn is due on day eight.
+  await restart().tick();
+  assert.equal(restart().snapshot().a.productWatch[1].status, 'watching');
+  advance();
+  await restart().tick();
+  assert.equal(f.turns.length, 4);
+  advance(6); // Day fourteen, one day before the next retry.
+  return { ...f, report };
+}
+
+test('two weeks of persistent editor decline advance one planning turn across restarts without repeating it', async t => {
+  const { restart, store, turns, advance } = await delayedDecline(t);
+  await restart().tick();
+  assert.equal(turns.length, 5);
+  assert.match(turns.at(-1).prompt, /"target":"workflowCompletion"/);
+  assert.doesNotMatch(turns.at(-1).prompt, /baselineSuccess|baselineAt|productWatch/);
+  const care = restart().snapshot().a;
+  assert.equal(care.productWatch[1].status, 'declined');
+  assert.equal(care.productTrials.length, 0);
+  const saved = store.get('local_settings', 'goal-care:a');
+  assert.equal(saved.productWatch.samples[1].reserved, true);
+  assert.equal(portableRoadmap(saved).productWatch, undefined);
+  for (let i = 0; i < 6; i++) {
+    advance();
+    await restart().tick();
+  }
+  assert.equal(turns.length, 5);
+  advance();
+  await restart().tick();
+  assert.equal(turns.length, 6);
+});
+
+test('a sustained decline cannot displace owner work, bypass a daily reservation or commit a stale plan', async t => {
+  for (const mode of ['owner', 'daily', 'stale', 'launch']) {
+    const { state, config, restart, store, turns, launches, report } = await delayedDecline(t);
+    state.tickets = [
+      conflict,
+      {
+        title: 'Help resolve errors in the editor',
+        requirements: 'Keep drafts on invalid input.',
+        acceptance: 'Highlight missing required fields.'
+      }
+    ];
+    if (mode === 'owner') config({ brief: 'Show timelines' });
+    if (mode === 'daily') {
+      const row = store.get('local_settings', 'goal-care:a');
+      store.put('local_settings', { ...row, roadmapAt: new Date(Date.parse(row.roadmapAt) + 6 * day).toISOString() });
+    }
+    if (mode === 'stale')
+      state.during = () => {
+        state.site = report(20);
+      };
+    await restart().tick();
+    if (mode === 'launch') {
+      assert.equal(restart().snapshot().a.backlog[0].target, 'workflowCompletion');
+      await restart().tick();
+      assert.match(launches[0].goal, /error recovery/);
+    } else {
+      assert.equal(restart().snapshot().a.backlog.length, 0);
+      assert.equal(turns.length, mode === 'stale' ? 5 : 4);
+      if (mode === 'owner') assert.equal(launches[0].goal, 'Show timelines');
+      else assert.equal(launches.length, 0);
+    }
+  }
+});
+
+test('a conflict comparison alone does not establish per-field reconciliation', () => {
+  const hints = body => shippedSignals([['/editor.mjs', { body: Buffer.from(body) }]]);
+  const compare = 'Save conflict. Compare your draft with latest. Private details';
+  const proposal = {
+    kind: 'feature',
+    title: 'Resolve save conflicts',
+    reason: 'Choose between draft and latest for every changed field.'
+  };
+  assert.equal(overlapsDelivery(proposal, hints(compare)), false);
+  const existing = hints(compare + ' radio Apply selections to draft');
+  assert.equal(
+    existing.some(s => s.includes('Private details')),
+    false
+  );
+  assert.equal(overlapsDelivery(proposal, existing), true);
+  assert.equal(overlapsDelivery({ ...proposal, kind: 'owner' }, existing), false);
+  assert.equal(overlapsDelivery({ ...proposal, title: 'Warn about stale data before editing' }, existing), false);
+  assert.equal(
+    overlapsDelivery({ ...proposal, reason: 'Keep a local draft after a connection loss.' }, existing),
+    false
+  );
 });

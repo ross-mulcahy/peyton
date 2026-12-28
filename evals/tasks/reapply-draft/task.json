@@ -1,0 +1,9 @@
+{
+  "title": "Reapply an assignment without reverting a teammate's edits",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix reapply in src/editor.js. A shared workshop editor opened a record at base, then the operator edited the full draft. After a stale write, latest has the newest confirmed data. Prepare a new {revision,data} using the latest revision and all latest fields. Apply only changes made in the draft relative to base.data, including explicit clears. Draft fields are a subset of the original editable keys, all flat scalar values. An omitted or unchanged field must never replace a newer server value. If both sides changed a field to different values, return null to require an explicit choice. Matching concurrent edits are safe. Do not mutate inputs. Keep the existing tests unchanged.",
+  "acceptance": "Reapplying a single field keeps newer unrelated edits and added fields.\nExplicit clears and identical edits survive.\nConflicting changes are never applied silently.",
+  "sources": ["src/editor.js", "test/editor.test.js"],
+  "unchanged": ["test/editor.test.js"]
+}

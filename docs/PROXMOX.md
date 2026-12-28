@@ -18,6 +18,8 @@ systemctl is-enabled peyton
 curl -fsS http://127.0.0.1:4311/api/build
 ```
 
+The installer retains verified Node and Gitleaks archives in `/var/cache/peyton-tools` under their SHA-256 digests. To prefill a trusted template, copy those two files from a guest of the same architecture or supply the archives under the digests pinned in `scripts/proxmox/tools.sh`. The installer verifies each private copy before use and downloads a replacement if the checksum differs. Debian packages, the Codex CLI and npm dependencies still require network access.
+
 Sign in with the ChatGPT account you intend to use for coding on this guest. Follow the [Codex authentication guide](https://developers.openai.com/codex/auth/) if device login is unavailable. The dashboard and tests work without sending a model request. Goal execution requires a signed-in subscription provider and independent review enabled.
 
 4. On your computer, use [SSH local forwarding](https://manpages.debian.org/trixie/openssh-client/ssh.1.en.html) with the guest's private SSH destination. Keep the local port number identical so browser origin checks stay intact.
