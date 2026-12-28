@@ -17,6 +17,7 @@ if (process.argv[2] === 'verify') {
     'LICENSE',
     'docs/PROXMOX.md',
     'docs/SELF_HOSTED_APPS.md',
+    'docs/RECORD_EVOLUTION.md',
     'docs/DISTRIBUTED.md',
     'docs/INGRESS.md'
   );

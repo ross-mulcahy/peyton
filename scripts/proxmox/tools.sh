@@ -26,10 +26,25 @@ mkdir -p "$tools"
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
 cd "$temp"
-curl --fail --location --proto '=https' --retry 3 -o node.tar.xz "https://nodejs.org/dist/v$version/node-v$version-linux-$arch.tar.xz"
-echo "$nodehash  node.tar.xz" | sha256sum --check
-curl --fail --location --proto '=https' --retry 3 -o leaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v$leaks/gitleaks_${leaks}_linux_$arch.tar.gz"
-echo "$leakhash  leaks.tar.gz" | sha256sum --check
+verified_archive() {
+  local digest=$1 target=$2 url=$3 cache=/var/cache/peyton-tools
+  # A template can preload the pinned archives. Verify the private copy
+  # immediately before extraction, including after any cache hit.
+  if [[ -f $cache/$digest && ! -L $cache/$digest ]]; then
+    cp -- "$cache/$digest" "$target"
+    if echo "$digest  $target" | sha256sum --check --status; then
+      echo "Using verified archive for $target"
+      return
+    fi
+    echo "Cached $target failed verification. Fetching a fresh archive." >&2
+  fi
+  curl --fail --location --proto '=https' --retry 3 --connect-timeout 20 --speed-limit 1 --speed-time 90 -o "$target" "$url"
+  echo "$digest  $target" | sha256sum --check
+  if install -d -m 755 "$cache" && install -m 644 "$target" "$cache/$digest"; then return; fi
+  echo "Could not cache $target for future installs." >&2
+}
+verified_archive "$nodehash" node.tar.xz "https://nodejs.org/dist/v$version/node-v$version-linux-$arch.tar.xz"
+verified_archive "$leakhash" leaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v$leaks/gitleaks_${leaks}_linux_$arch.tar.gz"
 tar -xJf node.tar.xz --no-same-owner --strip-components=1 -C "$tools"
 tar -xzf leaks.tar.gz --no-same-owner -C "$tools/bin" gitleaks
 export PATH="$tools/bin:/usr/bin:/bin"

@@ -567,3 +567,55 @@ test('guest receipts are private, bounded, authenticated to one release and expi
   await saveReceipt(randomBytes(32).toString('hex'), hash, text, 100);
   await assert.rejects(stat(file), { code: 'ENOENT' });
 });
+
+test('restart journal stays private and refuses another host, run, scope, source or release before SSH', async t => {
+  const { root, request } = await fixture(t);
+  const { workerJournal } = await import('../lib/goal-worker-journal.mjs');
+  const { readdir, stat } = await import('node:fs/promises');
+  const journalRoot = join(root, 'journal');
+  const journal = workerJournal(journalRoot);
+  const binding = {
+    hash: releaseHash(),
+    base: (await packTree(request.directory)).hash,
+    hosts: ['one', 'two'],
+    managed: false
+  };
+  const started = Date.now();
+  request.run.startedAt = new Date(started).toISOString();
+  const entry = journal.prepare(request, { ...binding, worker: 2 });
+  entry.save();
+  const [file] = await readdir(journalRoot);
+  const path = join(journalRoot, file);
+  assert.equal((await stat(journalRoot)).mode & 0o777, 0o700);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  const text = await readFile(path, 'utf8');
+  for (const secret of [entry.receipt, request.prompt, request.directory]) assert.ok(!text.includes(secret));
+  assert.equal(journal.read(request, binding).receipt, entry.receipt);
+  assert.throws(() => entry.save());
+  for (const change of [
+    { ...binding, hosts: ['two', 'one'] },
+    { ...binding, hash: 'changed' },
+    { ...binding, managed: true }
+  ])
+    assert.throws(() => journal.read(request, change));
+  for (const change of [{ id: 'another' }, { missionId: 'other' }, { tokenAllowance: 90000000 }, { context: {} }])
+    assert.throws(() => journal.read({ ...request, run: { ...request.run, ...change } }, binding));
+  await chmod(path, 0o644);
+  assert.throws(() => journal.read(request, binding));
+  await chmod(path, 0o600);
+  await writeFile(join(request.directory, 'later.txt'), 'newer source');
+  let calls = 0;
+  const pool = createGoalWorkerPool('one,two', {
+    journalRoot,
+    start() {
+      calls++;
+      throw Error('unexpected connection');
+    }
+  });
+  await assert.rejects(pool.recover(request, validateResult));
+  assert.equal(calls, 0);
+  t.mock.method(Date, 'now', () => started + 32 * 60000);
+  assert.throws(() => journal.read(request, binding));
+  entry.clear();
+  assert.deepEqual(await readdir(journalRoot), []);
+});

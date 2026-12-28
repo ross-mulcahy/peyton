@@ -751,3 +751,35 @@ test('release comparisons disclose reversals and secondary declines without leak
   assert.match(page, /Later[\s\S]+&lt;Draft&gt;/);
   assert.doesNotMatch(page, /hidden-proof|<Draft>|rawMetric/);
 });
+
+test('weekly trends distinguish sustained decline from an initial sample and omit private evidence', () => {
+  const { care, render } = fixture();
+  const baselineAt = '2026-10-12T00:00:00.000Z';
+  const base = {
+    metric: 'saveSuccess',
+    at: baselineAt,
+    baselineAt,
+    status: 'baseline',
+    attempts: 24,
+    baselineAttempts: 24,
+    delivery: 'hidden-release'
+  };
+  const productWatch = [base, { ...base, metric: 'internal-counter' }, { ...base, status: 'internal-action' }];
+  Object.assign(care, { enabled: true, productWatch });
+  const first = render();
+  assert.match(first, /Save success<\/strong> · Baseline established/);
+  assert.doesNotMatch(first, /Sustained decline|internal-counter|internal-action|hidden-release|Baseline of/);
+  productWatch.push({
+    ...base,
+    metric: 'workflowCompletion',
+    status: 'declined',
+    at: '2026-10-26T00:00:00.000Z',
+    attempts: 36,
+    changePp: -20
+  });
+  const next = render();
+  assert.match(next, /Weekly trends · Sustained decline/);
+  assert.match(next, /Completed edits<\/strong> · Sustained decline[\s\S]*-20 percentage points/);
+  assert.match(next, /36 attempts · Baseline of 24/);
+  assert.doesNotMatch(next, /hidden-release/);
+});
