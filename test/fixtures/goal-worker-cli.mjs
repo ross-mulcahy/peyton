@@ -24,6 +24,13 @@ if (args.join(' ') === 'login status') {
       item: { type: 'command_execution', command: 'node --test', exit_code: 0 }
     })
   );
+  if (process.env.WAIT_FOR_LOOKUP) {
+    for (let i = 0; i < 500; i++) {
+      if (await readFile(join(process.env.HOME, 'gate'), 'utf8').catch(() => false)) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(await readFile(join(process.env.HOME, 'gate'), 'utf8'), 'ok');
+  }
   console.log(
     JSON.stringify({
       type: 'item.completed',

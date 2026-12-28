@@ -1,11 +1,18 @@
-// One authenticated SSH channel, one coding turn or a read-only reply lookup.
+// One authenticated SSH channel, one coding turn or a reply lookup.
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { codexStatus, runCodex } from '../lib/workers.mjs';
 import { efforts } from '../lib/planning.mjs';
 import { frameLimit, releaseHash } from '../lib/goal-worker.mjs';
-import { readReceipt, saveReceipt, validReceipt } from '../lib/goal-worker-receipt.mjs';
+import {
+  readReceipt,
+  saveReceipt,
+  validReceipt,
+  awaitTurn,
+  beginTurn,
+  disconnectGraceMs
+} from '../lib/goal-worker-receipt.mjs';
 import { packTree, transferText, unpackTree } from '../lib/goal-worker-tree.mjs';
 
 process.env.PATH = process.env.PATH + ':/usr/local/bin';
@@ -13,10 +20,20 @@ process.umask(0o077);
 const controller = new AbortController();
 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1800000)]);
 const abort = () => controller.abort();
-for (const name of ['SIGHUP', 'SIGTERM', 'SIGINT']) process.once(name, abort);
-process.stdout.on('error', abort);
-process.stdin.on('error', abort);
-process.stdin.on('end', abort);
+const stop = new AbortController();
+let durable = false,
+  disconnected = false;
+function disconnect() {
+  if (!durable) return abort();
+  if (disconnected) return;
+  disconnected = true;
+  setTimeout(abort, disconnectGraceMs).unref();
+}
+for (const name of ['SIGTERM', 'SIGINT']) process.once(name, abort);
+process.on('SIGHUP', disconnect);
+process.stdout.on('error', disconnect);
+process.stdin.on('error', disconnect);
+process.stdin.on('end', disconnect);
 
 async function readInput() {
   const wait = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
@@ -34,7 +51,11 @@ async function readInput() {
       chunks.push(chunk);
       if (!chunk.includes(10)) return;
       process.stdin.off('data', read);
-      process.stdin.on('data', abort);
+      // The only valid follow-up on an open channel is cancellation.
+      process.stdin.once('data', chunk => {
+        if (chunk.toString() === '!') stop.abort();
+        abort();
+      });
       wait.removeEventListener('abort', cancel);
       resolve(null);
     }
@@ -68,12 +89,25 @@ async function main() {
   if (!hash || !(await codexStatus()).available) throw Error();
   process.stdout.write(JSON.stringify({ ready: hash, receipts: true }) + '\n');
   const job = await readInput();
-  if (job.recover) return readReceipt(job.recover, hash, frameLimit);
+  if (job.recover) {
+    await awaitTurn(job.recover, signal, stop.signal);
+    signal.throwIfAborted();
+    return readReceipt(job.recover, hash, frameLimit);
+  }
+  if (job.finishBy !== undefined) {
+    if (!Number.isSafeInteger(job.finishBy) || job.finishBy <= Date.now()) throw Error();
+    setTimeout(abort, Math.min(job.finishBy - Date.now(), 1800000)).unref();
+  }
   const frames = [];
   let size = 0;
   const scratch = await mkdtemp(join(await realpath(tmpdir()), 'peyton-goal-worker-'));
   const directory = join(scratch, 'source');
+  let done;
   try {
+    if (job.finishBy !== undefined) {
+      done = await beginTurn(job.receipt, abort);
+      durable = true;
+    }
     await unpackTree(directory, job.tree);
     signal.throwIfAborted();
     const result = await runCodex({
@@ -97,26 +131,31 @@ async function main() {
         size += Buffer.byteLength(line) + 1;
         if (size > frameLimit || !transferText(line)) return abort();
         frames.push(line);
-        process.stdout.write(line + '\n');
+        if (!disconnected) process.stdout.write(line + '\n');
       }
     });
     signal.throwIfAborted();
     const line = JSON.stringify({ result, tree: await packTree(directory), base: job.tree.hash });
     if (!transferText(JSON.stringify(result)) || size + Buffer.byteLength(line) + 1 > frameLimit) throw Error();
+    signal.throwIfAborted();
     frames.push(line);
     // Complete the private receipt before beginning the return transfer.
     // If temporary storage is unavailable, the original SSH reply still works.
     await saveReceipt(job.receipt, hash, frames.join('\n'), frameLimit).catch(() => {});
     return line;
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    try {
+      await done?.();
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   }
 }
 
 try {
   const response = await main();
   signal.throwIfAborted();
-  process.stdout.write(response + '\n');
+  if (!disconnected) process.stdout.write(response + '\n');
 } catch {
   process.exitCode = 1;
 } finally {

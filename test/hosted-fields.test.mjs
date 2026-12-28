@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { initializeSite, openSite, restoreSite } from '../lib/hosted-app.mjs';
@@ -352,4 +353,226 @@ test('only self-hosted follow-ups receive the reversible migration instructions'
     assert.match(prompt, /Incompatible records block deployment/);
     assert.doesNotMatch(cloudInstructions({ ...followup, goalSelfHosted: false }, type), /"aliases"/);
   }
+});
+
+async function backfillFixture(t) {
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-site-backfill-');
+  const data = join(dir, 'site');
+  initializeSite(data, origin);
+  const site = openSite(data);
+  cleanup.defer(() => site.close());
+  const webRoot = await web(dir);
+  const first = await site.activate(webRoot);
+  const prior = site.current();
+  const { code } = await site.admin('session', {});
+  const unlock = await prior.handle(
+    new Request(origin + '/api/unlock', {
+      method: 'POST',
+      headers: { origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    })
+  );
+  const cookie = unlock.headers.get('set-cookie').split(';')[0];
+  const save = async (id, revision, data, collection = 'devices') =>
+    prior.handle(
+      new Request(origin + '/api/records/' + collection + '/' + id, {
+        method: data ? 'PUT' : 'DELETE',
+        headers: { cookie, origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision, data })
+      })
+    );
+  const db = new DatabaseSync(join(data, 'site.sqlite'));
+  cleanup.defer(() => db.close());
+  const raw = slot => {
+    const row = db.prepare('SELECT * FROM wp_peyton_records WHERE slot=?').get(slot);
+    return { ...row, payload: JSON.parse(Buffer.from(row.payload, 'base64').toString('utf8')) };
+  };
+  return { dir, site, data, first, save, db, raw, webRoot };
+}
+
+test('backfill separates preflight from writes and resumes from a verified page across reopen, backup and rollback', async t => {
+  const { dir, site, data, save, db, raw, webRoot } = await backfillFixture(t);
+  for (const bad of [0, 1.1, 65, Number.NaN, Infinity, '1']) await assert.rejects(site.backfill(bad), /batch/);
+  assert.equal((await site.backfill()).phase, 'idle');
+  assert.equal((await save('one', 0, { name: 'A' })).status, 200);
+  assert.equal((await save('one', 1)).status, 200);
+  assert.equal((await save('two', 0, { name: 'B', days: 4 })).status, 200);
+  assert.equal((await save('three', 0, { name: 'C' })).status, 200);
+  const first = raw(0);
+  const old = await site.activate(await web(dir, { devices: defaults }));
+  await writeFile(join(webRoot, file), v2());
+  const active = await site.activate(webRoot);
+  const check = await site.backfill(1);
+  assert.deepEqual(check, { release: active, phase: 'preflight', scanned: 1, total: 3, updated: 0 });
+  assert.equal((await save('fresh', 0, { name: 'D' })).status, 200);
+  assert.deepEqual(raw(3).payload, { name: 'D', ...defaults });
+  assert.equal((await site.backfill()).phase, 'apply');
+  assert.deepEqual(raw(0), first);
+  const host = openSite(data);
+  t.after(() => host.close());
+  // A failed SQL write must leave the entire page and cursor unchanged.
+  db.exec(
+    "CREATE TRIGGER simulated_disk BEFORE UPDATE ON wp_peyton_records WHEN new.slot=1 BEGIN SELECT RAISE(ABORT,'disk full'); END"
+  );
+  await assert.rejects(host.backfill(2), /disk full/);
+  db.exec('DROP TRIGGER simulated_disk');
+  assert.deepEqual(raw(0), first);
+  assert.equal((await site.status()).backfill.scanned, 0);
+  assert.equal((await host.backfill(1)).updated, 1);
+  assert.deepEqual(raw(0), { ...first, payload: { ...first.payload, ...defaults } });
+  assert.equal((await save('two', 1, { name: 'changed', team: 'Ops' })).status, 200);
+  const concurrent = raw(1);
+  const copy = join(dir, 'copy'),
+    restored = join(dir, 'restored');
+  await site.backup(copy);
+  await restoreSite(copy, restored);
+  const offline = openSite(restored);
+  t.after(() => offline.close());
+  assert.equal((await offline.status()).backfill.scanned, 1);
+  assert.equal((await offline.backfill()).updated, 2);
+  assert.equal((await host.backfill()).phase, 'complete');
+  assert.equal((await site.backfill()).updated, 2);
+  assert.deepEqual(raw(1), concurrent);
+  assert.equal(raw(1).payload.operatorName, 'Ops');
+  assert.equal(raw(1).payload.days, 4);
+  assert.equal(Object.hasOwn(raw(1).payload, 'team'), false);
+  assert.equal((await save('two', 1, { name: 'stale' })).status, 409);
+  assert.equal(await site.activate(), old);
+  assert.equal((await site.status()).backfill, undefined);
+  assert.equal((await site.backfill(64, active)).phase, 'idle');
+  assert.equal((await site.admin('records/devices/two')).data.team, 'Ops');
+  assert.equal(await site.activate(), active);
+  assert.equal((await site.backfill()).phase, 'apply');
+  assert.equal((await site.backfill()).updated, 0);
+});
+
+test('a late type collision holds all writes until a revision-checked repair, including archive data', async t => {
+  const { dir, save, site, raw } = await backfillFixture(t);
+  await save('one', 0, { name: 'ok' });
+  await save('two', 0, { days: '4' });
+  await save('two', 1);
+  const first = raw(0);
+  await site.activate(await web(dir, { devices: defaults }));
+  await site.backfill(1);
+  const blocked = await site.backfill();
+  assert.equal(blocked.phase, 'blocked');
+  assert.equal(blocked.resume, 'preflight');
+  assert.equal(blocked.blockedSlot, 1);
+  assert.deepEqual(raw(0), first);
+  assert.deepEqual(await site.backfill(), blocked);
+  assert.equal((await save('two', 2, { days: 4 })).status, 200);
+  assert.equal((await site.backfill()).phase, 'apply');
+  assert.equal((await site.backfill()).updated, 1);
+  assert.equal(raw(1).payload.days, 4);
+});
+
+test('adding defaults never grows an existing stored record beyond 8 KiB', async t => {
+  const { dir, save, site, raw } = await backfillFixture(t);
+  assert.equal((await save('one', 0, { name: 'x'.repeat(8140) })).status, 200);
+  const prior = raw(0);
+  await site.activate(await web(dir, { devices: defaults }));
+  assert.equal((await site.backfill()).phase, 'blocked');
+  assert.deepEqual(raw(0), prior);
+  assert.equal((await save('one', 1, { name: 'x'.repeat(8140) })).status, 413);
+});
+
+const referenced = (references = { devices: { hostId: 'hosts' } }) =>
+  JSON.stringify({
+    version: 3,
+    collections: { devices: { hostId: '', count: 0 }, hosts: { name: '' } },
+    aliases: {},
+    references
+  });
+
+test('record references require declared unaliased text fields and immutable target collections', () => {
+  for (const bad of [
+    {},
+    { guests: { hostId: 'hosts' } },
+    { devices: {} },
+    { devices: { hostId: 'missing' } },
+    { devices: { missing: 'hosts' } },
+    { devices: { count: 'hosts' } },
+    { devices: { hostId: ['hosts'] } },
+    { devices: { hostId: 'constructor' } }
+  ]) {
+    assert.throws(() => recordFields(Buffer.from(referenced(bad))), /declared/);
+  }
+  const conflict = JSON.parse(referenced());
+  conflict.collections.devices.server = '';
+  conflict.aliases = { devices: { server: 'hostId' } };
+  assert.throws(() => recordFields(Buffer.from(JSON.stringify(conflict))), /non-aliased/);
+});
+
+test('browser preview checks same-workspace targets and preserves omitted relationships', async t => {
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-preview-reference-');
+  const folder = await web(dir);
+  await writeFile(join(folder, file), referenced());
+  const preview = await serveGoalCheck(folder, true);
+  cleanup.defer(() => preview.close());
+  const put = (entry, data, revision = 0, space = 'a') =>
+    fetch(preview.url + '/api/records/' + entry, {
+      method: 'PUT',
+      headers: { 'X-Workspace': space.repeat(64), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, data })
+    });
+  assert.equal((await put('hosts/main', { name: 'Host' })).status, 200);
+  assert.equal((await put('devices/vm', { hostId: 'main' }, 0, 'b')).status, 400);
+  assert.equal((await put('devices/vm', { hostId: '../main' })).status, 400);
+  assert.equal((await put('devices/vm', { hostId: 'main' })).status, 200);
+  assert.equal((await (await put('devices/vm', { count: 1 }, 1)).json()).data.hostId, 'main');
+  assert.equal((await (await put('devices/vm', { hostId: '' }, 2)).json()).data.hostId, '');
+});
+
+test('archived references must resolve before deployment and remain protected after rollback and restore', async t => {
+  const { dir, save, first, site, webRoot } = await backfillFixture(t);
+  await save('vm', 0, { hostId: 'host' });
+  await save('vm', 1);
+  await writeFile(join(webRoot, file), referenced());
+  await assert.rejects(site.activate(webRoot), /record reference/);
+  assert.equal(site.current().hash, first);
+  await save('host', 0, { name: 'Host' }, 'hosts');
+  await save('host', 1, undefined, 'hosts');
+  const release = await site.activate(webRoot);
+  assert.deepEqual((await site.status()).recordFields, { version: 3, fields: 3, collections: 2, references: 1 });
+  assert.equal((await save('vm', 2, { hostId: 'absent' })).status, 400);
+  assert.equal((await save('vm', 2, { hostId: 'host' })).status, 200);
+  assert.equal(await site.activate(), first);
+  assert.equal((await save('vm', 3, { name: 'temp' })).status, 200);
+  assert.equal((await site.admin('records/devices/vm')).data.hostId, 'host');
+  assert.equal((await save('vm', 4, { hostId: 'absent' })).status, 400);
+  await writeFile(join(webRoot, file), referenced({ devices: { hostId: 'devices' } }));
+  await assert.rejects(site.activate(webRoot), /record reference/);
+  assert.equal(await site.activate(), release);
+  await writeFile(join(webRoot, file), encode({ devices: { hostId: '', count: 0 }, hosts: { name: '' } }));
+  await assert.rejects(site.activate(webRoot), /inherited record reference/);
+  const copy = join(dir, 'copy'),
+    restored = join(dir, 'restored');
+  await site.backup(copy);
+  await restoreSite(copy, restored);
+  const offline = openSite(restored);
+  t.after(() => offline.close());
+  assert.equal((await offline.status()).recordFields.references, 1);
+  assert.equal((await offline.admin('records/devices/vm')).data.hostId, 'host');
+  assert.equal((await offline.admin('records/hosts/host')).archived, true);
+});
+
+test('turning an existing field into a reference needs coordinated client and test changes', async t => {
+  const { dir } = await temporaryWorkspace(t, 'peyton-link-ticket-');
+  const parent = join(dir, 'parent'),
+    stage = join(dir, 'stage');
+  await web(parent, JSON.parse(referenced()).collections);
+  const folder = await web(stage);
+  await writeFile(join(folder, file), referenced());
+  const hash = async root => treeFingerprint(await scanFolder(root, { goal: true }));
+  const project = { previousProjectId: 'base', projectFolder: parent, initialTree: await hash(parent) };
+  const check = async () => checkRecordFields(project, stage, await hash(stage));
+  assert.match(await check(), /relationship/);
+  await writeFile(join(folder, 'app.mjs'), 'export function host(row){return row.hostId}');
+  assert.match(await check(), /relationship/);
+  await writeFile(join(stage, 'app.test.mjs'), "assert.equal(host({hostId:'node'}),'node')");
+  assert.equal(await check(), '');
+  await writeFile(join(parent, 'web', file), referenced());
+  project.initialTree = await hash(parent);
+  await writeFile(join(folder, file), referenced({ devices: { hostId: 'devices' } }));
+  assert.match(await check(), /inherited record reference/);
 });

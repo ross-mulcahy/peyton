@@ -1,0 +1,9 @@
+{
+  "title": "Compare workshop form fields using their save semantics",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix compare in src/editor.js. The workshop editor compares base, draft and latest string values after a stale save. Return { conflict, value, label } for a proposed value or null if the draft cannot be saved. All valid inputs are strings. For units compare trimmed positive decimal integer strings (digits only, leading zeros allowed, value up to 999999) by numeric value. For team compare trimmed text. For date allow the empty string or a real calendar date in YYYY-MM-DD format (years 2000 to 2099). Invalid or partial dates must return null before a browser field can silently clear them. Base and latest are valid. A conflict occurs only if both sides changed and disagree after normalization. Propose the raw draft when changed, otherwise the raw latest. For label use '(empty)' for a normalized blank and JSON.stringify of the normalized string otherwise (canonical decimal digits for units). Keep the existing tests unchanged.",
+  "acceptance": "Equivalent edits never conflict or overwrite newer changes. Explicit clears are distinguishable from literal text. Invalid dates and quantities cannot become silent clears.",
+  "sources": ["src/editor.js", "test/editor.test.js"],
+  "unchanged": ["test/editor.test.js"]
+}

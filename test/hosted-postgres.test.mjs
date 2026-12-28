@@ -183,6 +183,45 @@ test('real PostgreSQL migration, race-safe revisions, rollback, portable backup,
   assert.equal((await other.admin(updated)).data.group, 'inventory');
   assert.equal((await other.admin(row)).data.group, '');
   assert.equal(await sql('SELECT sum(revision) FROM peyton.wp_peyton_records'), previous);
+  // Stop mid-preflight. An append after the new connection opens
+  // must not be overwritten when the next timer opens a new connection.
+  const scan = await app.backfill();
+  assert.deepEqual(scan, { release: evolved, phase: 'preflight', scanned: 64, total: 65, updated: 0 });
+  await stop();
+  await assert.rejects(app.backfill(), /unavailable/);
+  await start();
+  assert.deepEqual((await other.status()).backfill, scan);
+  assert.equal((await send(other, 'records/notes/fresh', 0, 'New client')).status, 200);
+  assert.equal((await other.backfill()).phase, 'apply');
+  // A local acknowledgement error after the product commit must not
+  // erase the committed count or replay the edit over a newer revision.
+  const control = new DatabaseSync(join(data, 'site.sqlite'));
+  try {
+    control.exec(
+      "CREATE TRIGGER missed_ack BEFORE UPDATE ON record_backfill BEGIN SELECT RAISE(ABORT,'missed acknowledgement'); END"
+    );
+    await assert.rejects(app.backfill(1), /missed acknowledgement/);
+    assert.equal((await other.status()).backfill.scanned, 0);
+    assert.equal(await sql('SELECT changed FROM peyton.backfill_page'), '1');
+    control.exec('DROP TRIGGER missed_ack');
+  } finally {
+    control.close();
+  }
+  const batch = await other.backfill(1);
+  assert.equal(batch.updated, 1);
+  assert.equal((await other.admin(row)).archived, true);
+  assert.equal((await other.admin(row)).revision, 3);
+  assert.equal((await other.backfill()).phase, 'complete');
+  const count = async key =>
+    sql(
+      "SELECT count(*) FROM peyton.wp_peyton_records WHERE convert_from(decode(payload,'base64'),'UTF8')::jsonb ? '" +
+        key +
+        "'"
+    );
+  assert.equal(await count('category'), '66');
+  assert.equal(await count('group'), '0');
+  assert.equal(await sql('SELECT sum(revision) FROM peyton.wp_peyton_records'), String(Number(previous) + 1));
+  assert.equal((await app.backfill()).updated, 64);
   const renamed = await app.current().handle(
     new Request(origin + '/api/' + updated, {
       method: 'PUT',
@@ -202,6 +241,45 @@ test('real PostgreSQL migration, race-safe revisions, rollback, portable backup,
   assert.equal((await app.status()).revision, 2);
   assert.deepEqual((await app.admin(updated)).data, { category: 'restore', group: 'restore', title: 'Older' });
   assert.equal((await other.admin(row)).archived, true);
+  const ref = async (revision, parentId) =>
+    other.current().handle(
+      new Request(origin + '/api/' + updated, {
+        method: 'PUT',
+        headers: { cookie, origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision, data: { parentId } })
+      })
+    );
+  assert.equal((await ref(5, 'missing')).status, 200);
+  await writeFile(
+    join(web, 'peyton.records.json'),
+    JSON.stringify({
+      version: 3,
+      collections: { notes: { category: '', group: '', parentId: '' }, folders: { title: '' } },
+      aliases: { notes: { group: 'category' } },
+      references: { notes: { parentId: 'folders' } }
+    })
+  );
+  await assert.rejects(app.activate(web), /reference/);
+  assert.equal(app.current().hash, evolved);
+  assert.equal((await send(app, 'records/folders/missing', 0, 'Folder')).status, 200);
+  const linked = await app.activate(web);
+  assert.equal((await app.status()).recordFields.references, 1);
+  assert.equal((await ref(6, 'unknown')).status, 400);
+  assert.equal((await ref(6, 'missing')).status, 200);
+  assert.equal((await send(app, 'records/folders/missing', 1, null, 'DELETE')).status, 200);
+  assert.equal(await app.activate(), evolved);
+  assert.equal((await send(other, updated, 7, 'Legacy client')).status, 200);
+  assert.equal((await app.admin(updated)).data.parentId, 'missing');
+  assert.equal((await ref(8, 'unknown')).status, 400);
+  assert.equal(await app.activate(), linked);
+  const linkedBackup = join(dir, 'linked-backup'),
+    destination = join(dir, 'linked-copy');
+  await app.backup(linkedBackup);
+  await restoreSite(linkedBackup, destination);
+  const replica = open(destination);
+  assert.equal((await replica.status()).recordFields.references, 1);
+  assert.equal((await replica.admin(updated)).data.parentId, 'missing');
+  assert.equal((await replica.admin('records/folders/missing')).archived, true);
   await sql('UPDATE peyton.identity SET capacity=123');
   await assert.rejects(app.status(), /mismatched/);
   await sql('UPDATE peyton.identity SET capacity=10000; DELETE FROM peyton.wp_peyton_record_schema');

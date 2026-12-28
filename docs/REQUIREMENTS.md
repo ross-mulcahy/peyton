@@ -130,6 +130,16 @@ This document consolidates the agreed product scope and implemented contracts. I
 
 **GD-61** If a managed follow-up’s final independent review yields because its next tool turn could exceed the allowance, permit one review of the complete verified edit with tools disabled. Retain the original deadline, usage and approval requirements. Never retry a manual pause, missing evidence or a changed ticket this way.
 
+**GD-62** Let the original private worker finish an eligible first coding turn after an unexpected disconnect. Limit the grace period to 90 seconds and the original deadline. A single recovery lookup may wait for that live turn. Require matching release, input, event history and usage before import. Explicit cancellation, stale evidence and missing results must never authorize a second coding call.
+
+**GD-63** Preflight and backfill declared defaults on SQLite and PostgreSQL in resumable batches of up to 64 rows. Cover archives, preserve revisions and concurrent updates, bind progress to the active release and keep maintenance failure separate from application health. Automatic progress requires a healthy monitored deployment.
+
+**GD-64** Support optional record references on self-hosted projects in preview and both storage engines. Reject dangling references on activation and write. Preserve existing links through omitted fields and application rollback, including links to archived targets.
+
+**GD-65** After delivering a targeted response to sustained decline, protect seven days for measurement before discretionary work resumes. Show the deadline in Home. A mature miss can prioritize a different approach only with matching live evidence. Retire stale proposals after a release change. Retain owner requests, repair priority, spending limits and the second-miss cooldown.
+
+**GD-66** Give independent ticket reviewers the acceptance IDs used for validation. A multi-sentence item needs evidence for every condition under its assigned ID. Continue to withhold approval for missing, extra or duplicate IDs.
+
 ## Purpose and boundaries
 
 Peyton is a local, single-user project manager that lets its owner scope, assign, monitor and review AI work through tickets rather than managing separate chats. It supports Work and Personal Spaces, autonomous continuation within approved scope, efficient model use, and clear human decision points.

@@ -120,6 +120,7 @@ function featureRoadmap(project, care) {
     ${
       roadmap &&
       care.enabled &&
+      !care.measurementUntil &&
       (care.continuous && date(care.renewAt)
         ? html`<p>Next automatic cycle eligible from ${date(care.renewAt)}</p>`
         : care.roadmapRemaining === 0 &&
