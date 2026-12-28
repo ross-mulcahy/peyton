@@ -783,3 +783,25 @@ test('weekly trends distinguish sustained decline from an initial sample and omi
   assert.match(next, /36 attempts · Baseline of 24/);
   assert.doesNotMatch(next, /hidden-release/);
 });
+
+test('Home explains why automatic work waits even after a promising early observation', () => {
+  const { care, render } = fixture();
+  Object.assign(care, {
+    enabled: true,
+    status: 'waiting',
+    continuous: true,
+    roadmap: true,
+    roadmapRemaining: 0,
+    productOutcome: { metric: 'saveSuccess', title: 'Keep both edits', status: 'improved', changePp: 20 },
+    measurementUntil: '2026-03-15T00:00:00.000Z'
+  });
+  const waiting = render();
+  assert.match(waiting, /Measuring save success until/);
+  assert.match(waiting, /Repairs and your requests/);
+  assert.match(waiting, /Improved · \+20 percentage points/);
+  assert.doesNotMatch(waiting, /planning allowance renews/);
+  care.measurementUntil = null;
+  assert.doesNotMatch(render(), /Measuring save success until/);
+  care.measurementUntil = 'invalid';
+  assert.doesNotMatch(render(), /Measuring save success until/);
+});

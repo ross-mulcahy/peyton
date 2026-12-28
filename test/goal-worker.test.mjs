@@ -619,3 +619,143 @@ test('restart journal stays private and refuses another host, run, scope, source
   entry.clear();
   assert.deepEqual(await readdir(journalRoot), []);
 });
+
+// Hold the synthetic CLI after a command, before it reports its remaining
+// edits and usage. Drop SSH and re-open the journal with a fresh pool.
+for (const cancel of [false, true])
+  test('a restarted pool ' + (cancel ? 'can stop' : 'can recover') + ' a still-running private edit', async t => {
+    const { root, request, env } = await recoveryFixture(t);
+    const { workerJournal } = await import('../lib/goal-worker-journal.mjs');
+    const { once } = await import('node:events');
+    const { createInterface } = await import('node:readline');
+    const { readdir } = await import('node:fs/promises');
+    const gate = join(root, 'gate');
+    env.WAIT_FOR_LOOKUP = '1';
+    const journalRoot = join(root, 'journal');
+    const tree = await packTree(request.directory);
+    request.run.startedAt = new Date().toISOString();
+    const turn = workerJournal(journalRoot).prepare(request, {
+      hash: releaseHash(),
+      base: tree.hash,
+      hosts: ['one'],
+      managed: false,
+      worker: 1
+    });
+    turn.save();
+    const worker = spawn(process.execPath, ['scripts/goal-worker.mjs'], { env });
+    t.after(() => worker.kill());
+    const done = once(worker, 'close');
+    const stream = createInterface({ input: worker.stdout })[Symbol.asyncIterator]();
+    assert.equal(JSON.parse((await stream.next()).value).ready, releaseHash());
+    worker.stdin.write(
+      JSON.stringify({
+        receipt: turn.receipt,
+        tree,
+        finishBy: Date.now() + 15000,
+        prompt: request.prompt,
+        model: '',
+        effort: 'medium',
+        risk: false,
+        tokenAllowance: request.run.tokenAllowance
+      }) + '\n'
+    );
+    const { event } = JSON.parse((await stream.next()).value);
+    assert.equal(event.type, 'command_execution');
+    worker.stdin.end();
+    worker.kill('SIGHUP');
+    const folder = join(root, 'peyton-replies-' + process.getuid());
+    assert.equal((await readdir(folder)).filter(f => f.endsWith('.pending')).length, 1);
+    const stop = new AbortController();
+    const seen = [];
+    const pool = createGoalWorkerPool('one', {
+      journalRoot,
+      start() {
+        const child = spawn(process.execPath, ['scripts/goal-worker.mjs'], { env });
+        const write = child.stdin.write.bind(child.stdin);
+        child.stdin.write = data => {
+          seen.push(JSON.parse(data));
+          const ok = write(data);
+          setTimeout(() => {
+            if (cancel) stop.abort();
+            else void writeFile(gate, 'ok');
+          }, 200);
+          return ok;
+        };
+        return child;
+      }
+    });
+    const retrieving = pool.recover(
+      { ...request, signal: AbortSignal.any([request.signal, stop.signal]), run: { ...request.run, events: [event] } },
+      validateResult
+    );
+    if (cancel) {
+      await assert.rejects(retrieving);
+      assert.deepEqual(await packTree(request.directory), tree);
+      assert.equal((await done)[0], 1);
+      assert.deepEqual(await readdir(folder), []);
+    } else {
+      const reply = await retrieving;
+      const activity = [];
+      const target = { ...request, onEvent: (event, replayed) => activity.push([event.type, replayed]) };
+      const result = await reply.commit(target);
+      assert.equal((await done)[0], 0);
+      assert.equal(result.outcome, 'completed');
+      assert.deepEqual(activity, [
+        ['command_execution', true],
+        ['file_change', false],
+        ['usage', false]
+      ]);
+      assert.equal(await readFile(join(root, 'count'), 'utf8'), 'x');
+      assert.equal(await readFile(join(request.directory, 'result.txt'), 'utf8'), 'Guest received synthetic data');
+      await assert.rejects(reply.commit(target));
+      await assert.rejects(pool.recover(request, validateResult));
+    }
+    assert.deepEqual(seen, [{ recover: turn.receipt }]);
+  });
+
+test('a live SSH pipe breaking during a durable turn waits for one reply from the same worker', async t => {
+  const { root, request, env } = await recoveryFixture(t);
+  const { once, EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  const { createInterface } = await import('node:readline');
+  const calls = [];
+  request.run.startedAt = new Date().toISOString();
+  const deadlineAt = Date.now() + 15000;
+  let closed;
+  const pool = createGoalWorkerPool('first,second', {
+    journalRoot: join(root, 'journal'),
+    start(_, args) {
+      calls.push(args.at(-2));
+      const child = spawn(process.execPath, ['scripts/goal-worker.mjs'], { env: { ...env, WAIT_FOR_LOOKUP: '1' } });
+      if (calls.length === 2) {
+        child.stdout.once('data', () => void writeFile(join(root, 'gate'), 'ok'));
+        return child;
+      }
+      closed = once(child, 'close');
+      const channel = Object.assign(new EventEmitter(), {
+        stdin: child.stdin,
+        stdout: new PassThrough(),
+        kill: () => {}
+      });
+      createInterface({ input: child.stdout }).on('line', line => {
+        const msg = JSON.parse(line);
+        channel.stdout.write(line + '\n');
+        if (msg.event?.type === 'command_execution') {
+          child.stdin.end();
+          channel.stdout.emit('error', Object.assign(Error('broken transport'), { code: 'EPIPE' }));
+        }
+      });
+      return channel;
+    }
+  });
+  const result = await pool({ ...request, durable: true, deadlineAt }, validateResult);
+  assert.equal((await closed)[0], 0);
+  assert.equal(result.outcome, 'completed');
+  assert.deepEqual(calls, ['first', 'first']);
+  assert.equal(await readFile(join(root, 'count'), 'utf8'), 'x');
+  assert.equal(request.events.filter(e => e.type === 'usage').length, 1);
+  assert.equal(request.events.filter(e => e.type === 'command_execution').length, 1);
+  assert.equal(pool.status().active, 0);
+  await assert.rejects(pool({ ...request, durable: true, deadlineAt: Date.now() - 1 }, validateResult));
+  assert.equal(calls.length, 2);
+});

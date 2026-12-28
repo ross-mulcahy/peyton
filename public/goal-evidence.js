@@ -150,11 +150,27 @@ function trialEvidence(trials, date) {
 }
 
 export function productEvidence(
-  { productSignal, productOutcome, journey, productHistory, productPolicy, productTrials, productWatch },
+  {
+    productSignal,
+    productOutcome,
+    journey,
+    productHistory,
+    productPolicy,
+    productTrials,
+    productWatch,
+    measurementUntil
+  },
   date = String
 ) {
   const workflow = ['workflowCompletion', 'lookupRecovery'].includes(productOutcome?.metric);
-  return html`${weeklyEvidence(productWatch, date)}${trialEvidence(productTrials, date)}${historyEvidence(productHistory, productPolicy, date)}${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
+  const until = measurementUntil && date(measurementUntil);
+  const target = productOutcome?.metric;
+  const observing = until && Object.hasOwn(metrics, target);
+  return html`${
+    observing &&
+    html`<p><strong>Measuring ${metrics[target].toLowerCase()} until ${until}</strong></p>
+    <p class="hint">Early results can change. Peyton will wait before starting another automatic feature or refactor. Repairs and your requests can still go ahead.</p>`
+  }${weeklyEvidence(productWatch, date)}${trialEvidence(productTrials, date)}${historyEvidence(productHistory, productPolicy, date)}${workflowEvidence(journey, workflow && productOutcome)}${saveEvidence(productSignal, !workflow && productOutcome)}`;
 }
 
 export function architectureEvidence(change) {

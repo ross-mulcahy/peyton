@@ -199,13 +199,15 @@ async function boundFixture(t) {
   const { dir, cleanup } = f;
   const store = createStore(join(dir, 'data'));
   cleanup.defer(() => store.close());
-  async function add(parent = null, workspace = 'personal', content = null) {
+  async function add(parent = null, workspace = 'personal', content = null, fields = null) {
     const id = randomUUID();
     const path = join(dir, 'builds', id, 'Build');
     await mkdir(join(path, 'web'), { recursive: true });
     const file = join(path, 'web', 'index.html');
     const page = content ?? '<main>' + id + '</main>';
     await writeFile(file, page);
+    if (fields)
+      await writeFile(join(path, 'web', 'peyton.records.json'), JSON.stringify({ version: 1, collections: fields }));
     const hash = treeFingerprint(await scanFolder(path, { goal: true }));
     const project = {
       id,
@@ -921,4 +923,35 @@ test('existing journey buckets upgrade in place, counting a lookup with an edit 
   assert.equal(await post('lookup:found'), 204);
   assert.equal(await post('lookup:found'), 400);
   assert.equal(report().current.funnel.lookups, 4091);
+});
+
+test('healthy managed checks advance one backfill page, stop on a bad release and reset on automatic rollback', async t => {
+  const f = await boundFixture(t);
+  const { site, dir, add } = f;
+  const served = await start(f);
+  const first = await add();
+  const sync = () => syncSite(site, first.id, dir);
+  const good = await sync();
+  const probe = (fault = null) =>
+    recoverSite(site, f.port, { inspect: async release => (release.hash === good ? null : fault) });
+  assert.equal((await probe()).proved, good);
+  const { code } = await site.admin('session', {});
+  const auth = await served('/api/unlock', { method: 'POST', headers: { origin }, body: { code } });
+  const headers = { cookie: auth.headers['set-cookie'][0].split(';')[0], origin };
+  const save = await served('/api/records/notes/backup', {
+    method: 'PUT',
+    headers,
+    body: { revision: 0, data: { days: 7 } }
+  });
+  assert.equal(save.status, 200);
+  await add(first, 'personal', null, { notes: { ownerName: '' } });
+  const next = await sync();
+  assert.equal((await probe()).backfill.phase, 'apply');
+  assert.equal((await site.status()).backfill.release, next);
+  assert.equal((await probe('javascript')).status, 'suspect');
+  assert.equal((await site.status()).backfill.updated, 0);
+  assert.equal((await probe('javascript')).status, 'rolled_back');
+  assert.equal((await site.status()).backfill, undefined);
+  assert.equal((await probe()).backfill, undefined);
+  assert.deepEqual((await site.admin('records/notes/backup')).data, { days: 7 });
 });

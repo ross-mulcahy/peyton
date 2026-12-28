@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../server.mjs';
 import { validateReview, reviewFeedback, reviewPrompt } from '../lib/code-review.mjs';
+import { expectedCriteria } from '../lib/review-proof.mjs';
 import { folderHolder } from '../lib/queue.mjs';
 
 const approve = {
@@ -816,4 +817,28 @@ test('AU-41 only the editing worker receives current source excerpts without add
   assert.equal(run.efficiency.promptBytes, Buffer.byteLength(f.prompts[0]));
   assert.doesNotMatch(JSON.stringify(run.context.projectKnowledge), /return 1289/);
   assert.doesNotMatch(f.reviewers[0].prompt, /untrusted_working_copy_excerpt/);
+});
+
+test('reviewers receive the exact IDs used to check multi-sentence criteria', () => {
+  const prompt = (acceptance, profile) => {
+    const ticket = { title: 'Assignment', requirements: 'Compare fields', acceptance };
+    return reviewPrompt({
+      ticket,
+      checks: 'passed',
+      change: { attempts: 1, text: 'change' },
+      criterionIds: expectedCriteria(ticket, profile, undefined, undefined),
+      canReadProject: false
+    });
+  };
+  const block = 'Keep recent changes. Preserve clears. Reject invalid dates.';
+  assert.ok(prompt(block).includes('in this order: AC1. The entire block is one criterion.'));
+  assert.ok(prompt(block).includes(block));
+  assert.ok(prompt(block + '\nCheck the label.').includes('in this order: AC1, AC2.'));
+  const numbered = '1) Retain updates. 2) Compare dates.';
+  assert.ok(prompt(numbered).includes('in this order: AC1, AC2.'));
+  assert.ok(
+    prompt(numbered, { acceptanceChecks: [{ criterion: numbered }] }).includes('entire block is one criterion')
+  );
+  const split = { ...approve, criteria: [...approve.criteria, { ...approve.criteria[0], id: 'AC2' }] };
+  assert.equal(validateReview(split, ['AC1']).verdict, 'incomplete');
 });

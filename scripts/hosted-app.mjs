@@ -17,6 +17,7 @@ async function run([action, dir, ...args]) {
     ['login', [0]],
     ['status', [0]],
     ['backup', [1]],
+    ['backfill', [0, 1]],
     ['postgres', [1]],
     ['restore', [1]],
     ['members', [0]],
@@ -53,6 +54,8 @@ async function run([action, dir, ...args]) {
         return await site.activate();
       case 'recover':
         return await recoverSite(site, Number(args[0]));
+      case 'backfill':
+        return await site.backfill(args.length ? Number(args[0]) : 64);
       case 'backup':
         return await site.backup(args[0]);
       case 'postgres':

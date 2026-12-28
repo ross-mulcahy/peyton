@@ -1050,3 +1050,188 @@ test('a conflict comparison alone does not establish per-field reconciliation', 
     false
   );
 });
+
+const editorFix = {
+  title: 'Help resolve errors in the editor',
+  requirements: 'Keep drafts on invalid input.',
+  acceptance: 'Highlight missing required fields.'
+};
+const alternativeFix = {
+  title: 'Validate draft entries before submission',
+  requirements: 'Show inline editor validation for invalid dates.',
+  acceptance: 'Explain invalid dates before submitting the form.'
+};
+
+async function measuredDecline(t) {
+  const f = await delayedDecline(t);
+  const { state, restart, store, report, add, launches, advance } = f;
+  state.tickets = [editorFix];
+  await restart().tick();
+  await restart().tick();
+  assert.equal(launches.length, 1);
+  assert.equal(store.get('local_settings', 'goal-care:a').assessment.protectedTrial, true);
+  const editor = (succeeded, attempts = 20) => ({
+    ...report(succeeded).journey.current,
+    attempts,
+    friction: attempts - succeeded,
+    days: attempts === 5 ? 1 : 2
+  });
+  const result = (succeeded, attempts = 20) => ({
+    ...live('b', { ...stats(12, 8), days: 2 }),
+    journey: {
+      metric: 'workflowCompletion',
+      current: editor(succeeded, attempts),
+      previous: editor(13),
+      previousHash: 'a-hash'
+    }
+  });
+  add('b', 'a', 6);
+  state.site = result(5, 5);
+  state.tickets = [conflict];
+  await restart().tick();
+  const after = restart().snapshot().b;
+  assert.equal(after.productOutcome.status, 'improved');
+  assert.equal(after.productTrials[0].reliable, false);
+  assert.equal(after.renewAt, null);
+  assert.equal(Date.parse(after.measurementUntil), Date.parse(after.checkedAt) + 7 * day);
+  advance();
+  await restart().tick();
+  assert.equal(restart().snapshot().b.measurementUntil, after.measurementUntil);
+  assert.equal(f.turns.length, 5);
+  assert.equal(launches.length, 1);
+  return { ...f, editor, result };
+}
+
+test('protect the sustained-decline trial through reversal, replan once and pause after a second mature miss', async t => {
+  const { state, restart, store, turns, launches, advance, add, result, editor } = await measuredDecline(t);
+  state.site = result(10);
+  state.tickets = [conflict, { ...editorFix, title: 'Clearer validation for drafts' }, alternativeFix];
+  advance();
+  await restart().tick();
+  const reverse = restart().snapshot().b;
+  assert.equal(reverse.productTrials[0].reversal, true);
+  assert.equal(reverse.productTrials[0].reliable, true);
+  assert.equal(reverse.productPolicy[0].action, 'rethink');
+  assert.equal(reverse.backlog.length, 0);
+  assert.equal(turns.length, 5);
+  assert.ok(reverse.measurementUntil);
+  advance(5);
+  await restart().tick();
+  const plan = restart().snapshot().b;
+  assert.equal(plan.measurementUntil, null);
+  assert.equal(turns.length, 6);
+  assert.match(turns.at(-1).prompt, /"target":"workflowCompletion"/);
+  assert.doesNotMatch(turns.at(-1).prompt, /protectedTrial|measurementUntil|a-hash|b-hash/);
+  assert.deepEqual(
+    plan.backlog.map(x => x.title),
+    [alternativeFix.title]
+  );
+  state.nextProject = 'c';
+  await restart().tick();
+  assert.equal(launches.length, 2);
+  const reserved = store.get('local_settings', 'goal-care:a');
+  assert.equal(reserved.assessment.alternative, true);
+  assert.equal(reserved.assessment.protectedTrial, true);
+  assert.doesNotMatch(JSON.stringify(portableRoadmap(reserved)), /protectedTrial|measurementUntil/);
+  add('c', 'b', 7);
+  state.site = {
+    ...live('c', stats(10, 0)),
+    journey: { metric: 'workflowCompletion', previousHash: 'b-hash', previous: editor(10), current: editor(10) }
+  };
+  await restart().tick();
+  assert.equal(restart().snapshot().c.productPolicy[0].action, 'cooldown');
+  assert.ok(restart().snapshot().c.measurementUntil);
+  state.tickets = [alternativeFix, sort];
+  advance(7);
+  await restart().tick();
+  assert.deepEqual(
+    restart()
+      .snapshot()
+      .c.backlog.map(x => x.title),
+    [sort.title]
+  );
+  assert.equal(turns.length, 7);
+  assert.equal(launches.length, 2);
+});
+
+test('retire a queued alternative on recovery or rotated evidence despite continuing friction', async t => {
+  for (const mode of ['recovered', 'predecessor', 'shrinking']) {
+    const { state, restart, advance, result, launches } = await measuredDecline(t);
+    state.site = result(10);
+    advance();
+    await restart().tick();
+    state.tickets = [alternativeFix];
+    advance(5);
+    await restart().tick();
+    assert.equal(restart().snapshot().b.backlog[0].target, 'workflowCompletion');
+    // 30/40 is up ten points on 13/20, but 25% still encounter friction.
+    if (mode === 'recovered') state.site = result(30, 40);
+    if (mode === 'predecessor') state.site.journey.previousHash = 'different';
+    if (mode === 'shrinking') state.site = result(8, 18);
+    await restart().tick();
+    assert.equal(launches.length, 1);
+    const after = restart().snapshot().b;
+    assert.equal(after.backlog.length, 0);
+    assert.ok(after.roadmapArchive.some(a => a.title === alternativeFix.title && a.status === 'retired'));
+  }
+});
+
+test('protected comparisons defer discretionary architecture while preserving explicit requests', async t => {
+  const { state, restart, advance, launches } = await measuredDecline(t);
+  state.architecture = opportunity;
+  advance();
+  await restart().tick();
+  assert.equal(launches.length, 1);
+  restart().configure({ projectId: 'b', enabled: true, brief: 'Show timelines' });
+  await restart().tick();
+  assert.equal(launches.length, 2);
+  assert.equal(launches.at(-1).goal, 'Show timelines');
+});
+
+test('targeted proposals stay tied to the exact release despite a similar problem on its replacement', async t => {
+  for (const mode of ['owner', 'new-run', 'new-hash']) {
+    const { state, config, care, restart, launches, add, store } = fixture(t);
+    state.site = live('a', stats(5, 5));
+    state.tickets = [conflict];
+    config({ roadmap: true, continuous: true });
+    await care.tick();
+    const [item] = store.get('local_settings', 'goal-care:a').backlog;
+    assert.equal(item.targetScope.runId, 'a-run');
+    assert.equal(portableFeature(item).targetScope, undefined);
+    assert.equal(care.snapshot().a.backlog[0].targetScope, undefined);
+    if (mode === 'owner') {
+      config({ brief: 'Show timelines' });
+      await restart().tick();
+      add('b', 'a', 6);
+      state.site = live('b', stats(5, 5));
+    } else {
+      const mission = store.get('local_settings', 'autopilot:a');
+      if (mode === 'new-run') mission.runId = state.site.runId = 'replacement';
+      else mission.delivery.hash = state.site.hash = 'different';
+      store.put('local_settings', mission);
+    }
+    await restart().tick();
+    const result = restart().snapshot()[state.site.id];
+    assert.equal(result.backlog.length, 0);
+    assert.ok(result.roadmapArchive.some(a => a.title === conflict.title && a.status === 'retired'));
+    assert.deepEqual(
+      launches.map(x => x.goal),
+      mode === 'owner' ? ['Show timelines'] : []
+    );
+  }
+});
+
+test('a same-tree replacement cannot revise a protected observation or extend the hold', async t => {
+  const { state, restart, store, result, advance } = await measuredDecline(t);
+  const old = restart().snapshot().b;
+  const mission = store.get('local_settings', 'autopilot:b');
+  state.site = result(10);
+  mission.runId = state.site.runId = 'replacement';
+  store.put('local_settings', mission);
+  advance();
+  await restart().tick();
+  const after = restart().snapshot().b;
+  assert.equal(after.measurementUntil, null);
+  assert.deepEqual(after.productTrials, old.productTrials);
+  assert.deepEqual(after.productOutcome, old.productOutcome);
+});
