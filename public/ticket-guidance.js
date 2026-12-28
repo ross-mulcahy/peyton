@@ -1,3 +1,4 @@
+import { providerName } from './provider-display.js';
 import { replanMarkup } from './mission-insights.js';
 import { html } from './html.js';
 import {
@@ -97,6 +98,6 @@ function guidanceContent(ticket, data) {
             html`<div class="actions"><button class="button primary" type="button" data-action="guidance-apply" data-id="${key(ticket, guidance, index)}">${applyLabel[action.kind](action.tickets?.length ?? action.questions?.length ?? 0)}</button></div>`
       }</article>`;
     })}
-    <p class="hint">Nothing changes until you click Apply. Peyton never applies guidance by itself, at any autonomy level.${run ? ` ${run.provider === 'codex' ? 'Prepared by read-only Codex' : `Prepared by ${run.provider === 'openrouter' ? 'OpenRouter' : 'DeepSeek'}`}${run.billing ? `, ${money(run.billing.accountedUsd ?? 0)} from the ticket's automatic review allowance` : ''}.` : ''}</p>
+    <p class="hint">Nothing changes until you click Apply. Peyton never applies guidance by itself, at any autonomy level.${run ? ` ${run.provider === 'codex' ? 'Prepared by read-only Codex' : `Prepared by ${providerName(run.provider)}`}${run.billing ? `, ${money(run.billing.accountedUsd ?? 0)} from the ticket's automatic review allowance` : ''}.` : ''}</p>
     <div class="actions">${run && html`<button class="text-button" type="button" data-action="run" data-id="${run.id}">View guidance run</button>`}${open ? html`<button class="text-button" type="button" data-action="guidance-dismiss" data-id="${ticket.id}|${guidance.id}">Dismiss guidance</button>` : askAgain('Get fresh guidance')}</div>`.toString();
 }

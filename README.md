@@ -7,7 +7,7 @@ A local-first AI project manager for Work and Personal. Plan projects, review ti
 - Scope ideas into draft tickets with requirements, acceptance criteria and per-phase model assignments.
 - Keep questions, decisions, screenshots, live progress and deliverable reviews inside each ticket.
 - Continue through approved phases automatically, with project permissions and spending controls.
-- Use Codex through ChatGPT sign-in, optional DeepSeek API calls and cached Context7 documentation.
+- Use Codex through ChatGPT sign-in, optional Anthropic, DeepSeek or OpenRouter API calls and cached Context7 documentation.
 - Capture ideas through iCloud Drive and back up your local workspace.
 
 ## Always-on development
@@ -34,6 +34,14 @@ npm start
 Open <http://127.0.0.1:4310>. Connect providers in **Connections**; for Codex, install the Codex CLI and run `codex login` using ChatGPT sign-in. API providers have separate billing.
 
 Project records, screenshots, credentials and backups are stored locally under `data/`, which is excluded from Git. Starting a worker sends the selected task context and supported attachments to that provider. Keep the single-user dashboard private on the Mac or a dedicated guest. Only application sites should be exposed through an HTTPS proxy.
+
+### Connect Claude through Anthropic
+
+1. Open **Connections → Set up Anthropic**. Enter a [Claude API key](https://platform.claude.com/settings/keys) in the password field. Use **Load models** to choose an available model or type its exact API ID. Listing models does not save the key.
+2. Save the connection and choose **Check key and model**. This verifies model access without sending a brief, generating a response or checking credit. Peyton keeps saved keys in a private local file. You can also supply `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` in the service environment and enable the connection in Peyton.
+3. Allow Anthropic in the intended Space and enter the model's [input and output rates](https://platform.claude.com/docs/en/about-claude/pricing) per million tokens in **Spending controls**. Confirm rates every 30 days. Refresh old quotes after upgrading.
+
+Use Claude for text scoping and ticket phases. To use it for independent reviews, guidance and Ask Peyton, select Anthropic as reviewer and set the allowances in Spending controls. Reviews can send code changes. This connection has no local file or command access. Connecting alone leaves existing routing, workspace permissions and subscription-only builds unchanged.
 
 ## Development
 

@@ -1,9 +1,9 @@
 {
   "name": "peyton",
-  "version": "0.129.0",
+  "version": "0.130.0",
   "private": true,
   "type": "module",
-  "description": "A local project board with bounded Codex and DeepSeek workers",
+  "description": "A local project board with bounded coding and text workers",
   "engines": {
     "node": ">=24.11"
   },

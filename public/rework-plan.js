@@ -1,11 +1,10 @@
+import { providerDisplay } from './provider-display.js';
 import { html } from './html.js';
 
 // What the next build will change after the owner requests changes: the
 // feedback restated as a checklist, the phases that rerun, who does the work
 // and where the rework stands. Once the rework is back for review it shows the
 // same checklist beside what Build reported.
-
-const providers = { codex: 'Codex', deepseek: 'DeepSeek', openrouter: 'OpenRouter' };
 
 /** Split owner feedback into separate change items: one per line or list item, else one per sentence. */
 export function feedbackItems(feedback) {
@@ -45,7 +44,7 @@ export function reworkPlan(ticket, data) {
   const worker =
     provider === 'manual' || !provider
       ? 'You (this phase is assigned for manual work)'
-      : [providers[provider] ?? provider, phase.assignment?.model].filter(Boolean).join(' · ');
+      : [providerDisplay(provider).label ?? provider, phase.assignment?.model].filter(Boolean).join(' · ');
   const stage =
     ticket.status === 'review' && rerun.every(p => p.status === 'completed')
       ? 'ready'

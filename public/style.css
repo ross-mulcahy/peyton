@@ -1378,6 +1378,9 @@
   flex: 0 0 auto;
   margin-block-start: 0.25rem;
 }
+#model-choices {
+  grid-template-columns: minmax(0, 1fr);
+}
 .connection-card .prewrap {
   overflow-wrap: anywhere;
 }

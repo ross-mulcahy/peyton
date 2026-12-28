@@ -1,3 +1,4 @@
+import { providerName } from './provider-display.js';
 import { html } from './html.js';
 
 export function chatRecordsChanged(turns, tickets, projectId, ticketId) {
@@ -73,7 +74,7 @@ export function createAskPeyton({ state, api, modal }) {
                               )}</div>`
                           : ''
                       }
-                      ${turn.role === 'peyton' ? html`<p class="hint">${turn.at ? `${new Date(turn.at).toLocaleString()} · ` : ''}${turn.provider === 'codex' ? 'Codex' : turn.provider === 'openrouter' ? 'OpenRouter' : 'DeepSeek'} · ${cost(turn.costUsd)}</p>` : ''}
+                      ${turn.role === 'peyton' ? html`<p class="hint">${turn.at ? `${new Date(turn.at).toLocaleString()} · ` : ''}${providerName(turn.provider)} · ${cost(turn.costUsd)}</p>` : ''}
                     </li>`
                 )}
               </ol>
@@ -88,7 +89,7 @@ export function createAskPeyton({ state, api, modal }) {
                 <textarea id="ask-question" name="question" rows="2" maxlength="2000" required placeholder="Ask about tickets or what Peyton needs from you" ${busy ? 'disabled' : ''}>${draft}</textarea>
                 ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
                 <div class="form-footer">
-                  <span class="hint">Answers come from Peyton’s records and can’t change anything. Paid answers stay within $${allowanceUsd.toFixed(2)} per project per day, otherwise Codex answers at no API cost.</span>
+                  <span class="hint">Answers come from Peyton’s records and can’t change anything. Paid answers stay within $${allowanceUsd.toFixed(2)} per project per day, otherwise Codex can answer if allowed.</span>
                   <button class="button primary" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Thinking…' : 'Ask'}</button>
                 </div>
               </form>

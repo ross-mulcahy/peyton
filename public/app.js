@@ -1,3 +1,4 @@
+import { providerName, providerDisplay } from './provider-display.js';
 import { html, raw } from './html.js';
 import { createViewState, compactNavigation, deliveryReturn } from './view-state.js';
 import { createHistory } from './history.js';
@@ -52,16 +53,6 @@ const label = value =>
     cancelled: 'Cancelled',
     changes_requested: 'Changes requested'
   })[value] ?? value;
-const providerName = value =>
-  value === 'codex'
-    ? 'Codex'
-    : value === 'deepseek'
-      ? 'DeepSeek'
-      : value === 'openrouter'
-        ? 'OpenRouter'
-        : value === 'local'
-          ? 'Local tests · no AI'
-          : 'Unassigned';
 const permitted = (workspace = state.workspace) => state.data.providerPolicies?.[workspace] ?? ['codex', 'deepseek'];
 const date = value =>
   new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -253,7 +244,11 @@ function openDialog(kind, key, title, body, eyebrow = '') {
   modal.showModal();
 }
 modal.addEventListener('close', () => {
-  if (!modal.open) state.dialog = null;
+  if (!modal.open) {
+    // Cancelled setup must not leave an unsaved secret inside the hidden dialog.
+    modal.querySelector('#api-setup-form')?.reset();
+    state.dialog = null;
+  }
 });
 
 function renderApp() {
@@ -468,9 +463,10 @@ function syncRunOptions() {
     state.workspace;
   const allowed = permitted(workspace);
   select.disabled = allowed.length === 0;
-  $('#run-effort').disabled = select.value !== 'codex';
+  $('#run-effort').disabled = !providerDisplay(select.value).reasoningEffort;
   const access = $('#run-access');
-  if (access) access.disabled = select.value !== 'codex' || !projectOf(ticket)?.path || state.data.active;
+  if (access)
+    access.disabled = !providerDisplay(select.value).localFiles || !projectOf(ticket)?.path || state.data.active;
   const form = $('#execute-form') || $('#scope-form') || $('#idea-project-form');
   const submit = form?.querySelector('button[type="submit"]');
   const activeRun = state.data.runs.find(run => run.status === 'running');
@@ -528,7 +524,7 @@ function fileAccessFields(project, id = 'run-access') {
 }
 function workerFields(selected, workspace = state.workspace) {
   selected ??= permitted(workspace).find(provider => state.data.connections[provider]?.available) ?? '';
-  return `<div class="form-grid"><div class="field"><label for="run-provider">Worker</label><select id="run-provider" name="provider">${workerOptions(selected, workspace)}</select></div><div class="field"><label for="run-effort">Codex reasoning effort</label><select id="run-effort" name="effort">${options(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium', v => v[0].toUpperCase() + v.slice(1))}</select></div></div><details><summary>Model override & usage</summary><div class="field"><label for="run-model">Model ID (optional)</label><input id="run-model" name="model" maxlength="100" placeholder="Use the provider default" autocapitalize="none" spellcheck="false"></div><p class="hint">Codex uses your ChatGPT allowance. DeepSeek is a paid text-only API call with thinking disabled; the Codex effort setting does not apply to it. OpenRouter runs the model you choose in the Codex sandbox, paid with your OpenRouter key. No provider fallback or automatic retry.</p></details>`;
+  return `<div class="form-grid"><div class="field"><label for="run-provider">Worker</label><select id="run-provider" name="provider">${workerOptions(selected, workspace)}</select></div><div class="field"><label for="run-effort">Codex reasoning effort</label><select id="run-effort" name="effort">${options(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium', v => v[0].toUpperCase() + v.slice(1))}</select></div></div><details><summary>Model override & usage</summary><div class="field"><label for="run-model">Model ID (optional)</label><input id="run-model" name="model" maxlength="100" placeholder="Use the provider default" autocapitalize="none" spellcheck="false"></div><p class="hint">Codex uses your ChatGPT allowance. DeepSeek and Anthropic are paid text-only connections. They cannot read project folders or run commands. OpenRouter runs the model you choose in the Codex sandbox, paid with your OpenRouter key. No provider fallback or automatic retry.</p></details>`;
 }
 async function planProject(project, values) {
   const input = {
@@ -577,7 +573,7 @@ function scopeDialog(previous = null) {
     'scope',
     '',
     'What would you like to move forward?',
-    `<form id="scope-form" action="/api/runs" method="post">${fixedProject ? `<p class="notice">Project: <strong>${escape(fixedProject.name)}</strong>. Draft tickets will belong to this project.</p><input type="hidden" id="scope-project" name="projectId" value="${fixedProject.id}">` : `<div class="field"><label for="scope-project">Project *</label><select id="scope-project" name="projectId">${projectOptions(state.projectId)}</select></div>`}<div class="field"><label for="scope-brief">Describe the outcome *</label><p class="hint" id="scope-help">Peyton will use this project’s brief to propose small tickets. Review and edit the drafts before importing them.</p><textarea id="scope-brief" name="brief" required rows="6" maxlength="12000" autofocus aria-describedby="scope-help" placeholder="I want to…"></textarea></div>${workerFields()}<div class="field"><label for="scope-api-budget">DeepSeek scoping API budget · USD</label><input id="scope-api-budget" name="paidLimitUsd" type="number" min="0" max="10000" step="0.000001" value="0"><p class="hint">Only used for paid scoping. Confirm prices under Spending controls first.</p></div><div class="form-footer"><span class="hint">Read-only scoping. No work is executed.</span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Generate draft tickets</button></div></form>`,
+    `<form id="scope-form" action="/api/runs" method="post">${fixedProject ? `<p class="notice">Project: <strong>${escape(fixedProject.name)}</strong>. Draft tickets will belong to this project.</p><input type="hidden" id="scope-project" name="projectId" value="${fixedProject.id}">` : `<div class="field"><label for="scope-project">Project *</label><select id="scope-project" name="projectId">${projectOptions(state.projectId)}</select></div>`}<div class="field"><label for="scope-brief">Describe the outcome *</label><p class="hint" id="scope-help">Peyton will use this project’s brief to propose small tickets. Review and edit the drafts before importing them.</p><textarea id="scope-brief" name="brief" required rows="6" maxlength="12000" autofocus aria-describedby="scope-help" placeholder="I want to…"></textarea></div>${workerFields()}<div class="field"><label for="scope-api-budget">Scoping API budget · USD</label><input id="scope-api-budget" name="paidLimitUsd" type="number" min="0" max="10000" step="0.000001" value="0"><p class="hint">Only used for paid scoping. Confirm prices under Spending controls first.</p></div><div class="form-footer"><span class="hint">Read-only scoping. No work is executed.</span><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Generate draft tickets</button></div></form>`,
     'SCOPE WITH PEYTON'
   );
   if (previous) {
@@ -586,7 +582,6 @@ function scopeDialog(previous = null) {
     $('#run-provider').value = previous.provider;
     $('#run-effort').value = previous.effort;
     $('#run-model').value = previous.model;
-    $('#run-effort').disabled = previous.provider === 'deepseek';
   }
   syncRunOptions();
 }
