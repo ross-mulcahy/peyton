@@ -1,0 +1,1 @@
+{"steps":[{"action":"fill","testId":"capacity","value":"250"},{"action":"fill","testId":"load","value":"400"},{"action":"fill","testId":"efficiency","value":"80"},{"action":"click","testId":"calculate"},{"action":"text","testId":"result","value":"30"}]}

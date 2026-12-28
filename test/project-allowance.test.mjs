@@ -440,3 +440,44 @@ test('repair after independent review includes existing checks in the fresh paid
     ['scope', 'execute', 'execute', 'review', 'execute', 'execute', 'review']
   );
 });
+
+test('one private app request creates an isolated project, revocable allowance and goal atomically', async t => {
+  const f = await fixture(t);
+  await f.post('/api/queue/settings', { paused: true });
+  const body = {
+    ...f.grant,
+    requestId: crypto.randomUUID(),
+    autoRepair: true,
+    name: 'Backup Health',
+    brief: 'Show overdue backups',
+    maxUsd: 3
+  };
+  const send = (patch = {}, status = 200) => f.post('/api/private-apps', { ...body, ...patch }, status);
+  await send({ rateAt: 'stale' }, 409);
+  await send({ requestId: [body.requestId] }, 409);
+  assert.equal(f.app.store.all('projects').length, 1);
+  assert.deepEqual((await f.state()).objectives, []);
+  const p = await send();
+  assert.notEqual(p.path, f.path);
+  assert.equal(p.privateApp, true);
+  assert.equal(p.workspace, workspace);
+  assert.equal(p.autonomy, 'L3');
+  assert.equal(p.isolation, 'ticket');
+  assert.match(await readFile(join(p.path, 'README.md'), 'utf8'), /peyton\.browser\.json/);
+  await send({}, 409);
+  const state = await f.state();
+  const { privateAppPanel } = await import('../public/private-app.js');
+  assert.match(String(privateAppPanel({ data: state, workspace })), /private-ceiling/);
+  const grant = state.projectAllowances[p.id];
+  assert.ok(grant.includeGoals);
+  assert.equal(grant.maxUsd, 3);
+  assert.equal(state.objectives.length, 1);
+  const [row] = state.objectives;
+  assert.equal(row.grantId, grant.grantId);
+  assert.equal(row.journey, 'generate');
+  assert.equal(row.autoRepair, true);
+  await f.post('/api/projects/' + p.id + '/allowance', { workspace, revoke: true, previous: grant.grantId });
+  await f.post('/api/queue/settings', { paused: false });
+  await waitFor(() => f.app.store.get('local_settings', row.id).status === 'held');
+  assert.equal(f.calls.length, 0);
+});

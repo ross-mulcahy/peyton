@@ -1,9 +1,10 @@
 import { html, raw } from './html.js';
 import { adoptionPanel, adoptionReport } from './adoption.js';
+import { privateAppPanel } from './private-app.js';
 
-export function projectEditor({ project, workspace, active, planningUI, workCopyUI, signingUI, autonomyField }) {
+export function projectEditor({ project, workspace, state, active, planningUI, workCopyUI, signingUI, autonomyField }) {
   const write = !project || project.folderAccess?.mode === 'read-write';
-  return html`${!project && adoptionPanel(workspace)}
+  return html`${!project && state && privateAppPanel(state)}${!project && adoptionPanel(workspace)}
  ${project?.adoption && html`<details class="context-disclosure"><summary>Original project overview</summary>${adoptionReport(project.adoption)}</details>`}
  <form id="project-form" action="/api/projects" method="post">
  <div class="field"><label for="project-name">Project name *</label><input id="project-name" name="name" required maxlength="100" value="${project?.name}" autofocus></div>

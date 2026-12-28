@@ -62,6 +62,18 @@ Queue up to 12 outstanding goals. Each can start for seven days or until its all
 
 Project funding lasts up to 30 days or until prices expire. A changed connection check, model, price, folder or isolation setting requires a new allowance. The ceiling counts previous project-funded charges across renewals, including goal planning, execution, review, guidance and eligible decisions when enabled. Explicit ticket limits and review allowances still apply. Paid automatic decisions require a separate opt-in. Chat, manually scoped plans and individually approved calls are separate. Unknown costs hold further automatic spending. Revocation stops future reservations and lets active calls finish. Provider invoices may differ from estimates.
 
+### Build a private web app from a goal
+
+1. Install Chrome and Gitleaks. In **Spending controls**, enable independent review and select an allowed coding provider for this Space. For Claude, check the connection, confirm model prices and set a positive review allowance.
+2. Choose **New project → Build a private web app from a goal**. Enter a name, describe the outcome and, for Claude, set a seven-day project spending limit. Leave automatic repair enabled to allow one repair ticket if a deployed app repeatedly fails startup checks.
+3. Select **Build and deploy privately**. Peyton creates a new L3 project, plans ordered tickets, builds in isolated copies, runs Node tests and checks an interactive browser journey at desktop and mobile sizes. A fresh review and a scan of the verified web assets are required before deployment. Open the app from **Project goals**. Applying changes to the source folder is a separate decision.
+
+This flow supports static HTML, CSS and JavaScript with Peyton’s built-in SQLite state and records APIs. It uses a private socket and an isolated Chrome window on this computer. There is no public URL, arbitrary server process or external network access from the app. New source folders live under `~/Peyton Builds/<id>/Source` by default, or under the isolated Work root’s `projects` directory. To deploy an adopted project, select private deployment on its next goal. It must already have `web/index.html` and an interactive `peyton.browser.json`. Peyton pins that journey. For a new app the final build ticket creates the first journey.
+
+While Peyton is running, it checks active sites roughly every two minutes. Two matching startup faults can restore a previously healthy release after a fresh check. Rollback keeps the current database. An authorized repair can run only against the latest verified ticket copy, within the original time and spending limits. A repair cannot trigger another repair. Check, stop or restart a site in **Project goals**.
+
+Each private app keeps its database and owner key in `project-sites/<id>/` under Peyton’s data directory. Back up that directory separately with Peyton stopped. Workspace export and restore do not move this data. Restoring a workspace disarms its private deployments and spending permissions. Peyton will not replace a missing site database.
+
 ### Run a separate Work instance
 
 The regular Work and Personal boards share one database and credential store. For account-level isolation, use a dedicated non-root operating system account with its own home folder and no access to Personal files.

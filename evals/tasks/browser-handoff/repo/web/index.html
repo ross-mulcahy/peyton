@@ -1,0 +1,14 @@
+<!doctype html>
+<title>UPS runtime</title>
+<label>Wh<input data-testid="capacity" type="number"></label>
+<label>W<input data-testid="load" type="number"></label>
+<label>Efficiency %<input data-testid="efficiency" type="number"></label>
+<button data-testid="calculate">Estimate</button>
+<output data-testid="result"></output>
+<script type="module">
+import {minutes} from './runtime.js';
+document.querySelector('button').onclick=()=>{
+ const values=Array.from(document.querySelectorAll('input'),input=>input.valueAsNumber);
+ document.querySelector('output').value=minutes(...values)??'Check inputs';
+};
+</script>
