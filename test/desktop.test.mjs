@@ -88,3 +88,21 @@ test('desktop launcher rejects implicit data paths and releases its lock after a
   const app = await startDesktopServer({ dataDir: dir, port: busyPort, connectionOptions: { env: {} } });
   await app.close();
 });
+test('a pinned desktop restart refuses a missing or replaced database', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'peyton-restart-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const request = { dataDir: dir, port: await port(), databaseIdentity: '1:2', connectionOptions: { env: {} } };
+  await assert.rejects(startDesktopServer(request), { code: 'ENOENT' });
+  const fs = await import('node:fs/promises');
+  const db = join(dir, 'peyton.sqlite');
+  await assert.rejects(fs.stat(db), { code: 'ENOENT' });
+  createStore(dir).close();
+  await assert.rejects(startDesktopServer(request), /database changed/);
+  const info = await fs.stat(db, { bigint: true });
+  request.databaseIdentity = info.dev + ':' + info.ino;
+  const app = await startDesktopServer(request);
+  await app.close();
+  await fs.rename(db, db + '.old');
+  createStore(dir).close();
+  await assert.rejects(startDesktopServer(request), /database changed/);
+});

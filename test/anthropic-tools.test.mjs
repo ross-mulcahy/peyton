@@ -237,7 +237,7 @@ class Health(unittest.TestCase):
 });
 
 test('hosted tests retain the screened journey and schema without exposing extra JSON to editing tools or Git', async t => {
-  const { start, path } = await fixture(t, {
+  const { start, path, run } = await fixture(t, {
     'peyton.browser.json': '{"steps":[]}',
     'data.json': '{}',
     'hosted.test.mjs': `import test from 'node:test';
@@ -257,6 +257,14 @@ test('schemas available',()=>{
   const api = await start();
   assert.deepEqual(JSON.parse(await api.invoke('list_files', {})).paths, ['hosted.test.mjs']);
   await assert.rejects(api.invoke('read_file', { path: 'peyton.browser.json' }));
+  run.context.ticket = { objectiveId: 'project-objective:sample' };
+  for (const path of ['peyton.browser.json', 'web/peyton.records.json']) {
+    const result = await api.invoke('read_file', { path });
+    assert.match(result, /Host-managed/);
+    assert.doesNotMatch(result, /steps|version/);
+    await assert.rejects(write(api, path, '{}'));
+  }
+  await assert.rejects(api.invoke('read_file', { path: 'data.json' }));
   await assert.rejects(write(api, 'web/peyton.records.json', '{}'));
   await write(api, 'web/help.mjs', 'export const enabled=true;');
   assert.equal((await check(api)).passed, true);

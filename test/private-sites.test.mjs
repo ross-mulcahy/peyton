@@ -20,12 +20,13 @@ async function fixture(t) {
   app.objectives = createObjectives(app);
   cleanup.defer(() => app.objectives.close());
   let broken,
+    failure = 'javascript',
     offline = false;
   const start = () => {
     const hosts = createProjectSites(app, {
       inspect: async release => {
         if (offline) throw Error('Chrome unavailable');
-        return release.hash === broken ? 'javascript' : null;
+        return release.hash === broken ? failure : null;
       }
     });
     cleanup.defer(() => hosts.close());
@@ -87,7 +88,8 @@ async function fixture(t) {
     publish,
     track,
     command,
-    breakRelease: value => {
+    breakRelease: (value, reason = 'javascript') => {
+      failure = reason;
       broken = value;
     },
     offline: value => {
@@ -214,7 +216,125 @@ test('scope and build prompts delegate private browser checks to the host withou
   };
   const prompt = buildPrompt({ ...build, ticket: { ...build.ticket, objectiveJourney: 'generate' } });
   assert.match(prompt, /leave browser verification to Peyton/);
+  assert.match(prompt, /Deliver the working web app and root peyton.browser.json/);
+  assert.match(
+    buildPrompt({ ...plan, deploymentGoal: true, generateJourney: true }),
+    /Include the first peyton.browser.json/
+  );
+  for (const adopted of [
+    buildPrompt({ ...plan, deploymentGoal: true }),
+    buildPrompt({ ...build, ticket: { ...build.ticket, objectiveJourney: 'a'.repeat(64) } })
+  ]) {
+    assert.match(adopted, /Do not read, create or change peyton.browser.json/);
+    assert.doesNotMatch(adopted, /Deliver the working web app and root/);
+  }
   assert.match(prompt, /"browser":true/);
   assert.match(buildPrompt(build), /"browser":false/);
   assert.doesNotMatch(buildPrompt(plan), /PRIVATE APP/);
+});
+
+test('two matching steps trigger one repair only on new grants, even after restart', async t => {
+  const f = await fixture(t);
+  const old = await f.publish('working');
+  await f.command();
+  const next = await f.publish('regression');
+  const source = f.track(next);
+  f.breakRelease(next.release, 'journey:desktop:2');
+  await f.command();
+  assert.equal(Date.parse(f.get().nextCheckAt) - Date.parse(f.get().checkedAt), 15000);
+  f.breakRelease(next.release, 'journey:mobile:3');
+  assert.equal((await f.command()).status, 'suspect');
+  const updated = { ...source, journeyRepair: true };
+  f.app.objectives.incident(f.get(), next, 'journey:mobile:3');
+  assert.equal(f.store.get('local_settings', source.id).repairId, undefined);
+  f.store.put('local_settings', updated);
+  f.app.objectives.incident(f.get(), next, 'journey:mobile:3 private-data');
+  assert.equal(f.store.get('local_settings', source.id).repairId, undefined);
+  await f.hosts.close();
+  const restarted = f.start();
+  await restarted.monitor();
+  assert.equal(f.get().status, 'rolled_back');
+  assert.equal(f.get().active, old.release);
+  const repair = f.store.get('local_settings', f.store.get('local_settings', source.id).repairId);
+  assert.match(repair.brief, /mobile interaction failing at step 3/);
+  assert.equal(repair.expiresAt, source.expiresAt);
+  assert.deepEqual(
+    f.get().healthHistory.map(x => x.status),
+    ['healthy', 'suspect', 'suspect', 'rolled_back']
+  );
+  await restarted.monitor();
+  assert.equal(f.store.all('local_settings').length, 3);
+});
+
+test('probe outages back off without authorizing repair and recover when storage returns', async t => {
+  const f = await fixture(t);
+  const release = await f.publish('restored');
+  f.track(release);
+  f.offline(true);
+  await f.hosts.monitor();
+  const due = () => f.store.put('local_settings', { ...f.get(), nextCheckAt: new Date(0).toISOString() });
+  for (const delay of [30, 60, 120, 240, 300, 300]) {
+    due();
+    await f.hosts.monitor();
+    assert.equal(Date.parse(f.get().nextCheckAt) - Date.parse(f.get().checkedAt), delay * 1000);
+  }
+  f.offline(false);
+  due();
+  await f.hosts.monitor();
+  assert.equal(f.get().status, 'healthy');
+  assert.equal(f.get().unavailableCount, 0);
+  assert.deepEqual(
+    f.get().healthHistory.map(x => x.status),
+    ['unavailable', 'healthy']
+  );
+  assert.equal(f.store.get('local_settings', release.id).repairId, undefined);
+});
+
+test('one sweep checks every due project with at most two concurrent inspections', async t => {
+  const f = await fixture(t);
+  await f.hosts.close();
+  await f.publish('first');
+  for (let i = 0; i < 4; i++) {
+    const projectId = id(),
+      folder = join(f.app.dataDir, 'project-sites', projectId);
+    f.store.put('projects', { ...f.project, id: projectId });
+    f.store.put('local_settings', { ...f.get(), id: 'project-site:' + projectId, projectId });
+    initializeSite(folder, 'https://' + projectId + '.invalid');
+    const site = openSite(folder);
+    try {
+      await site.publish(
+        new Map([['/index.html', { body: Buffer.from('app ' + i), contentType: 'text/html' }]]),
+        site.pointer(),
+        { id: 'sample' },
+        async () => {}
+      );
+    } finally {
+      await site.close();
+    }
+  }
+  let active = 0,
+    peak = 0,
+    total = 0;
+  let release;
+  const barrier = new Promise(resolve => {
+    release = resolve;
+  });
+  const hosts = createProjectSites(f.app, {
+    inspect: async () => {
+      total++;
+      peak = Math.max(peak, ++active);
+      if (active === 2) release();
+      if (total === 1) await Promise.race([barrier, new Promise(resolve => setTimeout(resolve, 3000).unref())]);
+      active--;
+      return null;
+    }
+  });
+  try {
+    await Promise.all([hosts.monitor(), hosts.monitor()]);
+    assert.equal(total, 5);
+    assert.equal(peak, 2);
+    assert.ok(f.store.all('local_settings').every(x => x.status === 'healthy'));
+  } finally {
+    await hosts.close();
+  }
 });

@@ -31,7 +31,7 @@ export function privateAppPanel(state) {
         : html`<p class="hint">Uses your existing subscription.</p>`
     }
     <p class="hint">The worker receives the goal, source and test results. The app can read and write its own SQLite data. Chrome and Gitleaks are required.</p>
-    <div class="checkbox"><input type="checkbox" name="autoRepair" id="private-repair" checked><label for="private-repair">Allow one automatic repair ticket after repeated startup failures within the same seven-day limit.</label></div>
+    <div class="checkbox"><input type="checkbox" name="autoRepair" id="private-repair" checked><label for="private-repair">Allow one automatic repair ticket after repeated startup or interaction failures within the same seven-day limit.</label></div>
     <button class="button primary" type="submit">Build and deploy privately</button>
     <p role="status"></p></form>`
        : html`<p class="hint">Connect a coding worker and select it for independent review in Spending controls. For an API worker, confirm prices and set a positive review allowance first.</p>`
