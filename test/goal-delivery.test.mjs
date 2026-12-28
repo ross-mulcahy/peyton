@@ -1286,7 +1286,7 @@ for (const remote of [false, true])
       });
       const input = { product: 'self-hosted', care: true, goal: 'Build a web tool.' };
       const a = await f.post(input);
-      let b, second;
+      let b, second, watchdog;
       try {
         await Promise.race([
           started.promise,
@@ -1297,8 +1297,8 @@ for (const remote of [false, true])
         b = await f.post(input);
         second = await Promise.race([
           f.settled(b.projectId),
-          new Promise((_, reject) =>
-            setTimeout(
+          new Promise((_, reject) => {
+            watchdog = setTimeout(
               () =>
                 reject(
                   Error(
@@ -1307,12 +1307,14 @@ for (const remote of [false, true])
                   )
                 ),
               13000
-            ).unref()
-          )
+            ).unref();
+          })
         ]);
         assert.equal(f.status(a.projectId).status, 'running');
         assert.equal(await readFile(join(second.path, 'README.md'), 'utf8'), 'Build ' + b.projectId);
       } finally {
+        // The timeout reads the fixture database for diagnostics. Never let it outlive the race.
+        clearTimeout(watchdog);
         release.resolve();
       }
       const one = await f.settled(a.projectId);
