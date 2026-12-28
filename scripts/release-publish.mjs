@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { updateBuild } from './update-build.mjs';
 import { readBuildInfo } from '../lib/build-info.mjs';
+import { initializeWorkRoot } from '../lib/server/work-profile.mjs';
 import { createStore } from '../lib/store.mjs';
 const execute = promisify(execFile),
   defaultRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -213,7 +214,16 @@ async function nativeChecks(root, output, step) {
   await step('desktop-package', 'npm', ['run', 'desktop:package']);
   const bundle = join(root, 'dist/Peyton.app');
   await step('codesign', '/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
-  const fixture = join(output, 'smoke-data');
+  await nativeFixture(output, bundle, step, false);
+  await nativeFixture(output, bundle, step, true);
+}
+async function nativeFixture(output, bundle, step, isolated) {
+  const folder = join(output, 'work-smoke');
+  if (isolated) {
+    await mkdir(folder, { mode: 0o700 });
+    initializeWorkRoot(await realpath(folder));
+  }
+  const fixture = isolated ? join(folder, 'data') : join(output, 'smoke-data');
   const store = createStore(fixture);
   try {
     const project = store.put('projects', {
@@ -243,11 +253,16 @@ async function nativeChecks(root, output, step) {
       s.close(() => accept(p));
     });
   });
-  await step('native-smoke', join(bundle, 'Contents/MacOS/Peyton'), ['--smoke-test'], {
-    PEYTON_SMOKE_DATA_DIR: fixture,
-    PEYTON_SMOKE_SUPPORT_DIR: join(output, 'smoke-support'),
-    PEYTON_SMOKE_PORT: String(port)
-  });
+  await step(
+    isolated ? 'native-work-smoke' : 'native-smoke',
+    join(bundle, 'Contents/MacOS/Peyton'),
+    isolated ? ['--smoke-test', '--smoke-work'] : ['--smoke-test'],
+    {
+      PEYTON_SMOKE_DATA_DIR: fixture,
+      PEYTON_SMOKE_SUPPORT_DIR: join(output, isolated ? 'work-smoke-support' : 'smoke-support'),
+      PEYTON_SMOKE_PORT: String(port)
+    }
+  );
 }
 export async function publishRelease(
   {

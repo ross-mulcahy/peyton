@@ -130,3 +130,24 @@ test('a concurrent chat reservation, key rotation, revoked access or changed set
   assert.throws(() => changed(), /settings/);
   await assert.rejects(prepareReviewer(app, request), /Choose Anthropic/);
 });
+
+test('objective reviews and decisions cannot fall back to another recipient', async t => {
+  const { app, store } = await fixture(t);
+  const goal = { ...ticket, objectiveId: 'project-objective:one', objectiveGrant: 'one' };
+  store.put('local_settings', {
+    id: goal.objectiveId,
+    workspace: project.workspace,
+    projectId: project.id,
+    grantId: 'one',
+    provider: 'anthropic'
+  });
+  saveReviewSettings(store, config);
+  assert.throws(() => decisionProvider(app, goal), /original reviewer/);
+  for (const provider of ['auto', 'codex']) {
+    saveReviewSettings(store, { ...config, provider });
+    await assert.rejects(
+      prepareReviewer(app, { project, ticket: goal, purpose: 'review', prompt: 'hello' }),
+      /original reviewer/
+    );
+  }
+});

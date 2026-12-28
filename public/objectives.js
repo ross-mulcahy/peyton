@@ -1,0 +1,84 @@
+import { html } from './html.js';
+import { providerDisplay, providerName } from './provider-display.js';
+import { reviewerFor } from './space-spending.js';
+
+const labels = {
+  queued: 'Waiting',
+  planning: 'Planning',
+  building: 'Building',
+  delivered: 'Verified',
+  held: 'On hold'
+};
+export function objectiveBoard(state, project) {
+  if (!project?.adoption) return '';
+  const reviewer = reviewerFor(state),
+    provider = reviewer?.provider;
+  const worker = providerDisplay(provider),
+    grant = state.data.projectAllowances?.[project.id];
+  const goals = (state.data.objectives ?? []).filter(row => row.projectId === project.id);
+  const pending = goals.filter(row => row.status !== 'delivered');
+  const canFund =
+    grant?.active &&
+    grant.includeGoals &&
+    grant.provider === provider &&
+    !grant.uncertain &&
+    grant.spentUsd < grant.maxUsd &&
+    Date.parse(grant.expiresAt) > Date.now() &&
+    reviewer?.deepseekMaxUsdPerTicket > 0;
+  const requires = [];
+  if (project.autonomy !== 'L3' || project.folderAccess?.mode !== 'read-write' || !project.testProfile?.enabled)
+    requires.push('In Edit project choose L3, read and write access and an enabled test profile.');
+  if (
+    !reviewer?.enabled ||
+    !worker.localFiles ||
+    (!worker.toolLoop && worker.metered) ||
+    !state.data.providerPolicies?.[project.workspace]?.includes(provider)
+  )
+    requires.push(
+      'In Spending controls select a permitted coding worker as the named reviewer. Choose a subscription or a direct coding API.'
+    );
+  else if (!state.data.connections?.[provider]?.available) requires.push('Connect the selected worker first.');
+  else if (worker.metered && !canFund)
+    requires.push('Confirm a positive review allowance and include project goals in Automatic ticket execution.');
+  const active = goals.filter(x => x.status === 'delivered').length;
+  return html`<details class="context-disclosure" id="project-goals" ${pending.length > 0 && 'open'}>
+   <summary>Project goals · ${pending.length} pending · ${active} verified</summary>
+   <p>Describe the result you want. Peyton plans the tickets, builds in separate copies, tests and reviews them in order. Follow-up goals build on verified work. You decide when to apply changes to the original.</p>
+   ${state.data.queueSettings?.paused && html`<p class="notice">The queue is paused. Your goals will wait.</p>`}
+   ${
+     goals.length > 0 &&
+     html`<ol class="row-list">${goals.map(
+       row => html`<li class="list-row"><div><strong>${labels[row.status] ?? row.status} · ${providerName(row.provider)}</strong><p class="prewrap">${row.brief}</p>
+   ${row.reason && html`<p class="notice">${row.reason}</p>`}
+   ${row.runId && html`<button class="text-button" type="button" data-action="run" data-id="${row.runId}">View plan</button>`}</div>
+   ${['held', 'queued'].includes(row.status) && html`<form data-objective="${project.id}"><input type="hidden" name="cancel" value="${row.id}"><button type="submit" class="button">Remove goal</button></form>`}</li>`
+     )}</ol>`
+   }
+   ${
+     requires.length
+       ? html`<ul>${requires.map(item => html`<li>${item}</li>`)}</ul>`
+       : html`<form data-objective="${project.id}" id="project-goal-form">
+     <input type="hidden" name="updatedAt" value="${project.updatedAt}"><input type="hidden" name="provider" value="${provider}"><input type="hidden" name="grantId" value="${worker.metered ? grant.grantId : ''}">
+     <div class="field"><label for="project-goal">What should Peyton deliver next?</label><textarea id="project-goal" name="brief" rows="3" maxlength="12000" required></textarea></div>
+     <p class="hint">${providerName(provider)} · ${worker.metered ? grant.model + ' · $' + grant.spentUsd + ' of $' + grant.maxUsd + ' used or reserved for project work including planning and review.' : 'Uses your existing subscription.'} Submitted goals start automatically when ready for up to seven days. The provider receives relevant project files and test results.</p>
+     <button class="button primary" type="submit">Queue goal and start automatically</button>
+   </form>`
+   }
+ </details>`;
+}
+
+export async function submitObjective(form, values, state, api) {
+  const projectId = form.dataset?.objective;
+  if (!projectId) return false;
+  const data = values.cancel
+    ? { cancel: values.cancel }
+    : {
+        brief: values.brief,
+        updatedAt: values.updatedAt,
+        provider: values.provider,
+        grantId: values.grantId || null,
+        approve: true
+      };
+  await api('/api/projects/' + projectId + '/objectives', { workspace: state.workspace, ...data });
+  return true;
+}

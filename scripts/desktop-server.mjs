@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { createApp } from '../server.mjs';
@@ -28,10 +28,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     return i < 0 ? undefined : args[i + 1];
   };
   try {
+    const isolated = args.includes('--isolated-work');
+    if (isolated) {
+      if (!process.getuid?.()) throw Error('Use a dedicated non-root Work account.');
+      process.umask(0o077);
+    }
     const app = await startDesktopServer({
+      ...(isolated ? { workRoot: dirname(value('--data-dir')) } : {}),
       dataDir: value('--data-dir'),
       port: Number(value('--port') ?? 4310),
-      environmentFile: value('--environment-file')
+      environmentFile: isolated ? undefined : value('--environment-file')
     });
     console.log('Peyton desktop service ready.');
     let stopping = false;

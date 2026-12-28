@@ -1,3 +1,4 @@
+import { objectiveBoard } from './objectives.js';
 import { delivery, consequence } from './delivery.js';
 import { html, raw } from './html.js';
 import { nextStep, todoList, isDecision } from './next-step.js';
@@ -55,6 +56,7 @@ export function createWorkspaceViews({
       `${t.title} ${t.requirements} ${projectOf(t)?.name}`.toLowerCase().includes(state.search.toLowerCase())
     );
     return html`${pageHeading(project?.name || `${state.workspace === 'work' ? 'Work' : 'Personal'} board`, '', html`<button class="button" data-action="scope">Scope with Peyton</button><button class="button primary" data-action="new-ticket">+ New ticket</button>`)}
+      ${objectiveBoard(state, project)}
       <div class="board-summary">${project && html`<button class="text-button" data-action="delivery" data-id="${project.id}">Delivery review</button><button type="button" class="text-button" data-action="source-view" data-id="${project.id}">Source control</button>`}<span>${tickets.filter(t => t.status !== 'done').length} open</span><button class="text-button" data-action="view" data-id="attention">${tickets.filter(t => t.status !== 'done' && nextStep(t, state.data).needsYou).length} need you</button><span>${tickets.filter(t => t.status === 'done').length} completed</span></div>
       ${project && html`<details class="context-disclosure"><summary>Project context & plan</summary><p class="prewrap">${project.brief || 'No project brief recorded.'}</p><p class="hint prewrap">${project.path || 'No project folder · text work only'}</p><div class="actions"><button class="button" data-action="view" data-id="inbox">Project Inbox</button><button class="text-button" data-action="edit-project" data-id="${project.id}">Edit project & permissions</button></div>${state.data.runs.filter(run => run.projectId === project.id && run.type === 'scope').at(-1)?.imported === true && raw(projectPlanMarkup(project))}</details>${autopilotBanner(project, state.data)}`}
       ${project && state.data.runs.filter(run => run.projectId === project.id && run.type === 'scope').at(-1)?.imported !== true && raw(projectPlanMarkup(project))}

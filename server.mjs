@@ -1,3 +1,4 @@
+import { createObjectives } from './lib/server/objectives.mjs';
 import { createGoalCare } from './lib/goal-care.mjs';
 import { recoveryReports } from './lib/guest-sites.mjs';
 import { createPreview } from './lib/preview.mjs';
@@ -163,6 +164,7 @@ export function createApp(
       if (!app.maintenance && !app.closing) app.outcomeTracking.sync();
       kickDecisionReviews();
       app.autopilot?.kick();
+      app.objectives?.kick();
     }
   });
 
@@ -194,6 +196,7 @@ export function createApp(
     });
   }
 
+  app.objectives = createObjectives(app);
   app.preview = createPreview(app);
   app.deployments = createGoalDeployments(app);
   const hostedHealth = createGoalHealth(app);
@@ -210,10 +213,12 @@ export function createApp(
       app.sourceControl.start();
     }
     app.autopilot.kick();
+    app.objectives.kick();
     kickDecisionReviews();
   });
   async function close() {
     app.closing = true;
+    await app.objectives.close();
     app.projectRecovery?.controller.abort();
     app.routines.close();
     await app.goalCare.close();

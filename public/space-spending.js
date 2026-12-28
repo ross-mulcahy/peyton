@@ -60,7 +60,7 @@ export function projectSpending(state) {
     .filter(Boolean);
   return html`<details class="context-disclosure"><summary>Automatic ticket execution · ${spaceName(state)}</summary>
   <p>Set a project limit once for newly queued phases. Only the matching provider and model can use it. It grants no file permissions. Explicit ticket limits still apply.</p>
-  <p class="hint">The ceiling includes earlier project-funded execution, even after renewal. Unknown costs hold further automatic spending. Reviews, chat, scoping and individually approved runs use separate limits. Changing the key, check or prices requires a new allowance.</p>
+  <p class="hint">The ceiling includes earlier project-funded execution, even after renewal. Unknown costs hold further automatic spending. By default this covers execution only. Chat, manually scoped plans and individually approved runs remain separate. Changing the key, check or prices requires a new allowance.</p>
   ${!choices.length && html`<p class="notice">Check an allowed direct API connection and confirm its prices first.</p>`}
   ${projects.map(project => {
     const grant = state.data.projectAllowances?.[project.id];
@@ -70,7 +70,7 @@ export function projectSpending(state) {
      ${
        grant?.active &&
        html`<form data-revoke-project="${project.id}"><input type="hidden" name="previous" value="${previous}">
-      <p>${providerName(grant.provider)} · ${grant.model} · expires ${new Date(grant.expiresAt).toLocaleString()}</p>
+      <p>${providerName(grant.provider)} · ${grant.model} · ${grant.includeGoals ? 'Execution and project goals' : 'Execution only'} · expires ${new Date(grant.expiresAt).toLocaleString()}</p>
       ${grant.uncertain && html`<p class="notice">An unresolved charge is holding automatic spending.</p>`}
       <button class="button" type="submit">Revoke future spending</button></form>`
      }
@@ -83,6 +83,7 @@ export function projectSpending(state) {
        <div class="field"><label for="fund-limit-${project.id}">Total ceiling · USD</label><input id="fund-limit-${project.id}" name="maxUsd" type="number" step="0.01" min="0.01" max="10000" required></div>
        <div class="field"><label for="fund-days-${project.id}">Days · up to price expiry</label><input id="fund-days-${project.id}" name="days" type="number" min="1" max="30" value="7" required></div>
       </div>
+      ${project.adoption && html`<div class="checkbox"><input type="checkbox" name="includeGoals" id="fund-goals-${project.id}"><label for="fund-goals-${project.id}">Include planning, execution and automatic reviews, guidance and decisions for goals I queue on this project board. Requires a direct coding API. Per-ticket review limits still apply.</label></div>`}
       <div class="checkbox"><input id="fund-ok-${project.id}" name="approve" type="checkbox" required><label for="fund-ok-${project.id}">Allow automatic spending for newly queued phases of ${project.name} within this estimate</label></div>
       <button class="button primary" type="submit">Save project allowance</button>
      </form>`
@@ -99,6 +100,7 @@ export async function submitProjectSpending(form, values, state, api) {
     ? { revoke: true }
     : {
         ...JSON.parse(values.connection),
+        includeGoals: values.includeGoals === 'on',
         approve: values.approve === 'on',
         days: Number(values.days),
         maxUsd: Number(values.maxUsd),
