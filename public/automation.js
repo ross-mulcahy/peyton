@@ -352,7 +352,15 @@ export function createAutomationUI({
     if (await submitObjective(form, values, state, api)) {
       form.reset();
       await refresh();
-      notify(values.cancel ? 'Goal removed.' : 'Goal queued. Peyton will start when ready.');
+      notify(
+        form.dataset.site
+          ? 'Private app updated.'
+          : values.retry
+            ? 'Retrying deployment.'
+            : values.cancel
+              ? 'Goal removed.'
+              : 'Goal queued. Peyton will start when ready.'
+      );
       return true;
     }
     if (await submitProjectSpending(form, values, state, api)) {

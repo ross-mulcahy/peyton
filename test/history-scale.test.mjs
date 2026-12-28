@@ -75,6 +75,14 @@ test('board state stays fast with a large history and is reused while nothing ch
   const ticketId = first.tickets[0].id;
   assert.equal(first.spending[ticketId].spentUsd, 0.1);
   assert.equal(first.spending[ticketId].inputTokens, 1000);
+  const oldest = first.runs[0];
+  assert.equal(oldest.deferredEvents, 50);
+  assert.deepEqual(oldest.events, []);
+  assert.equal(first.runs.at(-100).events.length, 50);
+  const activity = await fetch(base + '/api/runs/' + oldest.id + '/activity');
+  assert.equal(activity.status, 200);
+  assert.deepEqual((await activity.json()).events, app.store.get('runs', oldest.id).events);
+  assert.equal((await fetch(base + '/api/runs/' + randomUUID() + '/activity')).status, 404);
 
   const reads = { runs: 0 },
     all = app.store.all;

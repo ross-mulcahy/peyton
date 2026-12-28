@@ -264,3 +264,23 @@ test('schemas available',()=>{
   await assert.rejects(api.publish(), /changed/);
   await assert.rejects(lstat(path('web/help.mjs')), { code: 'ENOENT' });
 });
+
+test('only the authoring private ticket may generate and correct its own browser journey', async t => {
+  const file = 'peyton.browser.json',
+    journey = '{"steps":[]}';
+  const { start, run, path } = await fixture(t, { 'math.mjs': fixed, 'math.test.mjs': suite });
+  run.context.ticket = { objectiveJourney: 'generate' };
+  await assert.rejects(write(await start(), file, journey));
+  run.context.project.privateApp = true;
+  delete run.context.ticket.objectiveJourney;
+  await assert.rejects(write(await start(), file, journey));
+  run.context.ticket.objectiveJourney = 'generate';
+  const api = await start();
+  await write(api, file, journey);
+  assert.equal((await check(api)).passed, true);
+  await api.publish();
+  assert.equal(await readFile(path(file), 'utf8'), journey);
+  await assert.rejects(write(await start(), file, '{}'));
+  run.context.ticket.workCopy = { generatedJourney: true };
+  await write(await start(), file, '{"steps":[{}]}');
+});

@@ -109,11 +109,30 @@ export function createRunRecord({ waitingFor, providerName, date }) {
     </details>`;
   }
 
+  function activityText(events) {
+    return events
+      .map(event => `[${date(event.at)}] ${event.type}: ${event.usage ? JSON.stringify(event.usage) : event.text}`)
+      .join('\n\n');
+  }
   function activity(run) {
-    const lines = run.events.map(
-      event => `[${date(event.at)}] ${event.type}: ${event.usage ? JSON.stringify(event.usage) : event.text}`
-    );
-    return html`<details><summary>Activity & usage (${run.events.length})</summary><pre>${lines.join('\n\n')}</pre></details>`;
+    if (run.deferredEvents)
+      return html`<details data-run-activity="${run.id}"><summary>Activity & usage (${run.deferredEvents})</summary><pre role="status">Loading activity…</pre></details>`;
+    return html`<details><summary>Activity & usage (${run.events.length})</summary><pre>${activityText(run.events)}</pre></details>`;
+  }
+  async function loadActivity(panel, api) {
+    const id = panel.dataset?.runActivity;
+    if (!id || !panel.open || panel.dataset.loading) return;
+    const pre = panel.querySelector('pre');
+    panel.dataset.loading = 'true';
+    try {
+      const { events } = await api('/api/runs/' + encodeURIComponent(id) + '/activity', undefined, 'GET');
+      pre.textContent = activityText(events);
+      delete panel.dataset.runActivity;
+    } catch {
+      pre.textContent = 'Activity unavailable. Close and reopen to retry.';
+    } finally {
+      delete panel.dataset.loading;
+    }
   }
 
   function modelLine(run) {
@@ -153,7 +172,7 @@ export function createRunRecord({ waitingFor, providerName, date }) {
       ${run.toolEfficiency && html`<details><summary>Tool output measurements</summary><p>${run.toolEfficiency.completed} completed tools · ${run.toolEfficiency.outputBytes} measured output bytes · ${run.toolEfficiency.largeOutputs} outputs over 32 KB. Output bodies are not retained for these measurements.</p></details>`}
       ${result && resultSummary(result)}
       ${run.routing && routing(run)}
-      ${run.events.length > 0 && activity(run)}
+      ${(run.events.length > 0 || !!run.deferredEvents) && activity(run)}
       ${run.planHold && html`<p class="notice">${run.planHold}</p>`}
       ${run.type === 'scope' && result && html`<p class="hint">${result.tickets.length} draft tickets · ${run.imported ? 'Imported' : 'Awaiting your review'}</p>`}
       ${modelLine(run)}
@@ -172,5 +191,5 @@ export function createRunRecord({ waitingFor, providerName, date }) {
     else if (inside && focused.tagName === 'SUMMARY') container.querySelector('summary')?.focus();
   }
 
-  return { runMarkup, updateRunView };
+  return { runMarkup, updateRunView, loadActivity };
 }

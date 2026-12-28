@@ -42,3 +42,39 @@ test('run records escape worker-supplied text', () => {
   assert.match(markup, /Activity & usage \(1\)/);
   assert.doesNotMatch(markup, /<h3>Questions<\/h3>/);
 });
+
+test('NF-01: historical activity loads on expansion, retries after errors and renders as text', async () => {
+  const { loadActivity, runMarkup } = createRunRecord({
+    waitingFor: new Map(),
+    providerName: () => 'Codex',
+    date: () => 'Dec 9'
+  });
+  const markup = runMarkup({
+    id: 'r1',
+    type: 'execute',
+    provider: 'codex',
+    status: 'succeeded',
+    events: [],
+    deferredEvents: 1
+  });
+  assert.match(String(markup), /data-run-activity="r1"/);
+  const pre = { textContent: '' },
+    panel = { open: false, dataset: { runActivity: 'r1' }, querySelector: () => pre };
+  let calls = 0;
+  const api = async (path, body, method) => {
+    calls++;
+    assert.equal(path, '/api/runs/r1/activity');
+    assert.equal(method, 'GET');
+    if (calls === 1) throw Error('offline');
+    return { events: [{ type: 'agent_message', text: '<b>text</b>' }] };
+  };
+  await loadActivity(panel, api);
+  assert.equal(calls, 0);
+  panel.open = true;
+  await loadActivity(panel, api);
+  assert.match(pre.textContent, /retry/);
+  await Promise.all([loadActivity(panel, api), loadActivity(panel, api)]);
+  await loadActivity(panel, api);
+  assert.equal(calls, 2);
+  assert.equal(pre.textContent, '[Dec 9] agent_message: <b>text</b>');
+});

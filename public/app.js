@@ -1,5 +1,6 @@
 import { automaticScope } from './space-spending.js';
 import { bindAdoption } from './adoption.js';
+import { bindPrivateApp } from './private-app.js';
 import { fileAccessFields, syncRunAccess, syncModelOverride } from './worker-access.js';
 import { providerName, providerDisplay } from './provider-display.js';
 import { html, raw } from './html.js';
@@ -112,7 +113,8 @@ const screenshotUI = createScreenshotUI({
   ticketDialog,
   reviewDialog: workflowUI.reviewDialog
 });
-const { runMarkup, updateRunView } = createRunRecord({ waitingFor, providerName, date });
+const { runMarkup, updateRunView, loadActivity } = createRunRecord({ waitingFor, providerName, date });
+document.addEventListener('toggle', event => loadActivity(event.target, api), true);
 const draftReviewUI = createDraftReviewUI({ state, $, api, escape, providerName });
 const planningUI = createPlanningUI({
   state,
@@ -398,6 +400,7 @@ function projectDialog(projectId = '') {
     project ? 'Project context' : 'Give your project a home',
     projectEditor({
       project,
+      state,
       workspace: state.workspace,
       active: state.data.active,
       planningUI,
@@ -408,8 +411,8 @@ function projectDialog(projectId = '') {
     'PROJECTS'
   );
   authoritySummary($('#project-form'));
-  if (!project)
-    bindAdoption($('#project-form'), {
+  if (!project) {
+    const setup = {
       api,
       workspace: state.workspace,
       async created(saved) {
@@ -417,9 +420,16 @@ function projectDialog(projectId = '') {
         state.view = 'board';
         await refresh();
         modal.close();
-        notify('Project adopted with separate ticket copies.');
+        notify(
+          saved.privateApp
+            ? 'Private build queued. Follow its progress in Project goals.'
+            : 'Project adopted with separate ticket copies.'
+        );
       }
-    });
+    };
+    bindAdoption($('#project-form'), setup);
+    bindPrivateApp($('#project-form'), setup);
+  }
   state.dialog.expectedUpdatedAt = project?.updatedAt ?? project?.createdAt;
 }
 function ticketDialog(ticketId = '') {
@@ -1084,6 +1094,7 @@ async function poll() {
       state.data.reviewSettingsByWorkspace,
       state.data.projectAllowances,
       state.data.objectives,
+      state.data.projectSites,
       state.data.runs.map(r => [r.id, r.status, r.events.length, r.events.at(-1)?.at])
     ]);
     if (signature !== state.lastRunSignature) {

@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createStore, id, now } from '../lib/store.mjs';
+import { createProjectSites } from '../lib/server/project-sites.mjs';
+import { createObjectives, checkObjectiveWorker } from '../lib/server/objectives.mjs';
+import { initializeSite, openSite } from '../lib/hosted-app.mjs';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
+
+async function fixture(t) {
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-private-site-');
+  const store = createStore(dir);
+  cleanup.defer(() => store.close());
+  const workspace = 'personal',
+    projectId = id(),
+    path = join(dir, 'source');
+  const project = store.put('projects', { id: projectId, workspace, path, adoption: true, isolation: 'ticket' });
+  const app = { store, dataDir: dir, notifyUpdate: () => {}, hasActive: () => true };
+  app.objectives = createObjectives(app);
+  cleanup.defer(() => app.objectives.close());
+  let broken,
+    offline = false;
+  const start = () => {
+    const hosts = createProjectSites(app, {
+      inspect: async release => {
+        if (offline) throw Error('Chrome unavailable');
+        return release.hash === broken ? 'javascript' : null;
+      }
+    });
+    cleanup.defer(() => hosts.close());
+    return hosts;
+  };
+  const folder = join(dir, 'project-sites', projectId);
+  await mkdir(join(dir, 'project-sites'), { mode: 0o700 });
+  initializeSite(folder, 'https://' + projectId + '.invalid');
+  const site = openSite(folder);
+  cleanup.defer(() => site.close());
+  const key = 'project-site:' + projectId;
+  const get = () => store.get('local_settings', key);
+  store.put('local_settings', { id: key, projectId, workspace, path, stopped: false, updatedAt: now() });
+  const publish = async label => {
+    const latest = { id: 'project-objective:' + id(), runId: id(), journey: 'abc', tree: id() };
+    const files = new Map([
+      ['/index.html', { body: Buffer.from('<main>' + label + '</main>'), contentType: 'text/html' }]
+    ]);
+    const release = await site.publish(files, site.pointer(), latest, async () => {});
+    assert.equal(typeof release, 'string');
+    return { ...latest, release };
+  };
+  const ticket = store.newTicket(project, { title: 'Build a private app' });
+  const track = latest => {
+    const row = store.put('local_settings', {
+      ...latest,
+      workspace,
+      projectId,
+      status: 'delivered',
+      autoRepair: true,
+      signature: 'initial',
+      ticketIds: [ticket.id],
+      provider: 'codex',
+      grantId: null,
+      brief: 'Show overdue backups',
+      expiresAt: new Date(Date.now() + 3600000).toISOString()
+    });
+    store.put('tickets', {
+      ...ticket,
+      objectiveId: latest.id,
+      status: 'review',
+      verified: { revision: ticket.revision, tree: latest.tree },
+      workCopy: { status: 'active' }
+    });
+    return row;
+  };
+  const hosts = start();
+  const command = (action = 'check', patch = {}) =>
+    hosts.control(projectId, { action, workspace, updatedAt: get().updatedAt, ...patch });
+  return {
+    app,
+    project,
+    folder,
+    start,
+    hosts,
+    site,
+    store,
+    get,
+    publish,
+    track,
+    command,
+    breakRelease: value => {
+      broken = value;
+    },
+    offline: value => {
+      offline = value;
+    }
+  };
+}
+
+test('private deployment restores the healthy predecessor, retains data and queues just one bounded repair', async t => {
+  const f = await fixture(t);
+  const { site, command, get, store } = f;
+  const first = await f.publish('ok');
+  await assert.rejects(command('check', { workspace: 'work' }), { status: 409 });
+  await assert.rejects(command('stop', { updatedAt: 'stale' }), { status: 409 });
+  assert.equal((await command()).status, 'healthy');
+  const { code } = await site.admin('session', {});
+  const headers = { origin: site.origin, 'Content-Type': 'application/json' };
+  const unlock = await site
+    .current()
+    .handle(new Request(site.origin + '/api/unlock', { method: 'POST', headers, body: JSON.stringify({ code }) }));
+  const cookie = unlock.headers.get('set-cookie').split(';')[0];
+  const record = 'records/notes/sample';
+  const put = await site.current().handle(
+    new Request(site.origin + '/api/' + record, {
+      method: 'PUT',
+      headers: { ...headers, cookie },
+      body: JSON.stringify({ revision: 0, data: { status: 'retained' } })
+    })
+  );
+  assert.equal(put.status, 200);
+  const latest = await f.publish('unhealthy');
+  const source = f.track(latest);
+  f.breakRelease(latest.release);
+  f.offline(true);
+  assert.equal((await command()).status, 'unavailable');
+  f.offline(false);
+  assert.equal((await command()).status, 'suspect');
+  assert.equal(get().active, latest.release);
+  assert.equal(store.get('local_settings', latest.id).status, 'delivered');
+  assert.equal((await command()).status, 'rolled_back');
+  assert.equal(get().active, first.release);
+  const prior = store.get('local_settings', latest.id);
+  assert.equal(prior.status, 'withdrawn');
+  const repair = store.get('local_settings', prior.repairId);
+  assert.equal(repair.repairOf, source.id);
+  assert.equal(repair.autoRepair, undefined);
+  assert.equal(repair.expiresAt, source.expiresAt);
+  assert.equal(repair.status, 'queued');
+  assert.equal(repair.repairTree, source.tree);
+  assert.equal(repair.failedRelease, source.release);
+  assert.doesNotMatch(JSON.stringify(repair), /retained/);
+  assert.equal((await command()).status, 'healthy');
+  assert.equal(store.all('local_settings').length, 3);
+  await command('stop');
+  await assert.rejects(command('check'), { status: 409 });
+  await f.hosts.monitor();
+  assert.equal(get().stopped, true);
+  assert.equal((await command('start')).status, 'healthy');
+  await f.hosts.close();
+  const restarted = f.start();
+  await restarted.monitor();
+  assert.equal(get().active, first.release);
+  assert.equal((await site.admin(record)).data.status, 'retained');
+  assert.equal(store.all('local_settings').length, 3);
+});
+
+test('private sites never replace missing storage and a failed reconnect is throttled', async t => {
+  const f = await fixture(t);
+  await rename(f.folder, f.folder + '-missing');
+  await f.hosts.monitor();
+  const row = f.get();
+  assert.equal(row.status, 'unavailable');
+  await f.hosts.monitor();
+  assert.deepEqual(f.get(), row);
+  await rename(f.folder + '-missing', f.folder);
+});
+
+test('repair needs prior permission, a current verified ticket and an unchanged deployment', async t => {
+  const f = await fixture(t);
+  const latest = { id: 'project-objective:' + id(), tree: 'verified', release: 'failed', runId: id(), journey: 'abc' };
+  const source = f.track(latest);
+  const site = { ...f.get(), objectiveId: source.id, release: latest.release };
+  for (const patch of [
+    { autoRepair: false },
+    { repairOf: id() },
+    { expiresAt: 'invalid' },
+    { expiresAt: new Date(0).toISOString() },
+    { runId: id() }
+  ]) {
+    f.store.put('local_settings', { ...source, ...patch });
+    f.app.objectives.incident(site, latest, 'javascript');
+    assert.equal(f.store.all('local_settings').length, 2);
+  }
+  f.store.put('local_settings', source);
+  f.app.objectives.incident(site, latest, 'probe');
+  f.app.objectives.incident(site, { ...latest, tree: 'changed' }, 'javascript');
+  assert.equal(f.store.all('local_settings').length, 2);
+  f.app.objectives.incident(site, latest, 'javascript');
+  const repairId = f.store.get('local_settings', source.id).repairId;
+  const ticket = { id: id(), objectiveId: repairId, objectiveGrant: null };
+  f.store.put('local_settings', {
+    ...f.store.get('local_settings', repairId),
+    ticketIds: [ticket.id],
+    status: 'building'
+  });
+  for (const change of [{ stopped: true }, { release: 'other' }]) {
+    f.store.put('local_settings', { ...site, ...change });
+    assert.throws(() => checkObjectiveWorker(f.app, f.project, ticket, 'codex', null), /spending agreement changed/);
+  }
+});
+
+test('scope and build prompts delegate private browser checks to the host without claiming results', async () => {
+  const { buildPrompt } = await import('../lib/workers.mjs');
+  const { goalTestProfile } = await import('../lib/verification.mjs');
+  const project = { name: 'Synthetic', testProfile: goalTestProfile('node') };
+  const plan = { type: 'scope', brief: 'Build the app', project, history: [] };
+  assert.match(buildPrompt({ ...plan, deploymentGoal: true }), /Do not assign running Chrome/);
+  const build = {
+    ...plan,
+    type: 'execute',
+    phase: { name: 'Build' },
+    allowEdits: true,
+    ticket: { title: 'Build calculator', requirements: 'Calculate', acceptance: 'Correct value' }
+  };
+  const prompt = buildPrompt({ ...build, ticket: { ...build.ticket, objectiveJourney: 'generate' } });
+  assert.match(prompt, /leave browser verification to Peyton/);
+  assert.match(prompt, /"browser":true/);
+  assert.match(buildPrompt(build), /"browser":false/);
+  assert.doesNotMatch(buildPrompt(plan), /PRIVATE APP/);
+});
