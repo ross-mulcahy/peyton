@@ -1,3 +1,4 @@
+import { submitObjective } from './objectives.js';
 import { projectSpending, reviewerFor, reviewerForm, submitProjectSpending } from './space-spending.js';
 import { providerName, providerDisplay } from './provider-display.js';
 import { todoList } from './next-step.js';
@@ -348,6 +349,12 @@ export function createAutomationUI({
     return true;
   }
   async function handleSubmit(form, values, dialog) {
+    if (await submitObjective(form, values, state, api)) {
+      form.reset();
+      await refresh();
+      notify(values.cancel ? 'Goal removed.' : 'Goal queued. Peyton will start when ready.');
+      return true;
+    }
     if (await submitProjectSpending(form, values, state, api)) {
       await refresh();
       notify('Project spending updated.');

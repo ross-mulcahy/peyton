@@ -37,6 +37,12 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     var ready = false
     var smoke = CommandLine.arguments.contains("--smoke-test")
     var smokeDeadline: Timer?
+    var isolated = false
+    var credential: String?
+    var workRoot: URL {
+        if smoke { return URL(fileURLWithPath: settings.dataDirectory).deletingLastPathComponent() }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".peyton-work-instance")
+    }
     let session = URLSession(configuration: .ephemeral)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -49,14 +55,19 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
             try FileManager.default.createDirectory(at: supportURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let configURL = supportURL.appendingPathComponent("desktop.json")
             let defaultsURL = resources.appendingPathComponent("desktop-defaults.json")
-            settings = try JSONDecoder().decode(Settings.self, from: Data(contentsOf: FileManager.default.fileExists(atPath: configURL.path) ? configURL : defaultsURL))
+            isolated = smoke ? CommandLine.arguments.contains("--smoke-work") : UserDefaults.standard.bool(forKey: "PeytonIsolatedWork")
             if smoke {
                 guard let path = environment["PEYTON_SMOKE_DATA_DIR"], let port = Int(environment["PEYTON_SMOKE_PORT"] ?? "") else { throw error("Smoke tests require an isolated data directory and port.") }
                 settings = Settings(dataDirectory: path, environmentFile: nil, port: port)
+            } else if isolated {
+                settings = Settings(dataDirectory: workRoot.appendingPathComponent("data").path, environmentFile: nil, port: 4311)
+            } else {
+                settings = try JSONDecoder().decode(Settings.self, from: Data(contentsOf: FileManager.default.fileExists(atPath: configURL.path) ? configURL : defaultsURL))
             }
             guard settings.dataDirectory.hasPrefix("/"), (1...65535).contains(settings.port ?? 4310) else { throw error("Choose an absolute existing workspace folder and valid port in desktop.json.") }
             settings.dataDirectory = canonical(settings.dataDirectory)
             guard FileManager.default.fileExists(atPath: URL(fileURLWithPath: settings.dataDirectory).appendingPathComponent("peyton.sqlite").path) else {
+                if isolated { throw error("The existing Work database is missing. Restore your Work folder or choose the regular workspace in File. No new database was created.") }
                 throw error("The existing workspace database could not be found at \(settings.dataDirectory). Peyton has not created an empty replacement. Use File → Choose Existing Workspace to locate your data folder.")
             }
             buildWindow()
@@ -64,6 +75,7 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
             UNUserNotificationCenter.current().delegate = self
             if !smoke { showWindow(nil) }
             if smoke { smokeDeadline = Timer.scheduledTimer(withTimeInterval: 35, repeats: false) { _ in self.finishSmoke(false, "Timed out loading the desktop interface.") } }
+            if isolated { startService(resources); return }
             fetchStatus { status in
                 if let status = status { self.connect(status) }
                 else { self.startService(resources) }
@@ -77,10 +89,10 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     func error(_ message: String) -> NSError { NSError(domain: "Peyton", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
     func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 850), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Peyton · v\(release.version) · Build \(release.build)"
+        window.title = (isolated ? "Peyton · Isolated Work · v" : "Peyton · v") + "\(release.version) · Build \(release.build)"
         window.minSize = NSSize(width: 720, height: 560); window.center(); window.delegate = self
         window.isReleasedWhenClosed = false; window.setFrameAutosaveName("PeytonMainWindow")
-        let config = WKWebViewConfiguration(); config.websiteDataStore = smoke ? .nonPersistent() : .default()
+        let config = WKWebViewConfiguration(); config.websiteDataStore = (smoke || isolated) ? .nonPersistent() : .default()
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self; webView.uiDelegate = self
         window.contentView = webView
@@ -94,9 +106,10 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
         appMenu.addItem(withTitle: "Quit Peyton", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let fileItem = NSMenuItem(); menu.addItem(fileItem); let file = NSMenu(title: "File"); fileItem.submenu = file
         file.addItem(withTitle: "Show Peyton", action: #selector(showWindow(_:)), keyEquivalent: "0")
-        file.addItem(withTitle: "Back Up Now", action: #selector(backUp), keyEquivalent: "b")
-        file.addItem(withTitle: "Show Workspace Folder", action: #selector(showWorkspace), keyEquivalent: "")
-        file.addItem(withTitle: "Choose Existing Workspace…", action: #selector(chooseWorkspace), keyEquivalent: "")
+        if !isolated { file.addItem(withTitle: "Back Up Now", action: #selector(backUp), keyEquivalent: "b") }
+        file.addItem(withTitle: isolated ? "Use Regular Workspace Next Launch…" : "Set Up Isolated Work…", action: #selector(selectMode), keyEquivalent: "")
+        file.addItem(withTitle: isolated ? "Show Work Projects" : "Show Workspace Folder", action: #selector(showWorkspace), keyEquivalent: "")
+        if !isolated { file.addItem(withTitle: "Choose Existing Workspace…", action: #selector(chooseWorkspace), keyEquivalent: "") }
         file.addItem(withTitle: "Show Service Log", action: #selector(showLog), keyEquivalent: "")
         let editItem = NSMenuItem(); menu.addItem(editItem); let edit = NSMenu(title: "Edit"); editItem.submenu = edit
         for (title, action, key) in [("Undo", Selector(("undo:")), "z"), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")] { edit.addItem(withTitle: title, action: action, keyEquivalent: key) }
@@ -109,13 +122,42 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     @objc func showWindow(_ sender: Any?) { window?.makeKeyAndOrderFront(nil); NSApplication.shared.activate(ignoringOtherApps: true) }
     @objc func reload() { if ready { webView.reloadFromOrigin() } }
     @objc func about() { alert("Peyton", "v\(release?.version ?? "") · Build \(release?.build ?? 0)\nYour workspace is stored outside this app.\n\(settings?.dataDirectory ?? "")") }
-    @objc func showWorkspace() { if let settings = settings { NSWorkspace.shared.open(URL(fileURLWithPath: settings.dataDirectory)) } }
+    @objc func showWorkspace() { if let settings = settings { NSWorkspace.shared.open(isolated ? workRoot.appendingPathComponent("projects") : URL(fileURLWithPath: settings.dataDirectory)) } }
     @objc func showLog() { if let supportURL = supportURL { NSWorkspace.shared.activateFileViewerSelecting([supportURL.appendingPathComponent("service.log")]) } }
     func alert(_ title: String, _ detail: String) { let a = NSAlert(); a.messageText = title; a.informativeText = detail; a.addButton(withTitle: "OK"); a.runModal() }
     func failure(_ text: String) {
         if smoke { finishSmoke(false, text); return }
         if NSApplication.shared.mainMenu == nil { buildMenus() }
         alert("Peyton could not open", text + "\nYour workspace history has not been replaced.")
+    }
+    @objc func selectMode() {
+        guard !smoke, let resources = Bundle.main.resourceURL else { return }
+        let dialog = NSAlert()
+        dialog.messageText = isolated ? "Return to the regular workspace?" : "Use Isolated Work on this account?"
+        dialog.informativeText = isolated ? "Your Work files stay separate. Peyton will use the regular workspace on the next launch." : "Use a dedicated Mac account with no access to Personal files. Peyton will open a separate Work database on the next launch. It allows Anthropic only. Existing records and credentials stay in their current workspace."
+        dialog.addButton(withTitle: isolated ? "Use Regular Next Launch" : "Use Isolated Work")
+        dialog.addButton(withTitle: "Cancel")
+        guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        if !isolated {
+            let exists = FileManager.default.fileExists(atPath: workRoot.path)
+            if !exists {
+                guard !UserDefaults.standard.bool(forKey: "PeytonWorkInitialized") else {
+                    alert("Missing Work folder", "Restore the previous Work folder before using this mode again."); return
+                }
+                let setup = Process()
+                setup.executableURL = resources.appendingPathComponent("node/bin/node")
+                setup.arguments = [resources.appendingPathComponent("app/scripts/work-instance.mjs").path, "--init"]
+                setup.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/usr/bin:/bin"]
+                do { try setup.run(); setup.waitUntilExit() } catch { failure(error.localizedDescription); return }
+                guard setup.terminationStatus == 0 else { alert("Work setup stopped", "Could not initialize a private folder in this account."); return }
+            }
+            guard FileManager.default.fileExists(atPath: workRoot.appendingPathComponent("data/peyton.sqlite").path) else {
+                alert("Missing Work database", "Restore your Work folder. No replacement database was created."); return
+            }
+            UserDefaults.standard.set(true, forKey: "PeytonWorkInitialized")
+        }
+        UserDefaults.standard.set(!isolated, forKey: "PeytonIsolatedWork")
+        alert("Workspace selected", isolated ? "Reopen Peyton when work has finished." : "Reopen Peyton when work has finished. Place Work projects in \(workRoot.appendingPathComponent("projects").path).")
     }
     @objc func chooseWorkspace() {
         guard child == nil else { alert("Service is running", "Quit Peyton before switching workspaces. This prevents interrupting work or mixing histories."); return }
@@ -134,17 +176,22 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     func fetchJSON(_ path: String, completion: @escaping ([String: Any]?) -> Void) {
         let url = URL(string: "http://127.0.0.1:\(settings.port ?? 4310)\(path)")!
         var request = URLRequest(url: url); request.timeoutInterval = 2
+        if isolated {
+            guard child?.isRunning == true, let credential else { completion(nil); return }
+            request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
+        }
         session.dataTask(with: request) { data, response, _ in
             let json = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
             DispatchQueue.main.async { completion(json) }
         }.resume()
     }
     func fetchStatus(_ completion: @escaping (ServiceStatus?) -> Void) {
-        fetchJSON("/api/desktop/status") { json in
+        fetchJSON(isolated ? "/api/work/status" : "/api/desktop/status") { json in
             completion(json.flatMap { try? JSONDecoder().decode(ServiceStatus.self, from: JSONSerialization.data(withJSONObject: $0)) })
         }
     }
     func connect(_ status: ServiceStatus) {
+        if isolated && Int(child?.processIdentifier ?? -1) != status.pid { failure("The Work process changed. Reopen Peyton."); return }
         guard status.app == "peyton", status.dataDirectory == settings.dataDirectory else { failure("Another workspace is using this port. Close its local service first; Peyton will not open a different history."); return }
         guard status.buildInfo.version == release.version, status.buildInfo.build == release.build else { failure("An older or different Peyton service is running. Finish its active work, stop that service, then reopen this app. No running work was stopped."); return }
         if ready { return }; ready = true
@@ -161,14 +208,37 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
             logHandle = try FileHandle(forWritingTo: log); logHandle?.seekToEndOfFile()
             let process = Process(); process.executableURL = resources.appendingPathComponent("node/bin/node")
             var args = [resources.appendingPathComponent("app/scripts/desktop-server.mjs").path, "--data-dir", settings.dataDirectory, "--port", String(settings.port ?? 4310)]
+            if isolated { args += ["--isolated-work"] }
             if let file = settings.environmentFile { args += ["--environment-file", file] }
             process.arguments = args; process.currentDirectoryURL = URL(fileURLWithPath: settings.dataDirectory)
             var env = ProcessInfo.processInfo.environment
             let home = FileManager.default.homeDirectoryForCurrentUser.path
             env["PATH"] = [resources.appendingPathComponent("node/bin").path, "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", "/Applications/Codex.app/Contents/Resources", "/usr/bin", "/bin", "/usr/sbin", "/sbin", env["PATH"] ?? ""].joined(separator: ":")
-            process.environment = env; process.standardOutput = logHandle; process.standardError = logHandle
+            let receipt = Pipe()
+            if isolated {
+                process.environment = ["HOME": home, "PATH": resources.appendingPathComponent("node/bin").path + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "TMPDIR": NSTemporaryDirectory()]
+                process.standardOutput = receipt
+            } else {
+                process.environment = env; process.standardOutput = logHandle
+            }
+            process.standardError = logHandle
             process.terminationHandler = { process in DispatchQueue.main.async { if !self.quitting { self.ready = false; self.failure("The local service stopped (code \(process.terminationStatus)). See File → Show Service Log. Reopen Peyton to retry.") } } }
-            try process.run(); child = process; pollStartup(40)
+            try process.run(); child = process
+            if !isolated { pollStartup(40); return }
+            // Only contact a child which confirmed binding through our private pipe.
+            let file = workRoot.appendingPathComponent("access-token")
+            DispatchQueue.global().async {
+                let ready = receipt.fileHandleForReading.availableData
+                let token = try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    guard process.isRunning, !self.quitting else { return }
+                    guard ready == Data("Peyton desktop service ready.\n".utf8), let token, token.count == 43 else {
+                        self.failure("The private Work service could not be verified."); return
+                    }
+                    self.credential = token
+                    self.pollStartup(40)
+                }
+            }
         } catch { failure(error.localizedDescription) }
     }
     func pollStartup(_ remaining: Int) {
@@ -227,6 +297,15 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
         else { alert("Service is still stopping", "Peyton is preserving current work. Wait a moment, then try Quit again."); quitting = false; sender.reply(toApplicationShouldTerminate: false) }
     }
     func applicationWillTerminate(_ notification: Notification) { statusTimer?.invalidate(); try? logHandle?.close() }
+    func webView(_ view: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard isolated else { completionHandler(.performDefaultHandling, nil); return }
+        guard child?.isRunning == true, let credential, challenge.previousFailureCount == 0,
+            space.host == "127.0.0.1", space.port == settings.port, space.protocol == "http",
+            !space.isProxy(), space.authenticationMethod == NSURLAuthenticationMethodHTTPBasic
+        else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+        completionHandler(.useCredential, URLCredential(user: "work", password: credential, persistence: .forSession))
+    }
     func local(_ url: URL) -> Bool { url.scheme == "http" && url.host == "127.0.0.1" && url.port == (settings.port ?? 4310) }
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }

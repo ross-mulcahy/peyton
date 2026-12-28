@@ -21,7 +21,7 @@ const completed = {
   questions: []
 };
 const answer = value => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(value) }], usage });
-async function fixture(t, onScope = () => {}) {
+async function fixture(t, onScope = () => {}, requestRepair = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-funded-')));
   initializeWorkRoot(root);
   const path = join(root, 'projects', 'rackbook');
@@ -64,6 +64,24 @@ test('overdue after seven days',()=>{assert.equal(overdue(7),false);assert.equal
               })
             );
           }
+          if (req.run.type === 'review' && requestRepair && calls.filter(c => c.type === 'review').length === 1)
+            return Response.json(
+              answer({
+                verdict: 'changes_requested',
+                summary: 'Reject non-finite days.',
+                criteria: [{ id: 'AC1', status: 'not_met', evidence: 'Infinity is not a valid age.' }],
+                findings: [
+                  {
+                    severity: 'major',
+                    file: 'recovery.mjs',
+                    line: 1,
+                    breaks: 'AC1',
+                    issue: 'Infinity produces a warning.',
+                    fix: 'Require a finite number.'
+                  }
+                ]
+              })
+            );
           if (req.run.type === 'review')
             return Response.json(
               answer({ verdict: 'approve', summary: 'Confirmed the seven-day boundary.', criteria, findings: [] })
@@ -75,7 +93,14 @@ test('overdue after seven days',()=>{assert.equal(overdue(7),false);assert.equal
               stop_reason: 'tool_use',
               usage,
               content: [
-                tool('edit', 'replace_text', { path: 'recovery.mjs', old_text: 'false', new_text: 'days > 7' }),
+                tool(
+                  'edit',
+                  'replace_text',
+                  calls.filter(c => c.type === 'scope').length > 1 ||
+                    (requestRepair && calls.some(c => c.type === 'review'))
+                    ? { path: 'recovery.mjs', old_text: 'days > 7', new_text: 'Number.isFinite(days) && days > 7' }
+                    : { path: 'recovery.mjs', old_text: 'false', new_text: 'days > 7' }
+                ),
                 tool('test', 'run_tests', { runtime: 'node' })
               ]
             });
@@ -172,6 +197,10 @@ test('isolated adopted project executes, tests and reviews in a ticket copy unde
   assert.equal(build.billing.executionGrant, grant.grantId);
   assert.equal(build.billing.accountedUsd, 0.006);
   assert.equal(runs.find(r => r.type === 'review')?.review.verdict, 'approve');
+  const review = JSON.stringify(f.calls.find(c => c.type === 'review').body);
+  assert.match(review, /diff · recovery\.mjs/);
+  assert.ok(review.includes('-' + f.original.trim()));
+  assert.ok(review.includes('+' + f.original.trim().replace('false', 'days > 7')));
   assert.deepEqual(
     f.calls.map(c => c.type),
     ['execute', 'execute', 'review']
@@ -322,4 +351,92 @@ test('a later connection check cannot inherit a standing allowance', async t => 
   const job = await f.queue(await f.ticket());
   assert.notEqual(job.status, 'completed');
   assert.equal(f.calls.length, 0);
+});
+
+async function configureGoals(f) {
+  const testProfile = {
+    version: 1,
+    commands: [{ name: 'Tests', kind: 'test', argv: ['node', '--test'], timeoutSeconds: 60 }]
+  };
+  const project = await f.post(
+    '/api/projects/' + f.project.id,
+    { name: 'Rackbook', path: f.path, autonomy: 'L3', isolation: 'ticket', folderAccess: 'read-write', testProfile },
+    200,
+    'PATCH'
+  );
+  const saved = await f.fund({ ...f.grant, maxUsd: 3, includeGoals: true });
+  const request = {
+    brief: 'Warn on overdue backups',
+    workspace,
+    provider,
+    grantId: saved.grantId,
+    approve: true,
+    updatedAt: project.updatedAt
+  };
+  const send = (changes = {}, status = 200) =>
+    f.post('/api/projects/' + project.id + '/objectives', { ...request, ...changes }, status);
+  return { saved, send };
+}
+
+test('a follow-up goal waits, inherits verified work and shares the planning, execution and review ceiling', async t => {
+  const f = await fixture(t);
+  const { send } = await configureGoals(f);
+  const a = await send();
+  await send({}, 409);
+  const b = await send({ brief: 'Exclude non-finite ages' });
+  const get = obj => f.app.store.get('local_settings', obj.id);
+  await waitFor(() => ['delivered', 'held'].includes(get(b).status) || get(a).status === 'held');
+  assert.equal(get(a).status, 'delivered', get(a).reason);
+  assert.equal(get(b).status, 'delivered', get(b).reason);
+  const state = await f.state();
+  const tickets = state.tickets;
+  assert.equal(tickets.length, 2);
+  assert.deepEqual(tickets[1].dependencies, [tickets[0].id]);
+  assert.ok(tickets.every(t => t.verified));
+  assert.equal(
+    await readFile(join(tickets[1].workCopy.path, 'recovery.mjs'), 'utf8'),
+    f.original.replace('false', 'Number.isFinite(days) && days > 7')
+  );
+  assert.equal(await readFile(join(f.path, 'recovery.mjs'), 'utf8'), f.original);
+  assert.equal(state.projectAllowances[f.project.id].spentUsd, 0.024);
+  assert.equal(state.objectives.length, 2);
+  assert.deepEqual(
+    f.calls.map(c => c.type),
+    ['scope', 'execute', 'execute', 'review', 'scope', 'execute', 'execute', 'review']
+  );
+});
+test('goals require specific authority, cancellation and revocation stop dispatch', async t => {
+  const f = await fixture(t);
+  const { send, saved } = await configureGoals(f);
+  await f.post('/api/queue/settings', { paused: true });
+  await send({ workspace: 'personal' }, 403);
+  await send({ approve: false }, 409);
+  await send({ grantId: 'wrong' }, 409);
+  const a = await send();
+  await send({ cancel: a.id });
+  const b = await send({ brief: 'Retain records' });
+  await f.fund({ workspace, revoke: true, previous: saved.grantId });
+  await f.post('/api/queue/settings', { paused: false });
+  await waitFor(() => f.app.store.get('local_settings', b.id).status === 'held');
+  assert.equal(f.app.store.get('local_settings', a.id).status, 'cancelled');
+  assert.equal(f.calls.length, 0);
+});
+
+test('repair after independent review includes existing checks in the fresh paid estimate', async t => {
+  const f = await fixture(t, undefined, true);
+  const { send } = await configureGoals(f);
+  const row = await send();
+  const job = await waitFor(() => f.app.store.all('queue').find(j => !['queued', 'running'].includes(j.status)));
+  assert.equal(job.status, 'completed', job.reason);
+  const ticket = f.app.store.get('tickets', job.ticketId);
+  assert.equal(ticket.objectiveId, row.id);
+  assert.ok(ticket.verified);
+  assert.equal(
+    await readFile(join(ticket.workCopy.path, 'recovery.mjs'), 'utf8'),
+    f.original.replace('false', 'Number.isFinite(days) && days > 7')
+  );
+  assert.deepEqual(
+    f.calls.map(c => c.type),
+    ['scope', 'execute', 'execute', 'review', 'execute', 'execute', 'review']
+  );
 });

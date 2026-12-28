@@ -1083,6 +1083,7 @@ async function poll() {
       state.data.connections.context7,
       state.data.reviewSettingsByWorkspace,
       state.data.projectAllowances,
+      state.data.objectives,
       state.data.runs.map(r => [r.id, r.status, r.events.length, r.events.at(-1)?.at])
     ]);
     if (signature !== state.lastRunSignature) {

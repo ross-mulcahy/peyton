@@ -338,6 +338,8 @@ test('restore disarms pending guidance, missions, active working copies and deci
   const { store, backups, ticket, project, run } = await fixture(t);
   const key = 'autopilot:' + project.id;
   const funding = 'execution-allowance:' + project.id;
+  const objective = 'project-objective:' + id();
+  store.put('local_settings', { id: objective, status: 'queued', projectId: project.id });
   store.put('local_settings', { id: funding, active: true, projectId: project.id, grantId: id() });
   store.put('local_settings', { id: key, status: 'running' });
   store.put('runs', { ...run, goal: { maxMinutes: 10 } });
@@ -362,6 +364,7 @@ test('restore disarms pending guidance, missions, active working copies and deci
   assert.equal(store.get('runs', run.id).goal, undefined);
   assert.throws(() => store.get('local_settings', key), /not found/);
   assert.throws(() => store.get('local_settings', funding), /not found/);
+  assert.throws(() => store.get('local_settings', objective), /not found/);
   assert.equal(
     store.get('local_settings', 'archived-restore:' + recoveryBackup.id + ':' + key).original.status,
     'running'
