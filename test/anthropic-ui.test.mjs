@@ -149,6 +149,8 @@ test('Anthropic prices, reviewer, paid scoping and decision review use the right
   }));
   state.data.connections.anthropic = { model: 'claude-example', available: true };
   state.data.reviewSettings = { provider: 'anthropic', enabled: true, deepseekMaxUsdPerTicket: 0.5 };
+  assert.match(String(automation.spendingView()), /Choose an allowed provider/);
+  state.data.providerPolicies.personal.push('anthropic');
   const spending = String(automation.spendingView());
   assert.match(spending, /Enter Anthropic prices manually/);
   assert.match(spending, /id="price-model-0"[^>]*value="claude-example"/);

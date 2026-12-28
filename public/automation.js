@@ -1,3 +1,4 @@
+import { projectSpending, reviewerFor, reviewerForm, submitProjectSpending } from './space-spending.js';
 import { providerName, providerDisplay } from './provider-display.js';
 import { todoList } from './next-step.js';
 import { html, raw } from './html.js';
@@ -139,15 +140,6 @@ export function createAutomationUI({
     );
   }
 
-  function reviewMarkup() {
-    const review = state.data.reviewSettings ?? {
-      enabled: true,
-      provider: 'auto',
-      deepseekMaxUsdPerTicket: 0.25,
-      chatMaxUsdPerProjectDay: 0.25
-    };
-    return `<form id="review-settings-form" action="/api/review/settings" method="post"><h2>Independent code review</h2><p>After a worker changes project files and Peyton's checks pass, a separate reviewer reads the change against the acceptance criteria before the phase counts. Requested changes go back to the worker up to two times.</p><div class="checkbox"><input id="review-enabled" name="enabled" type="checkbox" ${review.enabled ? 'checked' : ''}><label for="review-enabled">Review changed work before it counts</label></div><div class="field"><label for="review-provider">Preferred provider for review, guidance and Ask Peyton</label><select id="review-provider" name="provider"><option value="auto" ${review.provider === 'auto' ? 'selected' : ''}>DeepSeek when connected and within allowance, otherwise read-only Codex</option><option value="deepseek" ${review.provider === 'deepseek' ? 'selected' : ''}>DeepSeek</option><option value="openrouter" ${review.provider === 'openrouter' ? 'selected' : ''}>OpenRouter</option>${html`<option value="anthropic" ${review.provider === 'anthropic' ? 'selected' : ''}>Anthropic · Claude API</option>`}<option value="codex" ${review.provider === 'codex' ? 'selected' : ''}>Read-only Codex only · no API cost</option></select></div><div class="field"><label for="review-allowance">Automatic paid review allowance per ticket · USD</label><input id="review-allowance" name="deepseekMaxUsdPerTicket" type="number" min="0" max="5" step="0.01" value="${escape(review.deepseekMaxUsdPerTicket)}" aria-describedby="review-allowance-help"><p id="review-allowance-help" class="hint">Reviews and ticket guidance share this allowance and run without a separate approval, using confirmed prices above. If the preferred API is unavailable or costs exceed the allowance, Peyton can use read-only Codex when permitted. Set $0 to disable paid reviews and guidance.</p></div><div class="field"><label for="chat-allowance">Ask Peyton allowance per project per day · USD</label><input id="chat-allowance" name="chatMaxUsdPerProjectDay" type="number" min="0" max="5" step="0.01" value="${escape(review.chatMaxUsdPerProjectDay ?? 0.25)}" aria-describedby="chat-allowance-help"><p id="chat-allowance-help" class="hint">Questions you ask Peyton are answered by the reviewer provider above within this amount over any 24 hours, without a separate approval. Set $0 to disable paid answers.</p></div><button class="button" type="submit" ${state.data.active ? 'disabled' : ''}>Save review settings</button></form>`;
-  }
   function spendingView() {
     const rates = state.data.billingRates ?? [],
       connected = Object.entries(state.data.connections ?? {}).filter(
@@ -166,18 +158,19 @@ export function createAutomationUI({
       ];
     const prices = `${budgetCopy}${pricing.status !== 'confirmed' ? `<p class="notice" role="status">${escape(pricing.model || 'Selected model')}: ${pricing.status === 'missing' ? 'no confirmed price is saved' : 'the saved price needs confirmation'}. Confirm the current input and output prices below, then return to the ticket. Saving prices does not start or approve a paid call.</p>` : ''}<p>Paid API budgets start at $0. Set a ticket budget from the ticket, then approve each paid phase. Reviews, ticket guidance and Ask Peyton use separate allowances below.</p><p><a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener noreferrer">Check DeepSeek prices</a> or <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener noreferrer">check Anthropic prices</a>. Use the highest applicable input cache-miss and output rates to avoid relying on discounts. Prices must match the exact model ID configured in Connections or selected for the run. Confirm current prices before saving.</p><section class="panel"><h2>Model prices</h2><p>Enter Anthropic prices manually and confirm them every 30 days. The price refresh covers only DeepSeek and OpenRouter.</p><p>Peyton fetches OpenRouter prices from its public model list and DeepSeek prices from its published pricing page, before each paid quote and at most once a day. A rise of more than 25% waits for you. Codex uses your ChatGPT subscription and has no per-token price.</p><button class="button" type="button" data-action="refresh-prices" ${state.data.active ? 'disabled' : ''}>Fetch current prices now</button></section><form id="billing-rates-form" action="/api/billing/rates" method="post"><h2>Paid model prices · USD per million tokens</h2>${rows.map((rate, index) => `<fieldset class="assignment-fieldset" data-rate-row><legend>Model price ${index + 1}</legend><div class="field"><label for="price-model-${index}">Model ID</label><input id="price-model-${index}" name="model-${index}" value="${escape(rate.model)}" placeholder="Exact API model ID" maxlength="100"></div><div class="form-grid"><div class="field"><label for="price-input-${index}">Input cache-miss price</label><input id="price-input-${index}" name="input-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.inputUsd)}"></div><div class="field"><label for="price-output-${index}">Output price</label><input id="price-output-${index}" name="output-${index}" type="number" min="0.000001" max="10000" step="0.000001" value="${escape(rate.outputUsd)}"></div></div>${rate.previous ? `<p class="notice" role="status">The published price rose from ${usd(rate.previous.inputUsd)} / ${usd(rate.previous.outputUsd)} to ${usd(rate.inputUsd)} / ${usd(rate.outputUsd)} per million input / output tokens. Paid work on this model is paused until you save these prices.</p>` : ''}${rate.confirmedAt ? `<p class="hint">${rate.source && rate.source !== 'owner' && !rate.previous ? `Fetched from ${escape(rate.source === 'openrouter' ? 'OpenRouter’s model list' : 'DeepSeek’s pricing page')} ${escape(new Date(rate.fetchedAt ?? rate.confirmedAt).toLocaleString())} · refreshed automatically before paid work` : `Confirmed ${escape(new Date(rate.confirmedAt).toLocaleString())} · expires after 30 days`}. Clear the model ID to remove this price.</p>` : ''}<div class="field"><label for="price-cache-${index}">Cached input price · optional</label><input id="price-cache-${index}" name="cache-${index}" type="number" min="0" max="10000" step="0.000001" value="${escape(rate.cacheInputUsd ?? '')}"><p class="hint">Leave blank to keep a conservative input-price estimate. Reservations always use the full input price.</p></div></fieldset>`).join('')}<div class="checkbox"><input id="confirm-prices" type="checkbox" required><label for="confirm-prices">I checked these prices against the provider’s current pricing.</label></div><button class="button primary" type="submit" ${state.data.active ? 'disabled' : ''}>Save confirmed prices</button></form>`;
     const usage = state.data.aiUsage?.[state.workspace];
-    const review = state.data.reviewSettings;
+    const review = reviewerFor(state);
     const tickets = here(state.data.tickets);
     const funded = t => t.budgetUsd > 0 || state.data.spending?.[t.id]?.spentUsd > 0;
     const budget = t =>
       html`<article class="list-row"><button class="text-button" data-action="ticket" data-id="${t.id}">${t.title}</button><span>${usd(state.data.spending?.[t.id]?.spentUsd)} recorded / reserved of ${usd(t.budgetUsd)}</span></article>`;
     const unused = tickets.filter(t => !funded(t));
-    return html`${pageHeading('Spending controls', 'Usage and ticket budgets are for this Space. Prices and review settings apply to both Spaces.')}
+    return html`${pageHeading('Spending controls', 'Usage and ticket budgets are for this Space. Review settings apply to this Space. Prices apply to this installation.')}
  <section class="panel"><h2>${usd(usage?.total?.apiUsd)} estimated / reserved · all time</h2>
  ${(models.length ? models : [pricing]).map(p => html`<p>${p.model || 'Selected model'} · ${p.status === 'confirmed' ? 'Price confirmed' : 'Price ' + p.status + ' · check before paid work'}</p>`)}
  <p>Automatic review and guidance · ${usd(review?.deepseekMaxUsdPerTicket ?? 0.25)} per ticket · Ask Peyton · ${usd(review?.chatMaxUsdPerProjectDay ?? 0.25)} per project per day</p></section>
  <details class="context-disclosure"><summary>Prices & paid approvals · ${pricing.status}</summary>${raw(prices)}</details>
- <details class="context-disclosure"><summary>Review & Ask Peyton allowances</summary>${raw(reviewMarkup())}</details>
+ <details class="context-disclosure"><summary>Review & Ask Peyton allowances</summary>${reviewerForm(state)}</details>
+ ${projectSpending(state)}
  <details class="context-disclosure"><summary>AI usage by project & phase</summary>${raw(usageMarkup(usage, state.data.projects, escape))}</details>
  <details class="context-disclosure"><summary>Model comparisons & benchmarks</summary>${raw(learningMarkup(state.data.learning?.[state.workspace]))}${raw(benchmarkMarkup(state.data.benchmarks?.[state.workspace], escape))}</details>
  <h2>Ticket budgets</h2>${tickets.filter(funded).map(budget)}
@@ -355,6 +348,11 @@ export function createAutomationUI({
     return true;
   }
   async function handleSubmit(form, values, dialog) {
+    if (await submitProjectSpending(form, values, state, api)) {
+      await refresh();
+      notify('Project spending updated.');
+      return true;
+    }
     if (form.id === 'execute-form') {
       await api('/api/queue', {
         ticketId: dialog.key,
@@ -383,6 +381,8 @@ export function createAutomationUI({
       ticketDialog(dialog.key);
     } else if (form.id === 'review-settings-form') {
       await api('/api/review/settings', {
+        workspace: state.workspace,
+        allowPaidDecisions: values.allowPaidDecisions === 'on',
         enabled: values.enabled === 'on',
         provider: values.provider,
         deepseekMaxUsdPerTicket: Number(values.deepseekMaxUsdPerTicket),
@@ -441,7 +441,7 @@ export function createAutomationUI({
         'paid-run',
         dialog.key,
         `Review paid ${providerName(values.provider)} call`,
-        `<form id="paid-run-form">${approvalBody(quote)}</form>`
+        `<form id="paid-run-form">${input.startAfterScope ? html`<p class="notice">After planning, Peyton will automatically create up to 12 tickets, edit private copies, run tests and request independent review. This estimate covers planning only. Execution and review use your separate saved limits.</p>` : ''}${approvalBody(quote)}</form>`
       );
     } else return false;
     return true;

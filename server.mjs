@@ -28,9 +28,10 @@ import { createGuidance } from './lib/server/guidance.mjs';
 import { createChat } from './lib/server/chat.mjs';
 import { createApi } from './lib/server/api.mjs';
 import { createHttpServer } from './lib/server/http.mjs';
+import { activateWorkProfile, workData, workMarker } from './lib/server/work-profile.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
-if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
+let loadedEnv = false;
 
 // Wires the app together. Each piece lives in lib/server/:
 //   services.mjs        shared services and helpers, plus the mutable app state
@@ -41,6 +42,7 @@ if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 export function createApp(
   {
     dataDir = join(root, 'data'),
+    workRoot,
     workers = { codex: runCodex, deepseek: runDeepSeek, openrouter: runOpenRouter, anthropic: runAnthropic },
     checkCodex = codexStatus,
     getModels = listCodexModels,
@@ -58,6 +60,7 @@ export function createApp(
   } = /**
    * @type {{
    *   dataDir?: string,
+   *   workRoot?: string,
    *   workers?: Record<string, (...args: any[]) => Promise<any>>,
    *   checkCodex?: () => Promise<{ available: boolean, message?: string }>,
    *   getModels?: () => Promise<any>,
@@ -75,13 +78,36 @@ export function createApp(
    * }}
    */ ({})
 ) {
+  if (workRoot !== undefined) dataDir = workData(workRoot);
+  else {
+    if (existsSync(join(dataDir, workMarker))) throw Error('Start this workspace with scripts/work-instance.mjs.');
+    if (!loadedEnv && existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
+    loadedEnv = true;
+  }
   const buildInfo = readBuildInfo(root);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lockPath = acquireServerLock(dataDir);
-  let store;
+  let store, workProfile;
   try {
     store = createStore(dataDir);
+    if (workRoot !== undefined) {
+      workProfile = activateWorkProfile(workRoot, store);
+      const anthropic = workers.anthropic;
+      workers = {
+        anthropic: request => {
+          if (request.run?.allowEdits) workProfile.checkFolder(request.directory);
+          return anthropic(request);
+        }
+      };
+      checkCodex = async () => ({ available: false, message: 'Disabled in this Work instance.' });
+      getModels = async () => [];
+      connectionOptions = { ...connectionOptions, env: {} };
+      verificationOptions = { commandImpl: workProfile.commandImpl };
+      priceOptions = { fetchImpl: null };
+      cloudOptions = { driveRoot: join(dataDir, 'disabled') };
+    }
   } catch (error) {
+    store?.close();
     unlinkSync(lockPath);
     throw error;
   }
@@ -115,7 +141,15 @@ export function createApp(
   Object.assign(app, { recoveryGrants, goalRoot });
   app.ownerFileOptions = { ...ownerFileOptions, protectedFolders: [root, dataDir] };
   const { active, backups, hasActive, notifyUpdate } = app;
-  Object.assign(app, { sourceControl: createSourceControl(app) });
+  if (workProfile) {
+    Object.assign(app, { workProfile });
+    const projectPath = app.projectPath;
+    app.projectPath = async input => {
+      const path = await projectPath(input);
+      workProfile.checkFolder(path);
+      return path;
+    };
+  } else Object.assign(app, { sourceControl: createSourceControl(app) });
   Object.assign(app, createRunner(app));
   Object.assign(app, createGuidance(app));
   Object.assign(app, createChat(app));
@@ -167,13 +201,15 @@ export function createApp(
   app.routines = createRoutines(app);
   const server = (app.server = createHttpServer(app, createApi(app)));
   server.once('listening', () => {
-    app.deployments.start();
-    hostedHealth.start();
-    app.goalCare.start();
+    if (!workProfile) {
+      app.deployments.start();
+      hostedHealth.start();
+      app.goalCare.start();
+      app.routines.schedule();
+      app.cloud.start();
+      app.sourceControl.start();
+    }
     app.autopilot.kick();
-    app.routines.schedule();
-    app.cloud.start();
-    app.sourceControl.start();
     kickDecisionReviews();
   });
   async function close() {
@@ -193,7 +229,7 @@ export function createApp(
     const deadline = Date.now() + 5000;
     while ((active.size || app.startingRun) && Date.now() < deadline)
       await new Promise(resolve => setTimeout(resolve, 50));
-    await app.sourceControl.close();
+    await app.sourceControl?.close();
     await app.cloud.close();
     if (!active.size && !app.startingRun) store.close();
     backups.close();

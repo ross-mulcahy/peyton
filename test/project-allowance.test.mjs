@@ -1,0 +1,325 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createApp } from '../server.mjs';
+import { initializeWorkRoot } from '../lib/server/work-profile.mjs';
+import { runAnthropic } from '../lib/anthropic.mjs';
+import { automaticScope, projectSpending, reviewerForm } from '../public/space-spending.js';
+
+const model = 'claude-workshop-1',
+  provider = 'anthropic',
+  workspace = 'work';
+const usage = { input_tokens: 1000, cache_read_input_tokens: 0, output_tokens: 100 };
+const criteria = [{ id: 'AC1', status: 'met', evidence: 'Boundary condition passed.' }];
+const completed = {
+  outcome: 'completed',
+  summary: 'Implemented the backup warning.',
+  deliverables: ['Backup warning'],
+  questions: []
+};
+const answer = value => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(value) }], usage });
+async function fixture(t, onScope = () => {}) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-funded-')));
+  initializeWorkRoot(root);
+  const path = join(root, 'projects', 'rackbook');
+  await mkdir(path);
+  const original = 'export const overdue = days => false;\n';
+  await writeFile(join(path, 'recovery.mjs'), original);
+  await writeFile(join(path, '.env'), 'EXAMPLE=synthetic-local-only');
+  await writeFile(
+    join(path, 'recovery.test.mjs'),
+    `import test from 'node:test';
+import assert from 'node:assert/strict';
+import {overdue} from './recovery.mjs';
+test('overdue after seven days',()=>{assert.equal(overdue(7),false);assert.equal(overdue(8),true)});
+`
+  );
+  const calls = [];
+  const app = createApp({
+    workRoot: root,
+    connectionOptions: { fetchImpl: async () => Response.json({ type: 'model', id: model }) },
+    workers: {
+      anthropic: req =>
+        runAnthropic(req, async (url, options) => {
+          const body = JSON.parse(options.body);
+          calls.push({ type: req.run.type, body });
+          if (req.run.type === 'scope') {
+            await onScope();
+            return Response.json(
+              answer({
+                summary: 'Backups',
+                tickets: [
+                  {
+                    title: 'Age warning',
+                    requirements: 'Implement the backup age warning.',
+                    acceptance: 'Warn when older than seven days.',
+                    phases: ['Build'],
+                    provider: 'codex',
+                    budgetUsd: 200
+                  }
+                ]
+              })
+            );
+          }
+          if (req.run.type === 'review')
+            return Response.json(
+              answer({ verdict: 'approve', summary: 'Confirmed the seven-day boundary.', criteria, findings: [] })
+            );
+          if (!body.tools) return Response.json(answer(completed));
+          const tool = (id, name, input) => ({ type: 'tool_use', id, name, input });
+          if (body.messages.length === 1)
+            return Response.json({
+              stop_reason: 'tool_use',
+              usage,
+              content: [
+                tool('edit', 'replace_text', { path: 'recovery.mjs', old_text: 'false', new_text: 'days > 7' }),
+                tool('test', 'run_tests', { runtime: 'node' })
+              ]
+            });
+          return Response.json(
+            answer({
+              ...completed,
+              evidence: {
+                criteria,
+                commandsRun: [{ command: 'node --test', exitCode: 0 }],
+                filesChanged: ['recovery.mjs']
+              }
+            })
+          );
+        })
+    }
+  });
+  t.after(async () => {
+    await app.close();
+    await rm(root, { force: true, recursive: true });
+  });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const authorization = 'Bearer ' + (await readFile(join(root, 'access-token'), 'utf8')).trim();
+  const state = async () => (await fetch(base + '/api/state', { headers: { authorization } })).json();
+  const token = (await state()).csrf;
+  async function post(url, input, status = 200, method = 'POST') {
+    const res = await fetch(base + url, {
+      method,
+      headers: { authorization, 'X-Peyton-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    });
+    const result = await res.json();
+    assert.equal(res.status, status, url + ' ' + JSON.stringify(result).slice(0, 200));
+    return result;
+  }
+  const profile = await post('/api/adoption/inspect', { workspace, path });
+  const project = await post('/api/adoption', { workspace, path, fingerprint: profile.fingerprint });
+  await post('/api/connections/anthropic', { model, enabled: true, apiKey: 'synthetic-work-only-key' });
+  const check = await post('/api/connections/anthropic/check', {});
+  assert.equal(check.lastCheck.ok, true);
+  await post('/api/billing/rates', { rates: [{ model, inputUsd: 2, outputUsd: 10 }] });
+  await post('/api/review/settings', {
+    workspace,
+    provider,
+    enabled: true,
+    allowPaidDecisions: true,
+    deepseekMaxUsdPerTicket: 1,
+    chatMaxUsdPerProjectDay: 0
+  });
+  const grant = {
+    workspace,
+    provider,
+    model,
+    path,
+    isolation: 'ticket',
+    checkedAt: check.lastCheck.at,
+    rateAt: (await state()).billingRates[0].confirmedAt,
+    approve: true,
+    maxUsd: 1.3,
+    days: 2
+  };
+  const fund = (body, status = 200) => post('/api/projects/' + project.id + '/allowance', body, status);
+  const ticket = () =>
+    post('/api/tickets', {
+      projectId: project.id,
+      title: 'Warn on overdue backups',
+      requirements: 'Implement the backup age warning.',
+      acceptance: 'Warn when older than seven days.',
+      provider,
+      phases: ['Build']
+    });
+  const queue = async ticket => {
+    const job = await post('/api/queue', { ticketId: ticket.id, provider, accessMode: 'read-write', mode: 'continue' });
+    for (let i = 0; i < 600; i++) {
+      const saved = app.store.get('queue', job.id);
+      if (!['queued', 'running'].includes(saved.status)) return saved;
+      await delay(20);
+    }
+    throw Error('Expected queue to settle');
+  };
+  return { state, app, post, project, grant, queue, ticket, fund, path, original, calls };
+}
+
+test('isolated adopted project executes, tests and reviews in a ticket copy under one grant, then stops at the limit', async t => {
+  const f = await fixture(t);
+  const grant = await f.fund(f.grant);
+  const ticket = await f.ticket();
+  const queued = await f.queue(ticket);
+  assert.equal(queued.status, 'completed', queued.reason);
+  const state = await f.state();
+  const runs = state.runs.filter(r => r.ticketId === ticket.id);
+  const build = runs.find(r => r.type === 'execute');
+  assert.equal(build.billing.approval, 'project-execution');
+  assert.equal(build.billing.executionGrant, grant.grantId);
+  assert.equal(build.billing.accountedUsd, 0.006);
+  assert.equal(runs.find(r => r.type === 'review')?.review.verdict, 'approve');
+  assert.deepEqual(
+    f.calls.map(c => c.type),
+    ['execute', 'execute', 'review']
+  );
+  assert.ok(!JSON.stringify(f.calls).includes('synthetic-local-only'));
+  const work = state.tickets.find(t => t.id === ticket.id).workCopy;
+  await assert.rejects(readFile(join(work.path, '.env')), { code: 'ENOENT' });
+  assert.equal(await readFile(join(work.path, 'recovery.mjs'), 'utf8'), f.original.replace('false', 'days > 7'));
+  assert.equal(await readFile(join(f.path, 'recovery.mjs'), 'utf8'), f.original);
+  assert.equal(state.projectAllowances[f.project.id].spentUsd, 0.006);
+  assert.match(String(projectSpending({ workspace, data: state })), /Revoke future spending/);
+  assert.match(String(reviewerForm({ workspace, data: state })), /Work/);
+  const next = await f.queue(await f.ticket());
+  assert.equal(next.status, 'awaiting_approval', next.reason);
+  assert.equal(f.calls.length, 3);
+});
+
+test('queued funding cannot be forged, transferred, renewed by stale UI or used after revocation', async t => {
+  const f = await fixture(t);
+  await f.fund({ ...f.grant, workspace: 'personal' }, 403);
+  await f.fund({ ...f.grant, model: 'claude-other' }, 409);
+  await f.fund({ ...f.grant, path: '/different' }, 409);
+  await f.fund({ ...f.grant, approve: false }, 400);
+  const saved = await f.fund(f.grant);
+  await f.fund(f.grant, 409);
+  const ticket = await f.ticket();
+  const input = { ticketId: ticket.id, provider, accessMode: 'read-write', type: 'execute' };
+  const quote = await f.post('/api/runs/quote', input);
+  await f.post(
+    '/api/runs',
+    {
+      ...input,
+      approvePaid: true,
+      executionGrant: saved.grantId,
+      projectApproval: saved.grantId,
+      approvedMaxUsd: 2,
+      quoteKey: quote.quoteKey
+    },
+    409
+  );
+  await f.post('/api/queue/settings', { paused: true });
+  const job = await f.post('/api/queue', { ...input, mode: 'continue' });
+  await f.fund({ workspace, revoke: true, previous: saved.grantId });
+  await f.post('/api/queue/settings', { paused: false });
+  for (let i = 0; i < 100 && f.app.store.get('queue', job.id).status === 'queued'; i++) await delay(20);
+  assert.equal(f.app.store.get('queue', job.id).status, 'awaiting_approval');
+  assert.equal(f.calls.length, 0);
+});
+
+async function scopeInput(f) {
+  const testProfile = {
+    version: 1,
+    commands: [{ name: 'Tests', kind: 'test', argv: ['node', '--test'], timeoutSeconds: 60 }]
+  };
+  const project = await f.post(
+    '/api/projects/' + f.project.id,
+    { name: 'Rackbook', path: f.path, autonomy: 'L3', isolation: 'ticket', folderAccess: 'read-write', testProfile },
+    200,
+    'PATCH'
+  );
+  const saved = await f.fund(f.grant);
+  const input = {
+    type: 'scope',
+    projectId: project.id,
+    brief: 'Show me overdue backups.',
+    provider,
+    model,
+    paidLimitUsd: 1
+  };
+  assert.match(String(automaticScope({ workspace, data: await f.state() }, project)), /name="startAfterScope"/);
+  const plan = { ...input, startAfterScope: saved.grantId };
+  const quote = await f.post('/api/runs/quote', plan);
+  const plain = await f.post('/api/runs/quote', input);
+  assert.notEqual(plain.quoteKey, quote.quoteKey);
+  const request = { ...plan, approvePaid: true, approvedMaxUsd: quote.reservationUsd, quoteKey: quote.quoteKey };
+  await f.post('/api/runs', { ...request, quoteKey: plain.quoteKey }, 409);
+  return request;
+}
+async function waitFor(get) {
+  for (let i = 0; i < 600; i++) {
+    const result = get();
+    if (result) return result;
+    await delay(25);
+  }
+  throw Error('Timed out waiting for the adopted plan');
+}
+
+test('approved adopted goal starts L3 without a second import and ignores model-supplied authority', async t => {
+  const f = await fixture(t);
+  const run = await f.post('/api/runs', await scopeInput(f));
+  const job = await waitFor(() => f.app.store.all('queue').find(j => !['queued', 'running'].includes(j.status)));
+  assert.equal(job.status, 'completed', job.reason);
+  assert.deepEqual(f.app.store.get('runs', run.id).importedTicketIds, [job.ticketId]);
+  const ticket = f.app.store.get('tickets', job.ticketId);
+  assert.equal(ticket.provider, provider);
+  assert.equal(ticket.budgetUsd, 0);
+  assert.ok(ticket.verified);
+  assert.equal(await readFile(join(f.path, 'recovery.mjs'), 'utf8'), f.original);
+  assert.deepEqual(
+    f.calls.map(c => c.type),
+    ['scope', 'execute', 'execute', 'review']
+  );
+});
+test('revocation while planning leaves drafts without creating or starting work', async t => {
+  let request;
+  const f = await fixture(t, () => f.fund({ workspace, previous: request.startAfterScope, revoke: true }));
+  request = await scopeInput(f);
+  const run = await f.post('/api/runs', request);
+  const held = await waitFor(() => f.app.store.get('runs', run.id).planHold);
+  assert.match(held, /allowance/);
+  assert.equal(f.app.store.all('tickets').length, 0);
+  assert.equal(f.app.store.all('queue').length, 0);
+  assert.deepEqual(
+    f.calls.map(c => c.type),
+    ['scope']
+  );
+});
+test('an explicit zero ticket budget takes precedence over project execution funding', async t => {
+  const f = await fixture(t);
+  await f.fund(f.grant);
+  const ticket = await f.ticket();
+  await f.post('/api/tickets/' + ticket.id + '/budget', { budgetUsd: 0 });
+  assert.equal((await f.queue(ticket)).status, 'awaiting_approval');
+  assert.equal(f.calls.length, 0);
+});
+
+test('renewal counts deleted execution charges and freezes unresolved costs', async t => {
+  const f = await fixture(t);
+  const saved = await f.fund(f.grant);
+  const ticket = await f.ticket();
+  assert.equal((await f.queue(ticket)).status, 'completed');
+  const run = f.app.store.all('runs').find(r => r.type === 'execute');
+  f.app.store.put('runs', { ...run, deletedAt: new Date().toISOString() });
+  const renewed = await f.fund({ ...f.grant, previous: saved.grantId });
+  assert.equal((await f.state()).projectAllowances[f.project.id].spentUsd, run.billing.accountedUsd);
+  assert.equal((await f.queue(await f.ticket())).status, 'awaiting_approval');
+  f.app.store.put('runs', { ...run, billing: { ...run.billing, uncertain: true } });
+  await f.fund({ ...f.grant, maxUsd: 10, previous: renewed.grantId }, 409);
+  assert.equal(f.calls.length, 3);
+});
+
+test('a later connection check cannot inherit a standing allowance', async t => {
+  const f = await fixture(t);
+  await f.fund(f.grant);
+  await delay(5);
+  const check = await f.post('/api/connections/anthropic/check', {});
+  assert.notEqual(check.lastCheck.at, f.grant.checkedAt);
+  const job = await f.queue(await f.ticket());
+  assert.notEqual(job.status, 'completed');
+  assert.equal(f.calls.length, 0);
+});

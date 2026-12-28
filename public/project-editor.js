@@ -1,14 +1,17 @@
 import { html, raw } from './html.js';
+import { adoptionPanel, adoptionReport } from './adoption.js';
 
 export function projectEditor({ project, workspace, active, planningUI, workCopyUI, signingUI, autonomyField }) {
   const write = !project || project.folderAccess?.mode === 'read-write';
-  return html`<form id="project-form" action="/api/projects" method="post">
+  return html`${!project && adoptionPanel(workspace)}
+ ${project?.adoption && html`<details class="context-disclosure"><summary>Original project overview</summary>${adoptionReport(project.adoption)}</details>`}
+ <form id="project-form" action="/api/projects" method="post">
  <div class="field"><label for="project-name">Project name *</label><input id="project-name" name="name" required maxlength="100" value="${project?.name}" autofocus></div>
  <div class="field"><label for="project-brief">Project brief</label><textarea id="project-brief" name="brief" rows="4" maxlength="20000" placeholder="Goals, audience and constraints for every ticket">${project?.brief}</textarea></div>
  <details><summary>Autonomy & run limits · ${project?.autonomy ?? 'L1'}</summary>${autonomyField(project)}
  <div class="field"><label for="project-run-limit">Run time limit · minutes</label><input id="project-run-limit" name="runTimeLimitMinutes" type="number" min="5" max="240" step="1" value="${project?.runTimeLimitMinutes}" placeholder="15"><p class="hint">Leave blank for the default of 15 minutes per AI run.</p></div></details>
  <details ${!project && 'open'}><summary>Project folder & integration</summary>
- <div class="field"><label for="project-path">Local project folder</label><p class="hint" id="path-help">Optional absolute path for coding workers. Leave blank for text-only work.</p><input id="project-path" name="path" value="${project?.path}" placeholder="/Users/you/Projects/example" spellcheck="false" autocapitalize="none" aria-describedby="path-help"></div>
+ <div class="field"><label for="project-path">Local project folder</label><p class="hint" id="path-help">${project?.adoption ? 'This folder is bound to the local inspection. Adopt a different folder as a new project.' : 'Optional absolute path for coding workers. Leave blank for text-only work.'}</p><input id="project-path" name="path" ${project?.adoption && 'readonly'} value="${project?.path}" placeholder="/Users/you/Projects/example" spellcheck="false" autocapitalize="none" aria-describedby="path-help"></div>
  <div class="field"><label for="project-folder-access">Default folder access for coding workers</label><select id="project-folder-access" name="folderAccess"><option value="read-only" ${!write && 'selected'}>Read-only</option><option value="read-write" ${write && 'selected'}>Read and write · persist for this folder</option></select><p class="hint">Saving authorizes this exact folder for future execution phases. Scoping and decision reviews stay read-only. Provider permissions and spending approvals still apply.</p></div>
  ${workCopyUI.isolationField(project)}</details>
  ${raw(planningUI.contextFields(project))}
