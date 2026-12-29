@@ -455,6 +455,7 @@ test('one private app request creates an isolated project, revocable allowance a
   const send = (patch = {}, status = 200) => f.post('/api/private-apps', { ...body, ...patch }, status);
   await send({ rateAt: 'stale' }, 409);
   await send({ requestId: [body.requestId] }, 409);
+  await send({ manageProduct: true }, 409);
   assert.equal(f.app.store.all('projects').length, 1);
   assert.deepEqual((await f.state()).objectives, []);
   const p = await send();
@@ -468,6 +469,7 @@ test('one private app request creates an isolated project, revocable allowance a
   const state = await f.state();
   const { privateAppPanel } = await import('../public/private-app.js');
   assert.match(String(privateAppPanel({ data: state, workspace })), /private-ceiling/);
+  assert.doesNotMatch(String(privateAppPanel({ data: state, workspace })), /private-improve/);
   const grant = state.projectAllowances[p.id];
   assert.ok(grant.includeGoals);
   assert.equal(grant.maxUsd, 3);

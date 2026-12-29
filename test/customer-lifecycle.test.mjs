@@ -10,7 +10,7 @@ import { browserSetup } from '../lib/verification.mjs';
 
 test(
   'a passing builder test cannot deliver the wrong answer, and a selected improvement is bound to the reviewed release',
-  { timeout: 120000 },
+  { timeout: 270000 },
   async t => {
     if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
       return t.skip('Chrome is unavailable.');
@@ -36,7 +36,11 @@ test(
         measure: 'Show guidance.'
       }
     ];
-    const product = { outcome: { task: 'Calculate days remaining.', steps }, ideas };
+    const alternative = {
+      task: 'Estimate smaller amounts.',
+      steps: [{ ...steps[0], value: '8' }, steps[1], { ...steps[2], value: '2 days' }]
+    };
+    const product = { outcome: { task: 'Calculate days remaining.', steps }, alternative, ideas };
     let builds = 0;
     const calls = [];
     const worker = async ({ run, directory, onEvent, prompt }) => {
@@ -57,13 +61,29 @@ test(
           ]
         };
       }
-      if (run.type === 'review')
+      if (run.type === 'review') {
+        assert.match(prompt, /workerTestReport/);
+        assert.doesNotMatch(prompt, /Ran the checks\./);
         return { summary: 'The calculation now rounds down.', criteria, verdict: 'approve', findings: [] };
+      }
       assert.equal(run.type, 'execute');
+      if (prompt.includes('CORRECTION (one retry)')) {
+        assert.match(prompt, /Command evidence did not match/);
+        onEvent({ type: 'command_execution', text: 'node --test', exitCode: 0, status: 'completed' });
+        return {
+          outcome: 'completed',
+          questions: [],
+          blocker: null,
+          permissionRequest: null,
+          summary: 'Ran the checks.',
+          deliverables: [],
+          evidence: { criteria, commandsRun: [{ command: 'node --test', exitCode: 0 }], filesChanged: ['web/app.js'] }
+        };
+      }
       const files = {
         'web/app.js':
           "document.querySelector('button').onclick=()=>{document.querySelector('output').textContent=String(Math.floor(Number(document.querySelector('input').value)/4)" +
-          (builds++ ? '' : '+100') +
+          ['+100', '+200', "+(document.querySelector('input').value==='8'?1:0)", ''][builds++] +
           ")+' days'};"
       };
       if (builds === 1) {
@@ -95,7 +115,7 @@ test(
         questions: [],
         permissionRequest: null,
         blocker: null,
-        evidence: { criteria, commandsRun: [], filesChanged }
+        evidence: { criteria, commandsRun: builds === 4 ? [{ command: 'npm test', exitCode: 0 }] : [], filesChanged }
       };
     };
     const app = createApp({
@@ -126,11 +146,12 @@ test(
       approve: true,
       requestId: crypto.randomUUID(),
       autoRepair: true,
+      manageProduct: true,
       name: 'Storage',
       brief: 'Estimate days for storage.'
     });
     const read = () => app.store.all('local_settings').find(r => r.id.startsWith('project-objective:'));
-    for (let i = 0; i < 850; i++) {
+    for (let i = 0; i < 2400; i++) {
       if (['delivered', 'held'].includes(read().status) || app.store.all('queue').some(j => j.status === 'paused'))
         break;
       await delay(100);
@@ -142,16 +163,22 @@ test(
       'delivered',
       JSON.stringify([row.reason, runs.map(r => r.error), app.store.all('queue').map(j => j.reason)]).slice(0, 1600)
     );
-    assert.deepEqual(calls, ['scope', 'execute', 'execute', 'review']);
-    const [first, second] = runs.filter(r => r.type === 'verification');
+    assert.deepEqual(calls, ['scope', 'execute', 'execute', 'execute', 'execute', 'execute', 'review']);
+    const [first, , partial, second] = runs.filter(r => r.type === 'verification');
     assert.equal(first.report.checks.find(c => c.kind === 'browser-ui').passed, true);
     assert.equal(first.report.checks.at(-1).kind, 'customer-outcome');
     assert.equal(first.report.checks.at(-1).passed, false);
+    assert.equal(partial.report.checks.at(-2).passed, true);
+    assert.equal(partial.report.checks.at(-1).passed, false);
+    assert.equal(app.store.all('queue')[0].customerCorrection.checksRunId, partial.id);
     assert.equal(row.proof[0].checksRunId, second.id);
     assert.equal(second.report.checks.at(-1).passed, true);
     const build = runs.filter(r => r.type === 'execute').at(-1);
     const tree = second.report.tree;
     assert.equal(build.adoptedChange.after, tree);
+    assert.ok(build.rejectedCommands);
+    assert.ok(build.outputRetry);
+    assert.equal(build.claimCheck.passed, true);
     assert.equal(build.adoptedChange.transient.length, 2);
     const incomplete = async (attempt, checked) =>
       (await collectChange(join(dir, 'personal'), [attempt], checked)).truncated;
@@ -165,7 +192,13 @@ test(
       true
     );
     const url = 'projects/' + project.id + '/objectives';
-    const binding = { deliveryId: row.id, deliveryAt: row.updatedAt };
+    assert.equal(row.ownership.remaining, 2);
+    assert.equal(second.report.checks.filter(c => c.kind === 'customer-outcome' && c.passed).length, 2);
+    const stopRequest = { deliveryId: row.id, deliveryAt: row.updatedAt, stopOwnership: true };
+    const stopped = await post(url, stopRequest);
+    assert.ok(stopped.ownership.stoppedAt);
+    await post(url, stopRequest, 409);
+    const binding = { deliveryId: row.id, deliveryAt: stopped.updatedAt };
     const modified = structuredClone(second);
     modified.report.checks.at(-1).digest = 'wrong';
     app.store.put('runs', modified);

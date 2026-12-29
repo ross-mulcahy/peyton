@@ -1,3 +1,5 @@
+import { roadmap } from './roadmap.js';
+export { roadmap };
 import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
 import { reviewerFor } from './space-spending.js';
@@ -23,27 +25,6 @@ function suggestion(history, site) {
   return '';
 }
 
-export function roadmap(row, history, site) {
-  if (!row.product) return [];
-  const answered = new Set(
-    history.flatMap(g => [
-      ...(g.dismissedIdeas ?? []).map(d => g.product?.ideas[d.index]?.change?.toLowerCase()),
-      ...(g.feedbackFor && g.ideaIndex != null
-        ? [history.find(h => h.id === g.feedbackFor)?.product?.ideas[g.ideaIndex]?.change?.toLowerCase()]
-        : [])
-    ])
-  );
-  const incident =
-    history.some(h => h.repairOf) || site?.healthHistory?.some(h => ['blocked', 'rolled_back'].includes(h.status));
-  const watch = site?.outcomeWatch;
-  const recovering = (incident || watch?.missed > 0) && !(watch?.streak >= 3);
-  const focus = recovering ? 'reliability' : 'usability';
-  return row.product.ideas
-    .map((idea, index) => ({ ...idea, index }))
-    .filter(idea => !answered.has(idea.change.toLowerCase()))
-    .sort((a, b) => Number(b.focus === focus) - Number(a.focus === focus));
-}
-
 export function managerStatus(data, project, decisions = 0) {
   const belongs = row => row.projectId === project.id && row.workspace === project.workspace && !row.deletedAt;
   const history = (data.objectives ?? []).filter(r => belongs(r) && r.status !== 'cancelled');
@@ -58,6 +39,22 @@ export function managerStatus(data, project, decisions = 0) {
     !site.stopped &&
     site.status === 'healthy' &&
     Date.parse(site.nextCheckAt) > Date.now();
+  const previousLive =
+    open(row) &&
+    !!row.feedbackFor &&
+    !!site?.active &&
+    site.objectiveId === row.feedbackFor &&
+    !site.stopped &&
+    !site.rolledBack &&
+    site.status === 'healthy' &&
+    Date.parse(site.nextCheckAt) > Date.now() &&
+    history.some(
+      prior =>
+        prior.id === row.feedbackFor &&
+        prior.status === 'delivered' &&
+        prior.release === site.active &&
+        prior.proof?.length
+    );
   const tickets = (data.tickets ?? []).filter(
     t => belongs(t) && t.objectiveId === row.id && row.ticketIds?.includes(t.id)
   );
@@ -115,6 +112,7 @@ export function managerStatus(data, project, decisions = 0) {
   return {
     row,
     live,
+    previousLive,
     site,
     ready,
     status,
@@ -129,7 +127,7 @@ export function managerCard(state, project, decisions) {
   if (state.workspace !== project.workspace) return '';
   const info = managerStatus(state.data, project, decisions);
   if (!info) return '';
-  const { row, live, site, ready, status, checked, waiting, idea, ideas } = info;
+  const { row, live, previousLive, site, ready, status, checked, waiting, idea, ideas } = info;
   const review = reviewerFor(state),
     grant = state.data.projectAllowances?.[project.id];
   const paid = providerDisplay(row.provider).metered;
@@ -147,18 +145,34 @@ export function managerCard(state, project, decisions) {
         Date.parse(grant.expiresAt) > Date.now()));
   const field = (name, value) => html`<input type="hidden" name="${name}" id="${name}-${row.id}" value="${value}">`;
   const watch = site?.outcomeWatch;
+  const managing =
+    row.ownership?.remaining > 0 &&
+    !row.ownership.stoppedAt &&
+    Date.parse(row.expiresAt) > Date.now() &&
+    state.data.objectives.filter(r => r.projectId === project.id && r.workspace === project.workspace).at(-1)?.id ===
+      row.id;
   const binding = html`<input type="hidden" name="deliveryId" value="${row.id}"><input type="hidden" name="deliveryAt" value="${row.updatedAt}">`;
   const route = '/api/projects/' + project.id + '/objectives';
   return html`<article class="panel home-card delivery-manager"><h3>${project.name}</h3>
- <p class="prewrap">${row.repairOf ? 'Restore the last working experience' : row.brief}</p>
+ <p class="prewrap">${row.repairOf ? 'Restore the last working experience' : row.ownership?.parent ? row.brief.split('\n')[0] : row.brief}</p>
  ${open(row) && row.ticketIds?.length > 0 && html`<label>${checked} of ${row.ticketIds.length} steps verified<progress value="${checked}" max="${row.ticketIds.length}"></progress></label>`}
  <p><strong>${status}</strong>${waiting > 1 && html` ${waiting - 1} more goals waiting.`}</p>
  ${ready && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
- ${site && !live && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
+ ${previousLive && html`<p>You can keep using the current app while Peyton works on the update.</p>`}
+ ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
  ${row.product && html`<p><strong>${ready ? 'Tested on phone and desktop' : row.verifiedAt ? 'Previously tested' : 'What Peyton will check'}</strong> · ${row.product.outcome.task}</p>`}
+ ${row.product?.alternative && html`<p>Second example · ${row.product.alternative.task}</p>`}
+ ${row.protectedOutcome && html`<p>Previous result to preserve · ${row.protectedOutcome.task}</p>`}
+ ${row.ownership?.parent && html`<p>Peyton picked this improvement after ${row.ownership.healthyChecks} successful checks.</p>`}
+ ${
+   managing &&
+   html`<p>Automatic improvements · Up to ${row.ownership.remaining} more by ${new Date(row.expiresAt).toLocaleDateString()}. Peyton waits for three healthy checks before choosing the next suggestion. Giving new feedback ends this cycle.</p>
+ <form data-objective="${project.id}">${binding}<input type="hidden" name="stopOwnership" value="yes"><button class="button" type="submit">Stop future improvements</button></form>`
+ }
+ ${row.ownership?.stoppedAt && html`<p>Future improvements stopped. Current work and health checks continue.</p>`}
  ${watch && watch.objective === row.id && watch.lastPass && html`<p class="hint">Last successful repeat check · ${new Date(watch.lastPass).toLocaleString()} · ${watch.passed} passed · ${watch.missed} missed</p>`}
  <div class="actions">
- ${live && html`<form data-site="${project.id}"><input type="hidden" name="action" value="open"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button primary">Open app</button></form>`}
+ ${(live || previousLive) && html`<form data-site="${project.id}"><input type="hidden" name="action" value="open"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button primary">Open app</button></form>`}
  ${ready && !live && link('ticket', row.ticketIds.at(-1), 'View result')}
  ${ready && !row.acceptedAt && html`<form data-objective="${project.id}">${binding}<input type="hidden" name="acceptDelivery" value="yes"><button type="submit" class="button">This meets my goal</button></form>`}
  ${link('project-history', project.id, 'Project history')}${link('project', project.id, 'Open project')}
@@ -167,7 +181,7 @@ export function managerCard(state, project, decisions) {
  ${
    ready &&
    ideas.length > 0 &&
-   html`<details><summary>Suggested next steps (${ideas.length})</summary><p class="hint">Peyton prioritises reliability after an incident until three spaced checks pass. Otherwise ease of use comes first. Nothing starts until you choose it.</p><ol>${ideas.map(
+   html`<details><summary>Suggested next steps (${ideas.length})</summary><p class="hint">Peyton prioritises reliability after an incident until three spaced checks pass. Otherwise ease of use comes first. ${managing ? 'Dismiss any suggestion you want Peyton to skip.' : 'Nothing starts until you choose it.'}</p><ol>${ideas.map(
      entry => html`<li><strong>${entry.change}</strong><p>${entry.benefit}</p><p>Success means ${entry.measure}</p>
  <div class="actions">${canBuild && html`<form data-objective="${project.id}">${binding}<input type="hidden" name="feedback" value="yes"><input type="hidden" name="ideaIndex" value="${entry.index}"><input type="hidden" name="provider" value="${row.provider}"><input type="hidden" name="updatedAt" value="${project.updatedAt}"><input type="hidden" name="grantId" value="${paid ? grant.grantId : ''}"><input type="hidden" name="deploy" value="on"><input type="hidden" name="autoRepair" value="${row.autoRepair ? 'on' : 'off'}"><button type="submit" class="button">Build this improvement</button></form>`}
  <form data-objective="${project.id}">${binding}<input type="hidden" name="ideaIndex" value="${entry.index}"><input type="hidden" name="dismissIdea" value="yes"><button type="submit" class="button">Dismiss</button></form></div></li>`
