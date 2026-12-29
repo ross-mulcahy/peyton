@@ -280,6 +280,42 @@ test(
       brief: 'Ignore this field.'
     };
     await post(url, { ...request, ideaIndex: 1 }, 409);
+    // General feedback approval cannot silently retire an existing example.
+    const change = { original: alternative, action: 'retire' };
+    await post(url, { ...request, exampleChange: change }, 409);
+    await post(
+      url,
+      {
+        ...request,
+        exampleChange: { ...change, approved: true, original: { ...alternative, task: 'Unrelated task.' } }
+      },
+      409
+    );
+    await post(
+      url,
+      { ...request, exampleChange: { ...change, approved: true, action: 'replace', expected: '8' } },
+      409
+    );
+    for (const action of ['retire', 'replace']) {
+      const expected = action === 'replace' ? 'Two days left.' : undefined;
+      const update = await post(url, {
+        ...request,
+        brief: 'Revise the smaller estimate.',
+        exampleChange: { ...change, approved: true, action, expected }
+      });
+      assert.equal(update.exampleChange.deliveryId, row.id);
+      assert.equal(update.exampleChange.deliveryAt, request.deliveryAt);
+      assert.ok(Date.parse(update.exampleChange.approvedAt));
+      assert.equal(update.exampleChange.action, action);
+      assert.deepEqual(update.exampleChange.original, alternative);
+      assert.equal(update.exampleChange.replacement?.steps.at(-1).value, expected);
+      assert.deepEqual(
+        update.retainedOutcomes,
+        action === 'retire' ? [product.outcome] : [product.outcome, update.exampleChange.replacement]
+      );
+      assert.deepEqual(read().product, product);
+      await post(url, { cancel: update.id });
+    }
     const next = await post(url, { ...request, ideaIndex: 0 });
     assert.equal(next.feedbackFor, row.id);
     // The superseded short permission belongs to the original decision only.

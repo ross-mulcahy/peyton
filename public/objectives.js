@@ -113,6 +113,24 @@ export async function submitObjective(form, values, state, api) {
   }
   const projectId = form.dataset?.objective;
   if (!projectId) return false;
+  let exampleChange;
+  if (
+    values.feedback === 'yes' &&
+    (values.exampleOriginal || values.exampleAction || values.exampleExpected || values.approveExampleChange)
+  ) {
+    const action = values.exampleAction;
+    const expected = values.exampleExpected?.trim();
+    if (!values.exampleOriginal || !['retire', 'replace'].includes(action) || values.approveExampleChange !== 'yes')
+      throw Error('Select an example and approve the change, or leave these options blank to keep all examples.');
+    if ((action === 'replace') !== !!expected)
+      throw Error('Enter a new result only when changing the expected result.');
+    exampleChange = {
+      original: JSON.parse(values.exampleOriginal),
+      action,
+      approved: true,
+      ...(expected ? { expected } : {})
+    };
+  }
   const binding = {
     deliveryId: values.deliveryId,
     deliveryAt: values.deliveryAt,
@@ -140,6 +158,7 @@ export async function submitObjective(form, values, state, api) {
                 ? { cancel: values.cancel }
                 : {
                     ...(values.feedback === 'yes' ? { ...binding, feedback: true } : {}),
+                    ...(exampleChange ? { exampleChange } : {}),
                     brief: values.brief,
                     deploy: values.deploy === 'on',
                     autoRepair: values.autoRepair === 'on',

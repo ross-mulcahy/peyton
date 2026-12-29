@@ -3,6 +3,24 @@ export { roadmap };
 import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
 import { reviewerFor } from './space-spending.js';
+import { customerTasks, examplesForUpdate } from './customer-examples.js';
+
+function exampleChanges(history, row) {
+  if (!row.product) return '';
+  const examples = examplesForUpdate(history, row);
+  if (!examples?.length) return '';
+  return html`<details><summary>Change an existing example</summary>
+    <p class="hint">Peyton keeps checking every example unless you approve a change here. This applies to the update you are requesting.</p>
+    <label class="field">Which example?
+      <select name="exampleOriginal"><option value="">Keep every example</option>${examples.map((example, i) => html`<option value="${JSON.stringify(example)}">${i + 1}. ${example.task} — ${example.steps.at(-1).value}</option>`)}</select>
+    </label>
+    <label class="field">What should change?
+      <select name="exampleAction"><option value="">Choose a change</option><option value="replace">Change the expected result</option><option value="retire">Stop checking this example</option></select>
+    </label>
+    <label class="field">New result, if changing it<input name="exampleExpected" maxlength="180" placeholder="Exact words the app should show"></label>
+    <label><input type="checkbox" name="approveExampleChange" value="yes"> I approve this change to the selected example.</label>
+  </details>`;
+}
 
 const open = row => !['delivered', 'withdrawn', 'cancelled'].includes(row.status);
 const link = (action, id, title) =>
@@ -167,7 +185,9 @@ export function managerCard(state, project, decisions) {
  ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
  ${row.product && html`<p><strong>${ready ? 'Tested on phone and desktop' : row.verifiedAt ? 'Previously tested' : 'What Peyton will check'}</strong> · ${row.product.outcome.task}</p>`}
  ${row.product?.alternative && html`<p>Second example · ${row.product.alternative.task}</p>`}
- ${row.protectedOutcome && html`<p>Previous result to preserve · ${row.protectedOutcome.task}</p>`}
+ ${customerTasks(row)
+   .slice(row.product?.alternative ? 2 : 1)
+   .map(task => html`<p>Previous result to preserve · ${task.task}</p>`)}
  ${row.ownership?.parent && html`<p>Peyton picked this improvement after ${row.ownership.healthyChecks} successful checks. ${row.ownership.proposal?.benefit}</p>`}
  ${latestReview && html`<p>${reviewSummary(latestReview)}</p>`}
  ${
@@ -217,6 +237,7 @@ export function managerCard(state, project, decisions) {
  <form id="feedback-${row.id}" action="${route}" method="post" data-objective="${project.id}">
  ${field('deliveryId', row.id)}${field('deliveryAt', row.updatedAt)}${field('updatedAt', project.updatedAt)}${field('provider', row.provider)}${field('grantId', paid ? grant.grantId : '')}${field('feedback', 'yes')}${field('deploy', row.journey ? 'on' : 'off')}${field('autoRepair', row.autoRepair ? 'on' : 'off')}
  <div class="field"><label for="comment-${row.id}">What would you like to change?</label><textarea id="comment-${row.id}" rows="3" name="brief" required maxlength="12000"></textarea></div>
+ ${exampleChanges(state.data.objectives, row)}
  <p class="hint">Peyton will plan, build and check your changes${row.journey ? ' and update this private app' : ''}. ${row.autoRepair ? 'Includes one repair for repeated failures. ' : ''}${providerName(row.provider)} receives relevant files and results. ${paid ? 'Uses your remaining project allowance of up to $' + Math.max(0, grant.maxUsd - grant.spentUsd).toFixed(2) + '.' : 'Uses your existing subscription.'}</p>
  <button type="submit" class="button primary">Build these changes</button></form></details>`
  }

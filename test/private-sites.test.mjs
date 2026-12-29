@@ -510,6 +510,44 @@ test('repeated customer failures roll back and retain the original independent t
   assert.equal(f.store.all('local_settings').length, 3);
 });
 
+test('one repair preserves the full suite when the fourth example fails', async t => {
+  const { customerTasks } = await import('../lib/customer-outcome.mjs');
+  const f = await fixture(t);
+  const tasks = ['Notice', 'Later', 'Original', 'Earlier warning'].map((task, i) => ({
+    task,
+    steps: [
+      { action: 'click', testId: 'control' + i, value: '' },
+      { action: 'text', testId: 'message', value: task }
+    ]
+  }));
+  const next = await f.publish('feedback', {
+    outcome: tasks[0],
+    additional: tasks.slice(1),
+    outcomeDigest: suiteId(tasks)
+  });
+  const source = f.track(next);
+  f.store.put('local_settings', {
+    ...source,
+    journeyRepair: true,
+    product: { outcome: tasks[0], alternative: tasks[1], ideas: [] },
+    retainedOutcomes: tasks.slice(2)
+  });
+  await f.command();
+  for (const bad of ['customer:mobile:2:5', 'customer:mobile:2:04', 'customer:mobile:3:4', 'customer:mobile:2:1']) {
+    f.app.objectives.incident(f.get(), next, bad);
+    assert.equal(f.store.get('local_settings', source.id).repairId, undefined);
+  }
+  f.breakRelease(next.release, 'customer:mobile:2:4');
+  assert.equal((await f.command()).status, 'suspect');
+  assert.equal((await f.command()).status, 'blocked');
+  const repairId = f.store.get('local_settings', source.id).repairId;
+  assert.ok(repairId);
+  const repair = f.store.get('local_settings', repairId);
+  assert.deepEqual(customerTasks(repair), tasks);
+  assert.equal(repair.productSource, source.id);
+  assert.match(repair.brief, /customer task 4/);
+});
+
 test('weekly ownership permits one fresh repair after the original window only while active', async t => {
   const f = await fixture(t);
   const latest = await f.publish('weekly release');
