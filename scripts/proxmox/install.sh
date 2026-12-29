@@ -52,11 +52,18 @@ Wants=network-online.target
 RequiresMountsFor=/var/lib/peyton /var/lib/peyton-home
 
 [Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=3min
+WatchdogSec=3min
+WatchdogSignal=SIGTERM
+TimeoutAbortSec=45s
+KillMode=control-group
 User=peyton
 Group=peyton
 WorkingDirectory=/opt/peyton/current
-ExecStartPre=/usr/local/bin/node scripts/proxmox/preflight.mjs
-ExecStart=/usr/local/bin/node server.mjs --guest
+ExecStartPre=/usr/bin/env -u NOTIFY_SOCKET -u WATCHDOG_PID -u WATCHDOG_USEC /usr/local/bin/node scripts/proxmox/preflight.mjs
+ExecStart=/bin/bash scripts/proxmox/coordinator.sh
 Environment=HOME=/var/lib/peyton-home PORT=4311 PATH=/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=-/etc/peyton.env
 # Recover after unexpected clean exits too. An explicit systemctl stop

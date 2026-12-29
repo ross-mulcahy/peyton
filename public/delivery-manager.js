@@ -1,4 +1,4 @@
-import { roadmap, weeklyReviewAt } from './roadmap.js';
+import { roadmap, weeklyReviewAt, reviewSummary } from './roadmap.js';
 export { roadmap };
 import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
@@ -152,7 +152,10 @@ export function managerCard(state, project, decisions) {
   const managing =
     latest &&
     (weekly || (row.ownership?.remaining > 0 && !row.ownership.stoppedAt && Date.parse(row.expiresAt) > Date.now()));
-  const reviewAt = weeklyReviewAt(row);
+  const renewing = weekly && row.ownership.renew;
+  const recent = row.roadmapReviews?.at(-1);
+  const latestReview = renewing && recent?.since === row.ownership.weeklySince ? recent : null;
+  const reviewAt = Math.max(weeklyReviewAt(row), Date.parse(latestReview?.nextAt) || 0);
   const binding = html`<input type="hidden" name="deliveryId" value="${row.id}"><input type="hidden" name="deliveryAt" value="${row.updatedAt}">`;
   const route = '/api/projects/' + project.id + '/objectives';
   return html`<article class="panel home-card delivery-manager"><h3>${project.name}</h3>
@@ -165,10 +168,11 @@ export function managerCard(state, project, decisions) {
  ${row.product && html`<p><strong>${ready ? 'Tested on phone and desktop' : row.verifiedAt ? 'Previously tested' : 'What Peyton will check'}</strong> · ${row.product.outcome.task}</p>`}
  ${row.product?.alternative && html`<p>Second example · ${row.product.alternative.task}</p>`}
  ${row.protectedOutcome && html`<p>Previous result to preserve · ${row.protectedOutcome.task}</p>`}
- ${row.ownership?.parent && html`<p>Peyton picked this improvement after ${row.ownership.healthyChecks} successful checks.</p>`}
+ ${row.ownership?.parent && html`<p>Peyton picked this improvement after ${row.ownership.healthyChecks} successful checks. ${row.ownership.proposal?.benefit}</p>`}
+ ${latestReview && html`<p>${reviewSummary(latestReview)}</p>`}
  ${
    managing &&
-   html`${weekly ? html`<p>Weekly improvements are on. Peyton waits seven days after each delivery and needs three healthy checks. ${ready && (!ideas.length ? 'No new suggestions to build.' : reviewAt > Date.now() ? 'Next review from ' + new Date(reviewAt).toLocaleString() + '.' : 'Waiting for a fresh check and available capacity.')}</p>` : html`<p>Automatic improvements · Up to ${row.ownership.remaining} more by ${new Date(row.expiresAt).toLocaleDateString()}. Peyton waits for three healthy checks before choosing the next suggestion. Giving new feedback ends this cycle.</p>`}
+   html`${weekly ? html`<p>Weekly improvements are on. ${renewing && 'Peyton reviews the results before choosing any new work. '}Peyton waits seven days after each delivery and needs three healthy checks. ${ready && (!renewing && !ideas.length ? 'No new suggestions to build.' : reviewAt > Date.now() ? 'Next review from ' + new Date(reviewAt).toLocaleString() + '.' : 'Waiting for a fresh check and available capacity.')}</p>` : html`<p>Automatic improvements · Up to ${row.ownership.remaining} more by ${new Date(row.expiresAt).toLocaleDateString()}. Peyton waits for three healthy checks before choosing the next suggestion. Giving new feedback ends this cycle.</p>`}
  <form data-objective="${project.id}">${binding}<input type="hidden" name="stopOwnership" value="yes"><button class="button" type="submit">Stop future improvements</button></form>`
  }
  ${row.ownership?.stoppedAt && html`<p>Future improvements stopped. Current work and health checks continue.</p>`}
@@ -177,13 +181,15 @@ export function managerCard(state, project, decisions) {
    ready &&
    canBuild &&
    !paid &&
-   !weekly &&
+   !renewing &&
    project.privateApp &&
    row.product?.alternative &&
    live &&
-   html`<details><summary>Keep improving weekly</summary>
+   html`<details><summary>${weekly ? 'Review results before choosing new work' : 'Keep improving weekly'}</summary>
  <p>Peyton can choose, test and privately deploy one suggestion per week using your subscription, starting in seven days. This replaces any shorter schedule and continues through feedback and repairs until you stop it here. ${row.autoRepair && 'Peyton can also make one repair per release following repeated failures.'}</p>
- <form data-objective="${project.id}">${binding}<input type="hidden" name="startWeekly" value="yes"><input type="hidden" name="provider" value="${row.provider}"><input type="hidden" name="updatedAt" value="${project.updatedAt}"><button type="submit" class="button">Start weekly improvements</button></form></details>`
+ <form data-objective="${project.id}">${binding}<input type="hidden" name="startWeekly" value="yes"><input type="hidden" name="provider" value="${row.provider}"><input type="hidden" name="updatedAt" value="${project.updatedAt}"><p class="hint">With a results review, Peyton can suggest fresh ideas or skip a week. It uses up to one extra planning session each week, your decisions, verified examples and daily save totals. These counts include no names or saved content.</p>
+ ${weekly ? html`<input type="hidden" name="renewRoadmap" value="yes">` : html`<label><input type="checkbox" name="renewRoadmap" value="yes"> Review results before choosing new work</label>`}
+ <button type="submit" class="button">${weekly ? 'Enable weekly results reviews' : 'Start weekly improvements'}</button></form></details>`
  }
  ${watch && watch.objective === row.id && watch.lastPass && html`<p class="hint">Last successful repeat check · ${new Date(watch.lastPass).toLocaleString()} · ${watch.passed} passed · ${watch.missed} missed</p>`}
  <div class="actions">

@@ -9,7 +9,7 @@ Peyton can run a finished web app on the [Proxmox coordinator](PROXMOX.md) while
 
 ```sh
 bash /opt/peyton/current/scripts/proxmox/site.sh notes https://notes.example.com auto 4320 25000
-systemctl status peyton-site-notes.service peyton-sync-notes.timer
+systemctl status peyton-site-notes.service peyton-sync-notes.timer peyton-backup-notes.timer
 journalctl -u peyton-sync-notes.service -n 25
 ```
 
@@ -211,7 +211,29 @@ The site stores the list of protected fields in its SQLite control database alon
 
 The default limit is 10,000 record IDs per site. This can differ from the 1,024 IDs available in a local preview or Spacefast site. Configure 1,024 to 100,000 at initialization. Archived records count. Each record write allows 8 KiB and uses a revision check. The separate 24 KiB state document keeps three previous versions. The host supports atomic single-record changes. It has no cross-record transactions, replication or automatic failover. Put the database on local persistent storage and keep all files outside the app's public web directory.
 
-Site data is separate from the coordinator backup. Keep the private registry `/var/lib/peyton-sites/.bindings` with your site backups. Stop all sync timers and their services before copying that directory. Preserve its owner and permissions. Recovery to the original paths needs the matching registry. A missing or mismatched registration prevents automatic reassignment. To take a consistent snapshot while the app is running and verify it in a new private directory, use
+### Scheduled restore checks
+
+New coordinator sites automatically get a separate backup timer. After a first delivery it checks at boot and hourly, aiming for one verified recovery point per UTC day. Missed runs catch up after a restart. To add the timer to an existing site, run the first command as root on the upgraded coordinator. The other commands request an immediate check and show the result.
+
+```sh
+bash /opt/peyton/current/scripts/proxmox/site-backup.sh notes
+systemctl start peyton-backup-notes.service
+journalctl -u peyton-backup-notes.service -n 10
+```
+
+Each run exports the site's SQLite or PostgreSQL data to a portable SQLite file and restores it in a disposable private directory. Peyton compares the release, state history, records and archives, then opens the restored site and checks its database. It leaves the live site and its access grants in place. A failed check leaves earlier recovery points available and the timer retries. The journal and each successful point's `verified.json` identify the time, release, storage backend, state revision, record count and file checksum without recording customer content.
+
+The private directory `/var/backups/peyton-sites/notes` holds the latest seven verified points for the current site identity. Rotation skips damaged, modified and unrecognized copies. Allow space for the retained copies, the new snapshot and a temporary restore. Reserve at least 512 MiB of additional free space. These plaintext snapshots share the guest's failure risk. Keep encrypted off-host copies of completed `verified-*` directories and the registry below. Ignore temporary `.drill-*` directories. This check by itself never replaces the live database.
+
+### PostgreSQL outage recovery
+
+After a verified PostgreSQL backup, the timer also checks database access hourly, even on days when a backup already succeeded. If reading the database fails, the site owner still matches and the release has not changed, it restores the latest matching verified point as an offline SQLite site under `standby-verified-…` in the same private backup directory. It compares all saved revisions and archived records, checks the active release, rotates the owner key and leaves sessions and member grants behind. It checks the standby again on subsequent failures. An altered standby is preserved. Unchanged standbys rotate with their original recovery point. Allow space for an extra copy per affected point.
+
+The service records the backup identifier and date in the journal and keeps reporting failure until the live database is available again. The standby never receives live requests. It can be older than the last successful write. Before any manual switch, stop all writers, preserve the original database, check for newer writes, reconcile differences and confirm the release and data. A standby does not protect against loss of the guest or its storage.
+
+### Manual backup and recovery
+
+Site data is separate from the coordinator backup. Keep the private registry `/var/lib/peyton-sites/.bindings` with your site backups. Stop all sync timers and their services before copying that directory. Preserve its owner and permissions. Recovery to the original paths needs the matching registry. To use a scheduled point, skip the first command below and use a private copy of the selected `verified-*` directory as the source for `app restore`. To take a fresh snapshot while the app is running and verify it in a new private directory, use
 
 ```sh
 app backup "$site" /var/lib/peyton-sites/notes-backup-01
@@ -219,7 +241,7 @@ app restore /var/lib/peyton-sites/notes-backup-01 /var/lib/peyton-sites/notes-re
 app status /var/lib/peyton-sites/notes-recovered
 ```
 
-Only restore trusted snapshots. The destination must be new. A snapshot holds plaintext data, release assets and tracking metadata. Store encrypted copies off the guest and preserve private owner permissions. Restore generates a new owner key and clears all sessions and member grants. To switch, stop both the sync and recovery timers, their services and the site service, retain the original directory, move the verified recovery directory to the original path and restart the site service. Verify the app and reissue access before restarting the timers. A restore clears recovery history, so a new healthy check is required to establish a fallback. The sync timer may publish newer deliveries once resumed.
+Only restore trusted snapshots. The destination must be new. A snapshot holds plaintext data, release assets and tracking metadata. Store encrypted copies off the guest and preserve private owner permissions. Restore generates a new owner key and clears all sessions and member grants. To switch, stop the backup, sync and recovery timers, their services and the site service. Retain the original directory, move the verified recovery directory to the original path and restart the site service. Verify the app and reissue access before restarting the timers. A restore clears recovery history, so a new healthy check is required to establish a fallback. The sync timer may publish newer deliveries once resumed.
 
 ## PostgreSQL
 
@@ -245,12 +267,12 @@ PEYTON_SITE_POSTGRES=peyton_notes bash /opt/peyton/current/scripts/proxmox/site.
 For an **existing manually provisioned site**, use the `app` function above. Stop all writers first. Check each command before continuing and compare the record count, state revision and active hash before restarting. The final status must identify the expected database under `postgres`.
 
 ```sh
-systemctl stop peyton-recover-notes.timer peyton-recover-notes.service peyton-sync-notes.timer peyton-sync-notes.service peyton-site-notes.service
+systemctl stop peyton-backup-notes.timer peyton-backup-notes.service peyton-recover-notes.timer peyton-recover-notes.service peyton-sync-notes.timer peyton-sync-notes.service peyton-site-notes.service
 app status "$site"
 app backup "$site" /var/lib/peyton-sites/notes-before-pg
 app postgres "$site" peyton_notes
 app status "$site"
-systemctl start peyton-site-notes.service peyton-sync-notes.timer peyton-recover-notes.timer
+systemctl start peyton-site-notes.service peyton-sync-notes.timer peyton-recover-notes.timer peyton-backup-notes.timer
 ```
 
 Migration imports the product rows in bounded batches inside one PostgreSQL transaction, verifies the inventories and then commits the SQLite switch. It refuses to overwrite an existing `peyton` schema. If interrupted, inspect `app status` with writers still stopped. A site reporting SQLite retains the authoritative local rows. If PostgreSQL committed before the local switch, retain that unused database for inspection and retry with a fresh one. A site reporting PostgreSQL requires its matching server. Missing or incompatible storage stops data access and release promotion.

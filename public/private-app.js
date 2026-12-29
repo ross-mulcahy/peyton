@@ -34,8 +34,8 @@ export function privateAppPanel(state) {
     <div class="checkbox"><input type="checkbox" name="autoRepair" id="private-repair" checked><label for="private-repair">Allow one repair per release after repeated failures. The same seven-day limit applies unless weekly improvements are active.</label></div>
     ${
       !paid &&
-      html`<div class="field"><label for="private-improve">After delivery</label><select name="manageProduct" id="private-improve"><option value="off">Only make changes I request</option><option value="on">Up to two improvements in the first seven days</option><option value="weekly">Keep improving weekly until I stop it</option></select>
-    <p class="hint">With automatic improvements, Peyton chooses, tests and privately deploys changes using your subscription after three healthy checks. Weekly improvements wait at least seven days after each release and continue through feedback and repairs. Stop them from Home.</p></div>`
+      html`<div class="field"><label for="private-improve">After delivery</label><select name="manageProduct" id="private-improve"><option value="off">Only make changes I request</option><option value="on">Up to two improvements in the first seven days</option><option value="weekly">Keep improving weekly until I stop it</option><option value="renew">Review results and improve weekly</option></select>
+    <p class="hint">With automatic improvements, Peyton chooses, tests and privately deploys changes using your subscription after three healthy checks. Weekly improvements wait at least seven days after each release and continue through feedback and repairs. Stop them from Home.</p><p class="hint">Review results adds one planning session at most each week. Peyton uses successful checks, your decisions and daily save totals to choose a change or skip a week. Save totals contain no names or saved content.</p></div>`
     }
     <button class="button primary" type="submit">Build and deploy privately</button>
     <p role="status"></p></form>`
@@ -64,7 +64,8 @@ export function bindPrivateApp(projectForm, { api, workspace, created }) {
         requestId,
         autoRepair: values.autoRepair === 'on',
         manageProduct: values.manageProduct === 'on',
-        weekly: values.manageProduct === 'weekly',
+        weekly: ['weekly', 'renew'].includes(values.manageProduct),
+        ...(values.manageProduct === 'renew' ? { renewRoadmap: true } : {}),
         approve: true,
         ...(values.maxUsd ? { maxUsd: Number(values.maxUsd) } : {})
       });

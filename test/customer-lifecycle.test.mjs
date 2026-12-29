@@ -45,6 +45,13 @@ test(
     const calls = [];
     const worker = async ({ run, directory, onEvent, prompt }) => {
       calls.push(run.type);
+      if (run.featureRoadmap) {
+        assert.match(prompt, /Weekly|this week/);
+        assert.equal(run.fileAccess.mode, 'none');
+        assert.equal(run.allowEdits, false);
+        onEvent({ type: 'usage', usage: { input_tokens: 300, output_tokens: 25 } });
+        return { summary: 'No suitable new work', tickets: [] };
+      }
       const criteria = [{ id: 'AC1', status: 'met', evidence: 'The calculator estimates the number of days.' }];
       if (run.type === 'scope') {
         assert.match(prompt, /CUSTOMER TEST/);
@@ -141,6 +148,18 @@ test(
       return data;
     }
     await post('review/settings', { provider, enabled: true, deepseekMaxUsdPerTicket: 0, chatMaxUsdPerProjectDay: 0 });
+    await post(
+      'private-apps',
+      {
+        provider,
+        approve: true,
+        requestId: crypto.randomUUID(),
+        renewRoadmap: true,
+        name: 'Storage',
+        brief: 'Estimate days for storage.'
+      },
+      409
+    );
     const project = await post('private-apps', {
       provider,
       approve: true,
@@ -216,7 +235,31 @@ test(
     assert.equal(weekly.ownership.remaining, undefined);
     assert.equal(weekly.expiresAt, row.expiresAt);
     await post(url, { ...start, approve: true }, 409);
-    const binding = { deliveryId: row.id, deliveryAt: weekly.updatedAt };
+    assert.equal(weekly.ownership.renew, undefined);
+    const upgrade = { ...start, approve: true, deliveryAt: weekly.updatedAt, renewRoadmap: true };
+    const renewable = await post(url, upgrade);
+    assert.equal(renewable.ownership.renew, true);
+    await post(url, { ...upgrade, deliveryAt: renewable.updatedAt }, 409);
+    // Simulate an elapsed week and three passing checks. An empty plan
+    // must not fall through to a previously suggested task.
+    const since = new Date(Date.now() - 8 * 86400000).toISOString();
+    const site = app.store.get('local_settings', 'project-site:' + project.id);
+    app.store.put('local_settings', { ...site, outcomeWatch: { ...site.outcomeWatch, streak: 3 } });
+    app.store.put('local_settings', {
+      ...renewable,
+      verifiedAt: since,
+      ownership: { ...renewable.ownership, weeklySince: since }
+    });
+    for (let i = 0; i < 180 && read().roadmapReviews?.at(-1)?.status !== 'empty'; i++) await delay(100);
+    const reviewed = read();
+    assert.equal(reviewed.roadmapReviews?.length, 1);
+    const [review] = reviewed.roadmapReviews;
+    assert.equal(review.status, 'empty');
+    assert.equal(review.tokens, 325);
+    assert.equal(Date.parse(review.nextAt) - Date.parse(review.at), 7 * 86400000);
+    assert.equal(app.store.get('runs', review.runId).privateObjective, row.id);
+    assert.equal(app.store.all('local_settings').filter(s => s.id.startsWith('project-objective:')).length, 1);
+    const binding = { deliveryId: row.id, deliveryAt: reviewed.updatedAt };
     const modified = structuredClone(second);
     modified.report.checks.at(-1).digest = 'wrong';
     app.store.put('runs', modified);
@@ -241,7 +284,7 @@ test(
     assert.equal(next.feedbackFor, row.id);
     // The superseded short permission belongs to the original decision only.
     assert.equal(weekly.ownership.previousShortCycle, true);
-    assert.deepEqual(next.ownership, { weeklySince: weekly.ownership.weeklySince });
+    assert.deepEqual(next.ownership, { weeklySince: since, renew: true });
     const stop = await post(url, { deliveryId: next.id, deliveryAt: next.updatedAt, stopOwnership: true });
     assert.ok(stop.ownership.stoppedAt);
     assert.equal(next.brief, ideas[0].change + '\nSuccess means ' + ideas[0].measure);
