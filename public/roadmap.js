@@ -1,3 +1,9 @@
+// Only a delivery with a host timestamp can start a weekly observation period.
+// Sleeping for several weeks never banks extra work.
+export function weeklyReviewAt(row) {
+  return Math.max(Date.parse(row.verifiedAt), Date.parse(row.ownership?.weeklySince)) + 7 * 86400000;
+}
+
 export function roadmap(row, history, site) {
   if (!row.product) return [];
   const answered = new Set(

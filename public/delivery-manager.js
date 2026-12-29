@@ -1,4 +1,4 @@
-import { roadmap } from './roadmap.js';
+import { roadmap, weeklyReviewAt } from './roadmap.js';
 export { roadmap };
 import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
@@ -145,12 +145,14 @@ export function managerCard(state, project, decisions) {
         Date.parse(grant.expiresAt) > Date.now()));
   const field = (name, value) => html`<input type="hidden" name="${name}" id="${name}-${row.id}" value="${value}">`;
   const watch = site?.outcomeWatch;
-  const managing =
-    row.ownership?.remaining > 0 &&
-    !row.ownership.stoppedAt &&
-    Date.parse(row.expiresAt) > Date.now() &&
+  const latest =
     state.data.objectives.filter(r => r.projectId === project.id && r.workspace === project.workspace).at(-1)?.id ===
-      row.id;
+    row.id;
+  const weekly = !!row.ownership?.weeklySince && !row.ownership.stoppedAt;
+  const managing =
+    latest &&
+    (weekly || (row.ownership?.remaining > 0 && !row.ownership.stoppedAt && Date.parse(row.expiresAt) > Date.now()));
+  const reviewAt = weeklyReviewAt(row);
   const binding = html`<input type="hidden" name="deliveryId" value="${row.id}"><input type="hidden" name="deliveryAt" value="${row.updatedAt}">`;
   const route = '/api/projects/' + project.id + '/objectives';
   return html`<article class="panel home-card delivery-manager"><h3>${project.name}</h3>
@@ -166,10 +168,23 @@ export function managerCard(state, project, decisions) {
  ${row.ownership?.parent && html`<p>Peyton picked this improvement after ${row.ownership.healthyChecks} successful checks.</p>`}
  ${
    managing &&
-   html`<p>Automatic improvements · Up to ${row.ownership.remaining} more by ${new Date(row.expiresAt).toLocaleDateString()}. Peyton waits for three healthy checks before choosing the next suggestion. Giving new feedback ends this cycle.</p>
+   html`${weekly ? html`<p>Weekly improvements are on. Peyton waits seven days after each delivery and needs three healthy checks. ${ready && (!ideas.length ? 'No new suggestions to build.' : reviewAt > Date.now() ? 'Next review from ' + new Date(reviewAt).toLocaleString() + '.' : 'Waiting for a fresh check and available capacity.')}</p>` : html`<p>Automatic improvements · Up to ${row.ownership.remaining} more by ${new Date(row.expiresAt).toLocaleDateString()}. Peyton waits for three healthy checks before choosing the next suggestion. Giving new feedback ends this cycle.</p>`}
  <form data-objective="${project.id}">${binding}<input type="hidden" name="stopOwnership" value="yes"><button class="button" type="submit">Stop future improvements</button></form>`
  }
  ${row.ownership?.stoppedAt && html`<p>Future improvements stopped. Current work and health checks continue.</p>`}
+ ${
+   latest &&
+   ready &&
+   canBuild &&
+   !paid &&
+   !weekly &&
+   project.privateApp &&
+   row.product?.alternative &&
+   live &&
+   html`<details><summary>Keep improving weekly</summary>
+ <p>Peyton can choose, test and privately deploy one suggestion per week using your subscription, starting in seven days. This replaces any shorter schedule and continues through feedback and repairs until you stop it here. ${row.autoRepair && 'Peyton can also make one repair per release following repeated failures.'}</p>
+ <form data-objective="${project.id}">${binding}<input type="hidden" name="startWeekly" value="yes"><input type="hidden" name="provider" value="${row.provider}"><input type="hidden" name="updatedAt" value="${project.updatedAt}"><button type="submit" class="button">Start weekly improvements</button></form></details>`
+ }
  ${watch && watch.objective === row.id && watch.lastPass && html`<p class="hint">Last successful repeat check · ${new Date(watch.lastPass).toLocaleString()} · ${watch.passed} passed · ${watch.missed} missed</p>`}
  <div class="actions">
  ${(live || previousLive) && html`<form data-site="${project.id}"><input type="hidden" name="action" value="open"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button primary">Open app</button></form>`}

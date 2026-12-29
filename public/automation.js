@@ -353,17 +353,23 @@ export function createAutomationUI({
       form.reset();
       await refresh();
       notify(
-        values.acceptDelivery === 'yes'
-          ? 'Your acceptance has been recorded.'
-          : values.feedback === 'yes'
-            ? 'Feedback received. Peyton will build and verify the next version.'
-            : form.dataset.site
-              ? 'Private app updated.'
-              : values.retry
-                ? 'Retrying deployment.'
-                : values.cancel
-                  ? 'Goal removed.'
-                  : 'Goal queued. Peyton will start when ready.'
+        values.startWeekly === 'yes'
+          ? 'Weekly improvements are on. Peyton will wait at least seven days before choosing an update.'
+          : values.stopOwnership === 'yes'
+            ? 'Future improvements stopped. Current work and checks continue.'
+            : values.dismissIdea === 'yes'
+              ? 'Peyton will skip that suggestion.'
+              : values.acceptDelivery === 'yes'
+                ? 'Your acceptance has been recorded.'
+                : values.feedback === 'yes'
+                  ? 'Feedback received. Peyton will build and verify the next version.'
+                  : form.dataset.site
+                    ? 'Private app updated.'
+                    : values.retry
+                      ? 'Retrying deployment.'
+                      : values.cancel
+                        ? 'Goal removed.'
+                        : 'Goal queued. Peyton will start when ready.'
       );
       return true;
     }

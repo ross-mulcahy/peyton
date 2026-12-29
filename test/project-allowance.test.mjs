@@ -456,6 +456,7 @@ test('one private app request creates an isolated project, revocable allowance a
   await send({ rateAt: 'stale' }, 409);
   await send({ requestId: [body.requestId] }, 409);
   await send({ manageProduct: true }, 409);
+  await send({ weekly: true }, 409);
   assert.equal(f.app.store.all('projects').length, 1);
   assert.deepEqual((await f.state()).objectives, []);
   const p = await send();

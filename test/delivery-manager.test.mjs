@@ -143,6 +143,13 @@ test('the manager distinguishes paused, unconfirmed, verified and accepted work 
   assert.match(view(), /Open app/);
   assert.match(view(), /Stop future improvements/);
   assert.doesNotMatch(view(), /This meets my goal|Give feedback|Internal planning detail/);
+  const current = data.objectives.at(-1);
+  current.expiresAt = new Date(0).toISOString();
+  current.ownership = { parent: completed.id, weeklySince: new Date(0).toISOString(), healthyChecks: 3 };
+  assert.match(view(), /Weekly improvements are on/);
+  assert.match(view(), /Stop future improvements/);
+  current.ownership.stoppedAt = 'today';
+  assert.doesNotMatch(view(), /Stop future improvements/);
   data.projectSites[0].status = 'suspect';
   assert.doesNotMatch(view(), /Open app/);
   assert.match(managerStatus(data, project, 1).status, /decision/);

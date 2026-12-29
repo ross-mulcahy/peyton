@@ -339,6 +339,27 @@ test('automatic improvements require a current matching healthy private app and 
   assert.equal(next({ dismissedIdeas: [{ index: 1 }] }), 0);
   assert.equal(next({ dismissedIdeas: [{ index: 1 }, { index: 0 }] }), undefined);
   assert.equal(next({}, {}, 10000), undefined);
+  const day = 86400000;
+  const iso = n => new Date(n * day).toISOString();
+  const continuous = { ...row, verifiedAt: iso(1), ownership: { weeklySince: iso(2) } };
+  const replay = (n, change = {}, lastPass = n) =>
+    next(
+      { ...continuous, ...change },
+      { nextCheckAt: iso(n + 1), outcomeWatch: { ...watch, lastPass: iso(lastPass) } },
+      n * day
+    );
+  assert.equal(replay(8), undefined);
+  assert.equal(replay(9, {}, 8.9999), undefined);
+  assert.equal(replay(9), 1);
+  assert.equal(replay(80), 1);
+  assert.equal(replay(80, { verifiedAt: iso(74) }), undefined);
+  assert.equal(replay(80, { ownership: { weeklySince: iso(1), stoppedAt: iso(70) } }), undefined);
+  assert.equal(replay(80, { ownership: { weeklySince: 'invalid' } }), undefined);
+  assert.equal(replay(80, { ownership: { weeklySince: iso(2), remaining: 1 } }), undefined);
+  assert.equal(replay(80, { grantId: 'paid' }), undefined);
+  assert.equal(replay(80, { verifiedAt: null }), undefined);
+  assert.equal(replay(80, { provider: 'anthropic' }), undefined);
+  assert.equal(replay(80, { dismissedIdeas: [{ index: 1 }, { index: 0 }] }), undefined);
   assert.equal(nextImprovement(project, [row, { status: 'queued' }], site, 9500), undefined);
   for (const patch of [
     { ownership: null },
