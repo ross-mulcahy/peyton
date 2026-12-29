@@ -4,6 +4,18 @@ Maintained baseline · 8 December 2026
 
 This document consolidates the agreed product scope and implemented contracts. It is a maintained requirements baseline, not a verbatim transcript of the development conversation or a claim that every external integration has been independently verified. Update it when behavior or scope changes. The [user guide](USER_GUIDE.md) describes operating details; [AGENTS.md](../AGENTS.md) defines release practices. Where the user guide and this document disagree, this document wins and the guide should be corrected.
 
+## Customer ownership and traceability
+
+**CT-01** The customer owns the outcome. Peyton owns delivery. The customer describes a goal in their own words and can return to try a verified result and give feedback. Assume no technical knowledge. Use feedback to inform subsequent work without silently widening scope.
+
+**CT-02** Peyton owns the plan, ticket sequencing, technical choices, implementation, independent review, testing, integration, authorized deployment and recovery. Use saved context and reversible defaults. Keep technical troubleshooting with Peyton. Ask only for a material choice that cannot safely be inferred, a fact only the customer can provide or required authorization. Explain the effect and recommend a path in plain language. Continue independent work where possible. Existing access, spending, Space, review, acceptance and release boundaries remain in force.
+
+**CT-03** Make inspection optional at every stage. Show current progress, holds and verified results. Distinguish planned, running, reported, checked, delivered and customer-accepted work. Never claim a repair is underway without scheduled or active work. A hold must be understandable without reading technical evidence.
+
+**CT-04** Project history links retained goals, plans, tickets, dependencies, revisions, questions and corrections, decisions, work attempts, checks, reviews and delivery records within the selected project and Space. Provide chronological inspection, filtering by activity or ticket, and access to the underlying tickets and runs. Keep prior status snapshots on ticket, queue and submitted goal transitions. Keep reasons concise and distinguish proposals, applied decisions and superseded choices. Worker reports explain consequential choices and their reasons. They cannot authorize work or prove completion. Keep secrets and private reasoning out of explanations.
+
+**CT-05** Do not reconstruct missing history. This view uses retained records, including the latest twelve private app health transitions. Earlier versions may lack transitions and reasons. Deleted records and history left on a previous coordinator remain outside this view. New workflows must preserve traceability alongside unattended operation.
+
 ## Customer goal delivery
 
 **GD-01** Home accepts a single goal in the current Space. Starting it delegates reversible implementation choices and authorizes a new local project with isolated ticket copies, offline checks and subscription workers. Respect Space restrictions, independent review settings, pause, Stop and a shared time and token budget including the planning run. No automatic metered API fallback or expansion of access. Publishing requires an explicit selection under GD-14 or GD-17.

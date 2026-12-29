@@ -140,7 +140,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     const runById = new Map(runs.map(run => [run.id, run]));
     const available = state.data.goalAvailable?.[state.workspace] !== false;
     return html`<section class="panel"><div class="toolbar"><h2>Build from a goal</h2><button class="button primary" type="button" data-action="goal-build" ${!available && 'disabled'}>Build from goal</button></div>
-  <p>${available ? 'Describe the result. Peyton plans the tickets, builds and tests each change, then delivers a working copy for feedback.' : 'Goal builds need a subscription worker and independent review enabled in this Space.'}</p>
+  <p>${available ? 'Describe the result you want. Peyton plans, builds and tests it for you. Follow progress in Project history or come back to try the finished product and give feedback.' : 'Goal builds need a subscription worker and independent review enabled in this Space.'}</p>
   ${care.portfolio(builds)}
   ${builds.map(({ project, mission, total, verified, active }) => {
     const plan = runs.find(r => r.projectId === project.id && r.goal);
@@ -223,7 +223,7 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
        );
      })}</ol>`
    }</details></div>
-   <div class="actions">${checkedWeb && deployment?.status !== 'starting' && html`<button type="button" class="button" data-action="${online ? 'goal-offline' : 'goal-deploy'}" data-id="${project.id}">${online ? 'Stop local app' : 'Start local app'}</button>`}${preview && html`<button type="button" class="button" data-action="goal-preview" data-id="${project.id}">Preview app</button>`}${delivery && !state.data.linuxHost && html`<button type="button" class="button" data-action="goal-reveal" data-id="${project.id}">Show in Finder</button>`}${delivery && !project.goalHandedOff && html`<button type="button" class="button primary" data-action="goal-build" data-id="${project.id}" ${!available && 'disabled'}>Give feedback</button>`}${(planning || building) && html`<button type="button" class="button" data-action="goal-stop" data-id="${project.id}">Stop</button>`}</div></article>`;
+   <div class="actions"><button type="button" class="text-button" data-action="project-history" data-id="${project.id}">Project history</button>${checkedWeb && deployment?.status !== 'starting' && html`<button type="button" class="button" data-action="${online ? 'goal-offline' : 'goal-deploy'}" data-id="${project.id}">${online ? 'Stop local app' : 'Start local app'}</button>`}${preview && html`<button type="button" class="button" data-action="goal-preview" data-id="${project.id}">Preview app</button>`}${delivery && !state.data.linuxHost && html`<button type="button" class="button" data-action="goal-reveal" data-id="${project.id}">Show in Finder</button>`}${delivery && !project.goalHandedOff && html`<button type="button" class="button primary" data-action="goal-build" data-id="${project.id}" ${!available && 'disabled'}>Give feedback</button>`}${(planning || building) && html`<button type="button" class="button" data-action="goal-stop" data-id="${project.id}">Stop</button>`}</div></article>`;
   })}</section>`;
   }
   async function handle(action, key) {

@@ -67,6 +67,7 @@ export function createRunRecord({ waitingFor, providerName, date }) {
 
   function resultSummary(result) {
     return html`<p class="prewrap">${result.summary}</p>
+      ${Array.isArray(result.deliveryDecisions) && result.deliveryDecisions.length > 0 && html`<h3>Reported decisions</h3><ul>${result.deliveryDecisions.map(d => html`<li><strong>${d?.choice}</strong> — ${d?.reason}</li>`)}</ul>`}
       ${
         result.deliverables?.length > 0 &&
         html`<h3>Deliverables & evidence</h3>

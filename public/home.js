@@ -95,7 +95,7 @@ export function createHome({ state, api, refresh, notify, openDialog, modal, ren
       ${mission?.resolvedDecisions?.length > 0 && html`<p>Applied saved preferences on ${mission.resolvedDecisions.length} tickets for decision review.</p>`}
       ${resolutionSummary(data, project)}
       ${evidencePanel(data, project, date)}
-      <div class="actions">${action('delivery', project.id, 'Delivery review')}${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
+      <div class="actions">${action('project-history', project.id, 'Project history')}${action('delivery', project.id, 'Delivery review')}${action('project', project.id, 'Board')}${action('knowledge', project.id, 'Knowledge')}${action('routines', project.id, 'Routines')}</div></article>`;
     };
     return html`<div class="delivery-home">${pageHeading('Home', 'Since ' + date(since), action('caught-up', workspace, 'Mark caught up'))}
       ${goals.view(progress, runs)}
