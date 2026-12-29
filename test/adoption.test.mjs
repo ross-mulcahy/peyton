@@ -268,6 +268,10 @@ test('private web assets survive copying and acceptance while unsupported inputs
   const asset = 'web/ups.svg';
   const icon = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>';
   await writeFile(join(folder, asset), icon);
+  const extra = 'test/peyton-feedback.steps.json';
+  await mkdir(join(folder, 'test'));
+  await writeFile(join(folder, extra), '{"steps":[]}');
+  assert.equal((await adoptionFiles(folder, dataDir)).has(extra), false);
   assert.equal((await adoptionFiles(folder, dataDir)).has(asset), false);
   const options = {
     folder,
@@ -279,9 +283,11 @@ test('private web assets survive copying and acceptance while unsupported inputs
   };
   const { path } = await createWorkspace(options);
   assert.equal(await readFile(join(path, asset), 'utf8'), icon);
+  assert.equal(await readFile(join(path, extra), 'utf8'), '{"steps":[]}');
   const check = async () => screenPrivateAssets(path, dataDir, await scanFolder(path, { goal: true }), true);
   await check();
   for (const [file, reason] of [
+    ['test/unrelated.json', /screening/],
     ['web/runtime.test.js', /tests outside/],
     ['web/key.private.svg', /screening/],
     ['peyton.test-profile.json', /supplies/]

@@ -1,0 +1,140 @@
+import { html } from './html.js';
+import { providerDisplay, providerName } from './provider-display.js';
+import { reviewerFor } from './space-spending.js';
+
+const open = row => !['delivered', 'withdrawn', 'cancelled'].includes(row.status);
+const link = (action, id, title) =>
+  html`<button type="button" class="button" data-action="${action}" data-id="${id}">${title}</button>`;
+function suggestion(history, site) {
+  const faults = site?.healthHistory?.filter(h => ['rolled_back', 'blocked'].includes(h.status)).length ?? 0;
+  if (faults)
+    return (
+      'Peyton recorded ' +
+      faults +
+      ' service interruptions or rollbacks. Prioritise a recovery screen that protects unfinished work.'
+    );
+  const repairs = history.filter(h => h.repairOf && h.status === 'delivered').length;
+  if (repairs)
+    return 'After ' + repairs + ' verified repairs, expand checks to cover the next action after the repaired step.';
+  if (history.filter(h => h.feedbackFor && h.status === 'delivered').length >= 2)
+    return 'You have refined this product at least twice. Check whether the most common task could take fewer steps.';
+  if (history.at(-1)?.acceptedAt && !history.at(-1)?.journey)
+    return 'The last handoff relied on automated tests and review. For a web product, add a browser check of the main customer task.';
+  return '';
+}
+
+export function managerStatus(data, project, decisions = 0) {
+  const belongs = row => row.projectId === project.id && row.workspace === project.workspace && !row.deletedAt;
+  const history = (data.objectives ?? []).filter(r => belongs(r) && r.status !== 'cancelled');
+  if (!history.length) return null;
+  const site = data.projectSites?.find(belongs);
+  const pending = history.filter(open);
+  const row = pending.find(r => r.repairOf) ?? pending[0] ?? history.at(-1);
+  const live =
+    !!row.release &&
+    site?.active === row.release &&
+    site.objectiveId === row.id &&
+    !site.stopped &&
+    site.status === 'healthy' &&
+    Date.parse(site.nextCheckAt) > Date.now();
+  const tickets = (data.tickets ?? []).filter(
+    t => belongs(t) && t.objectiveId === row.id && row.ticketIds?.includes(t.id)
+  );
+  const held = data.queue?.some(
+    j => belongs(j) && tickets.some(t => t.id === j.ticketId) && ['paused', 'awaiting_approval'].includes(j.status)
+  );
+  const latestRun = (data.runs ?? []).find(
+    r =>
+      r.projectId === project.id &&
+      (!r.workspace || r.workspace === project.workspace) &&
+      r.status === 'running' &&
+      tickets.some(t => t.id === r.ticketId)
+  );
+  const checked = tickets.filter(
+    t => t.verified?.tree && t.verified.revision === t.revision && ['review', 'done'].includes(t.status)
+  ).length;
+  const ready =
+    row.status === 'delivered' &&
+    row.proof?.length > 0 &&
+    tickets.length === row.ticketIds.length &&
+    tickets.every(t =>
+      row.proof.some(
+        p =>
+          p.ticketId === t.id &&
+          p.revision === t.revision &&
+          p.tree === t.verified?.tree &&
+          ['review', 'done'].includes(t.status) &&
+          !t.workCopy?.revertedAt
+      )
+    ) &&
+    (!row.release || live);
+  let status;
+  if (decisions) status = 'A decision needs your attention below.';
+  else if (row.status === 'withdrawn') status = 'This version was withdrawn.';
+  else if (open(row) && data.queueSettings?.paused) status = 'Work is paused.';
+  else if (row.status === 'held' || held)
+    status = 'Work is on hold. Peyton has kept the last results. No new attempt is scheduled for this step.';
+  else if (open(row) && row.retryAt) status = 'Peyton will retry after ' + new Date(row.retryAt).toLocaleString() + '.';
+  else if (row.repairOf && open(row)) status = 'A repair is in progress or waiting to start.';
+  else if (row.status === 'queued') status = 'Waiting to start.';
+  else if (row.status === 'planning') status = 'Peyton is planning the work.';
+  else if (row.status === 'building') {
+    if (latestRun?.type === 'review') status = 'An independent reviewer is checking the changes.';
+    else if (latestRun?.type === 'verification') status = 'Peyton is testing the result.';
+    else if (row.ticketIds?.length && checked === row.ticketIds.length)
+      status = 'Peyton is checking the finished version before delivery.';
+    else status = 'Peyton is building and checking your changes.';
+  } else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
+  else status = row.acceptedAt ? 'You accepted this result.' : 'Ready for you to try.';
+  return { row, live, site, ready, status, checked, waiting: pending.length, idea: suggestion(history, site) };
+}
+
+export function managerCard(state, project, decisions) {
+  if (state.workspace !== project.workspace) return '';
+  const info = managerStatus(state.data, project, decisions);
+  if (!info) return '';
+  const { row, live, site, ready, status, checked, waiting, idea } = info;
+  const review = reviewerFor(state),
+    grant = state.data.projectAllowances?.[project.id];
+  const paid = providerDisplay(row.provider).metered;
+  const canBuild =
+    review?.enabled &&
+    review.provider === row.provider &&
+    state.data.connections?.[row.provider]?.available &&
+    state.data.providerPolicies?.[state.workspace]?.includes(row.provider) &&
+    (!paid ||
+      (grant?.active &&
+        grant.includeGoals &&
+        grant.provider === row.provider &&
+        !grant.uncertain &&
+        grant.maxUsd > grant.spentUsd &&
+        Date.parse(grant.expiresAt) > Date.now()));
+  const field = (name, value) => html`<input type="hidden" name="${name}" id="${name}-${row.id}" value="${value}">`;
+  const binding = html`<input type="hidden" name="deliveryId" value="${row.id}"><input type="hidden" name="deliveryAt" value="${row.updatedAt}">`;
+  const route = '/api/projects/' + project.id + '/objectives';
+  return html`<article class="panel home-card delivery-manager"><h3>${project.name}</h3>
+ <p class="prewrap">${row.repairOf ? 'Restore the last working experience' : row.brief}</p>
+ ${open(row) && row.ticketIds?.length > 0 && html`<label>${checked} of ${row.ticketIds.length} steps verified<progress value="${checked}" max="${row.ticketIds.length}"></progress></label>`}
+ <p><strong>${status}</strong>${waiting > 1 && html` ${waiting - 1} more goals waiting.`}</p>
+ ${ready && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
+ ${site && !live && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
+ <div class="actions">
+ ${live && html`<form data-site="${project.id}"><input type="hidden" name="action" value="open"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button primary">Open app</button></form>`}
+ ${ready && !live && link('ticket', row.ticketIds.at(-1), 'View result')}
+ ${ready && !row.acceptedAt && html`<form data-objective="${project.id}">${binding}<input type="hidden" name="acceptDelivery" value="yes"><button type="submit" class="button">This meets my goal</button></form>`}
+ ${link('project-history', project.id, 'Project history')}${link('project', project.id, 'Open project')}
+ </div>
+ ${ready && !row.acceptedAt && html`<p class="hint">Accepting records your feedback. It does not change original files or grant more access.</p>`}
+ ${ready && idea && html`<p class="notice">Suggested improvement · ${idea} Nothing has been scheduled.</p>`}
+ ${
+   ready &&
+   canBuild &&
+   html`<details><summary>Give feedback</summary>
+ <form id="feedback-${row.id}" action="${route}" method="post" data-objective="${project.id}">
+ ${field('deliveryId', row.id)}${field('deliveryAt', row.updatedAt)}${field('updatedAt', project.updatedAt)}${field('provider', row.provider)}${field('grantId', paid ? grant.grantId : '')}${field('feedback', 'yes')}${field('deploy', row.journey ? 'on' : 'off')}${field('autoRepair', row.autoRepair ? 'on' : 'off')}
+ <div class="field"><label for="comment-${row.id}">What would you like to change?</label><textarea id="comment-${row.id}" rows="3" name="brief" required maxlength="12000"></textarea></div>
+ <p class="hint">Peyton will plan, build and check your changes${row.journey ? ' and update this private app' : ''}. ${row.autoRepair ? 'Includes one repair for repeated failures. ' : ''}${providerName(row.provider)} receives relevant files and results. ${paid ? 'Uses your remaining project allowance of up to $' + Math.max(0, grant.maxUsd - grant.spentUsd).toFixed(2) + '.' : 'Uses your existing subscription.'}</p>
+ <button type="submit" class="button primary">Build these changes</button></form></details>`
+ }
+ </article>`;
+}

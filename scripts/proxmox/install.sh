@@ -59,8 +59,12 @@ ExecStartPre=/usr/local/bin/node scripts/proxmox/preflight.mjs
 ExecStart=/usr/local/bin/node server.mjs --guest
 Environment=HOME=/var/lib/peyton-home PORT=4311 PATH=/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=-/etc/peyton.env
-Restart=on-failure
-RestartSec=10
+# Recover after unexpected clean exits too. An explicit systemctl stop
+# remains stopped. Allow a missing volume time to return between attempts.
+Restart=always
+RestartSec=15
+RestartSteps=4
+RestartMaxDelaySec=5min
 TimeoutStopSec=45
 UMask=0077
 NoNewPrivileges=yes

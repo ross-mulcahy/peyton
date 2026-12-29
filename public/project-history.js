@@ -72,7 +72,38 @@ export function projectHistory(data, workspace, id) {
       [d.text, d.rationale && 'Why — ' + d.rationale].filter(Boolean).join('\n')
     );
   for (const g of goals) {
-    add('plan', g.createdAt, g.repairOf ? 'Repair requested' : 'Goal submitted', g.brief, null, g.runId, g.ticketIds);
+    if (g.acceptedAt)
+      add('decision', g.acceptedAt, 'Customer accepted this result', g.brief, null, g.runId, g.ticketIds);
+    if (g.verifiedAt)
+      add(
+        'check',
+        g.verifiedAt,
+        'Peyton verified the delivery',
+        g.proof?.length + ' tickets matched their checks and independent reviews.',
+        null,
+        g.runId,
+        g.ticketIds
+      );
+    const original = goals.find(other => other.id === g.feedbackFor);
+    if (original)
+      add(
+        'decision',
+        g.createdAt,
+        'Feedback on a previous delivery',
+        g.brief,
+        null,
+        original.runId,
+        original.ticketIds
+      );
+    add(
+      'plan',
+      g.createdAt,
+      g.repairOf ? 'Repair requested' : g.feedbackFor ? 'Feedback queued' : 'Goal submitted',
+      g.brief,
+      null,
+      g.runId,
+      g.ticketIds
+    );
     for (const step of g.statusHistory ?? [])
       add(
         'delivery',
@@ -177,6 +208,15 @@ export function projectHistory(data, workspace, id) {
   }
   for (const job of jobs) {
     const t = byId.get(job.ticketId);
+    if (job.reviewRetry)
+      add(
+        'check',
+        job.reviewRetry.at,
+        'Independent review rescheduled',
+        'The connection was interrupted. Peyton kept the checked build.',
+        t,
+        job.reviewRetry.runId
+      );
     for (const step of job.statusHistory ?? [])
       add('ticket', step.at, 'Queue · ' + label(step.status), step.reason, t, step.runId);
     add('ticket', job.updatedAt ?? job.createdAt, 'Queue · ' + label(job.status), job.reason, t, job.activeRunId);
@@ -208,6 +248,8 @@ export function projectHistory(data, workspace, id) {
       r.id,
       r.importedTicketIds
     );
+    if (Array.isArray(r.result?.internalTasks))
+      add('decision', at, 'Technical work kept with Peyton', r.result.internalTasks.join('\n'), t, r.id);
     if (Array.isArray(r.result?.deliveryDecisions))
       for (const d of r.result.deliveryDecisions) {
         if (d?.choice && d?.reason)

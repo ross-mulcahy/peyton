@@ -289,6 +289,16 @@ test('only the authoring private ticket may generate and correct its own browser
   await api.publish();
   assert.equal(await readFile(path(file), 'utf8'), journey);
   await assert.rejects(write(await start(), file, '{}'));
+  const extra = 'test/peyton-feedback.steps.json';
+  const followup = await start();
+  await write(followup, extra, journey);
+  assert.equal((await check(followup)).passed, true);
+  await followup.publish();
+  assert.equal(await readFile(path(extra), 'utf8'), journey);
+  await assert.rejects(write(await start(), 'test/not-allowed.json', journey));
+  run.context.project.privateApp = false;
+  await assert.rejects(write(await start(), extra, journey));
+  run.context.project.privateApp = true;
   run.context.ticket.workCopy = { generatedJourney: true };
   await write(await start(), file, '{"steps":[{}]}');
 });

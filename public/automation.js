@@ -353,13 +353,17 @@ export function createAutomationUI({
       form.reset();
       await refresh();
       notify(
-        form.dataset.site
-          ? 'Private app updated.'
-          : values.retry
-            ? 'Retrying deployment.'
-            : values.cancel
-              ? 'Goal removed.'
-              : 'Goal queued. Peyton will start when ready.'
+        values.acceptDelivery === 'yes'
+          ? 'Your acceptance has been recorded.'
+          : values.feedback === 'yes'
+            ? 'Feedback received. Peyton will build and verify the next version.'
+            : form.dataset.site
+              ? 'Private app updated.'
+              : values.retry
+                ? 'Retrying deployment.'
+                : values.cancel
+                  ? 'Goal removed.'
+                  : 'Goal queued. Peyton will start when ready.'
       );
       return true;
     }

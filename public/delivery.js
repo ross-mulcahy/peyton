@@ -1,4 +1,4 @@
-import { nextStep, todoList, isDecision } from './next-step.js';
+import { nextStep, todoList, isDecision, managedReview } from './next-step.js';
 import { verifiedByPeyton } from './ui-state.js';
 
 // Shared by Home and scheduled briefings. Keep execution history distinct from current acceptance.
@@ -12,7 +12,7 @@ export function delivery(data, workspace, since, projectId = '') {
   const runs = data.runs.filter(r => scope.has(r.projectId) && !r.deletedAt && (!r.ticketId || byId.has(r.ticketId)));
   const scoped = { ...data, tickets, projects, runs };
   const todo = todoList(scoped, { workspace });
-  const reviews = tickets.filter(t => !t.goalRunId && t.status === 'review');
+  const reviews = tickets.filter(t => !t.goalRunId && t.status === 'review' && !managedReview(t, data));
   const decisions = todo.filter(row => !row.ticket.goalRunId && isDecision(row.kind));
   const events = [];
   for (const ticket of tickets)
