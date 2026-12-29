@@ -31,8 +31,12 @@ export function privateAppPanel(state) {
         : html`<p class="hint">Uses your existing subscription.</p>`
     }
     <p class="hint">The worker receives the goal, source and test results. The app can read and write its own SQLite data. Chrome and Gitleaks are required.</p>
-    <div class="checkbox"><input type="checkbox" name="autoRepair" id="private-repair" checked><label for="private-repair">Allow one automatic repair ticket after repeated startup or interaction failures within the same seven-day limit.</label></div>
-    ${!paid && html`<div class="checkbox"><input type="checkbox" name="manageProduct" id="private-improve"><label for="private-improve">Keep improving this app for up to seven days. After three healthy checks per release, Peyton can choose, build and privately deploy up to two improvements using your subscription. You can stop future improvements from Home.</label></div>`}
+    <div class="checkbox"><input type="checkbox" name="autoRepair" id="private-repair" checked><label for="private-repair">Allow one repair per release after repeated failures. The same seven-day limit applies unless weekly improvements are active.</label></div>
+    ${
+      !paid &&
+      html`<div class="field"><label for="private-improve">After delivery</label><select name="manageProduct" id="private-improve"><option value="off">Only make changes I request</option><option value="on">Up to two improvements in the first seven days</option><option value="weekly">Keep improving weekly until I stop it</option></select>
+    <p class="hint">With automatic improvements, Peyton chooses, tests and privately deploys changes using your subscription after three healthy checks. Weekly improvements wait at least seven days after each release and continue through feedback and repairs. Stop them from Home.</p></div>`
+    }
     <button class="button primary" type="submit">Build and deploy privately</button>
     <p role="status"></p></form>`
        : html`<p class="hint">Connect a coding worker and select it for independent review in Spending controls. For an API worker, confirm prices and set a positive review allowance first.</p>`
@@ -60,6 +64,7 @@ export function bindPrivateApp(projectForm, { api, workspace, created }) {
         requestId,
         autoRepair: values.autoRepair === 'on',
         manageProduct: values.manageProduct === 'on',
+        weekly: values.manageProduct === 'weekly',
         approve: true,
         ...(values.maxUsd ? { maxUsd: Number(values.maxUsd) } : {})
       });

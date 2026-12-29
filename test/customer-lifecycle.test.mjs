@@ -198,7 +198,25 @@ test(
     const stopped = await post(url, stopRequest);
     assert.ok(stopped.ownership.stoppedAt);
     await post(url, stopRequest, 409);
-    const binding = { deliveryId: row.id, deliveryAt: stopped.updatedAt };
+    const start = {
+      deliveryId: row.id,
+      deliveryAt: stopped.updatedAt,
+      startWeekly: true,
+      provider,
+      updatedAt: project.updatedAt
+    };
+    await post(url, start, 409);
+    await post(url, { ...start, approve: true, updatedAt: 'stale' }, 409);
+    const weekly = await post(url, { ...start, approve: true });
+    assert.ok(weekly.ownership.weeklySince);
+    assert.deepEqual(
+      weekly.ownershipEvents.map(e => e.action),
+      ['stop', 'weekly']
+    );
+    assert.equal(weekly.ownership.remaining, undefined);
+    assert.equal(weekly.expiresAt, row.expiresAt);
+    await post(url, { ...start, approve: true }, 409);
+    const binding = { deliveryId: row.id, deliveryAt: weekly.updatedAt };
     const modified = structuredClone(second);
     modified.report.checks.at(-1).digest = 'wrong';
     app.store.put('runs', modified);
@@ -221,6 +239,11 @@ test(
     await post(url, { ...request, ideaIndex: 1 }, 409);
     const next = await post(url, { ...request, ideaIndex: 0 });
     assert.equal(next.feedbackFor, row.id);
+    // The superseded short permission belongs to the original decision only.
+    assert.equal(weekly.ownership.previousShortCycle, true);
+    assert.deepEqual(next.ownership, { weeklySince: weekly.ownership.weeklySince });
+    const stop = await post(url, { deliveryId: next.id, deliveryAt: next.updatedAt, stopOwnership: true });
+    assert.ok(stop.ownership.stoppedAt);
     assert.equal(next.brief, ideas[0].change + '\nSuccess means ' + ideas[0].measure);
     await post(url, { ...request, ideaIndex: 0 }, 409);
   }

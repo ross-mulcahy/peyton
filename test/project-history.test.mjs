@@ -144,7 +144,24 @@ test('history follows plans, corrections, evidence and reviews only inside the a
       delivery: { at, receipts: [{ ticketId: 'ticket', checksRunId: 'r', tests: 7 }] }
     }
   ];
+  data.projectSites = [{ ...member, healthHistory: [{ at, status: 'healthy', recovery: 'reconnected' }] }];
+  data.objectives = [
+    ...(data.objectives ?? []),
+    {
+      ...member,
+      id: 'weekly',
+      createdAt: at,
+      ownership: { weeklySince: at, stoppedAt: at },
+      ownershipEvents: [
+        { at, action: 'weekly' },
+        { at, action: 'stop' }
+      ]
+    }
+  ];
   const model = projectHistory(data, 'work', 'p');
+  assert.equal(model.entries.filter(e => e.title === 'Weekly improvements enabled').length, 1);
+  assert.equal(model.entries.filter(e => e.title === 'Future improvements stopped').length, 1);
+  assert.ok(model.entries.some(e => e.title === 'Private connection restored and checked'));
   assert.equal(model.entries.find(e => e.title.startsWith('Repair plan')).run, run);
   assert.equal(model.entries.find(e => e.detail === '7 tests passed').ticket, ticket);
   assert.equal(model.status, 'Some work is on hold');

@@ -75,18 +75,30 @@ export function projectHistory(data, workspace, id) {
     for (const entry of g.readinessRetries ?? [])
       add('check', entry.at, 'Planning connection retry scheduled', 'No planning work was repeated.');
     if (g.ownership) {
-      add(
-        'decision',
-        g.createdAt,
-        g.ownership.parent ? 'Peyton selected an improvement' : 'Automatic improvements enabled',
-        g.ownership.parent
-          ? 'After ' + g.ownership.healthyChecks + ' successful checks. ' + g.brief
-          : 'Up to two improvements in seven days using the existing subscription.',
-        null,
-        g.runId,
-        g.ticketIds
-      );
-      if (g.ownership.stoppedAt)
+      for (const event of g.ownershipEvents ?? []) {
+        if (event.action === 'weekly')
+          add(
+            'decision',
+            event.at,
+            'Weekly improvements enabled',
+            'One private improvement per week at most, using the existing subscription until stopped.'
+          );
+        if (event.action === 'stop')
+          add('decision', event.at, 'Future improvements stopped', 'No further suggestions will start automatically.');
+      }
+      if (g.ownership.parent || g.ownership.previousShortCycle || g.ownership.remaining !== undefined)
+        add(
+          'decision',
+          g.createdAt,
+          g.ownership.parent ? 'Peyton selected an improvement' : 'Automatic improvements enabled',
+          g.ownership.parent
+            ? 'After ' + g.ownership.healthyChecks + ' successful checks. ' + g.brief
+            : 'Up to two improvements in seven days using the existing subscription.',
+          null,
+          g.runId,
+          g.ticketIds
+        );
+      if (g.ownership.stoppedAt && !g.ownershipEvents?.some(event => event.at === g.ownership.stoppedAt))
         add(
           'decision',
           g.ownership.stoppedAt,
@@ -393,7 +405,9 @@ export function projectHistory(data, workspace, id) {
     add(
       'delivery',
       event.at,
-      'Private app · ' + label(event.status),
+      event.recovery === 'reconnected' && event.status === 'healthy'
+        ? 'Private connection restored and checked'
+        : 'Private app · ' + label(event.status),
       [event.reason, event.release && 'Release ' + event.release].filter(Boolean).join('\n')
     );
   const receipt = data.deliveries?.find(belongs);
@@ -403,7 +417,16 @@ export function projectHistory(data, workspace, id) {
       'delivery',
       mission.delivery.at ?? mission.finishedAt,
       'Build delivered',
-      [mission.delivery.tests?.count != null && mission.delivery.tests.count + ' tests passed', mission.delivery.hash]
+      [
+        mission.delivery.tests?.count != null && mission.delivery.tests.count + ' tests passed',
+        mission.delivery.team &&
+          (mission.delivery.team.sharedTextChecks
+            ? 'A mobile viewer saw an editor’s change'
+            : mission.delivery.team.writes
+              ? 'Shared save checked across accounts'
+              : 'Team permissions checked with sample data'),
+        mission.delivery.hash
+      ]
         .filter(Boolean)
         .join('\n'),
       null,

@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rename } from 'node:fs/promises';
+import { mkdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createStore, id, now } from '../lib/store.mjs';
 import { createProjectSites } from '../lib/server/project-sites.mjs';
 import { createObjectives, checkObjectiveWorker } from '../lib/server/objectives.mjs';
 import { initializeSite, openSite } from '../lib/hosted-app.mjs';
+import { servePrivateSite } from '../lib/hosted-server.mjs';
+import { suiteId } from '../lib/customer-outcome.mjs';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 
 async function fixture(t) {
@@ -22,12 +24,13 @@ async function fixture(t) {
   let broken,
     failure = 'javascript',
     offline = false;
-  const start = () => {
+  const start = (overrides = {}) => {
     const hosts = createProjectSites(app, {
       inspect: async release => {
         if (offline) throw Error('Chrome unavailable');
         return release.hash === broken ? failure : null;
-      }
+      },
+      ...overrides
     });
     cleanup.defer(() => hosts.close());
     return hosts;
@@ -168,6 +171,135 @@ test('private sites never replace missing storage and a failed reconnect is thro
   await f.hosts.monitor();
   assert.deepEqual(f.get(), row);
   await rename(f.folder + '-missing', f.folder);
+});
+
+test('a vanished private socket is replaced and rechecked immediately without changing the app or starting code repair', async t => {
+  const f = await fixture(t);
+  await f.hosts.close();
+  const released = await f.publish('healthy', { outcomeDigest: 'example' });
+  f.track(released);
+  f.store.put('local_settings', {
+    ...f.get(),
+    outcomeWatch: {
+      release: released.release,
+      objective: released.id,
+      digest: released.outcomeDigest,
+      passed: 2,
+      missed: 0,
+      streak: 2
+    }
+  });
+  let probes = 0;
+  const listeners = [];
+  const hosts = f.start({
+    listen: async site => {
+      const listener = await servePrivateSite(site);
+      listeners.push(listener);
+      return listener;
+    },
+    inspect: async () => {
+      probes++;
+      return null;
+    }
+  });
+  await hosts.monitor();
+  assert.equal(f.get().status, 'healthy');
+  const before = f.site.pointer();
+  assert.equal(f.get().outcomeWatch.streak, 3);
+  await unlink(listeners[0].path);
+  assert.equal(listeners[0].server.listening, true);
+  assert.equal(listeners[0].connected(), false);
+  await Promise.all([hosts.monitor(), hosts.monitor()]);
+  assert.equal(listeners.length, 2);
+  assert.equal(probes, 2);
+  assert.equal(listeners[0].server.listening, false);
+  assert.equal(listeners[1].connected(), true);
+  assert.notEqual(listeners[0].path, listeners[1].path);
+  assert.deepEqual(f.site.pointer(), before);
+  assert.equal(f.get().status, 'healthy');
+  assert.equal(f.get().healthHistory.at(-1).recovery, 'reconnected');
+  assert.equal(f.get().healthHistory.at(-1).release, released.release);
+  assert.ok(f.get().outcomeWatch.streak < 2);
+  assert.doesNotMatch(JSON.stringify(f.get()), /peyton-web-/);
+  assert.equal(f.store.get('local_settings', released.id).repairId, undefined);
+  await hosts.control(f.project.id, { action: 'stop', workspace: 'personal', updatedAt: f.get().updatedAt });
+  await hosts.monitor();
+  assert.equal(listeners.length, 2);
+  assert.equal(listeners[1].server.listening, false);
+});
+
+test('rollback replays the prior independent suite and repaired releases require their own exact saved checks', async t => {
+  const f = await fixture(t);
+  const { site } = f;
+  await f.hosts.close();
+  const task = value => ({
+    task: 'Check the total',
+    steps: [
+      { action: 'click', testId: 'calculate', value: '' },
+      { action: 'text', testId: 'total', value }
+    ]
+  });
+  const suite = value => ({
+    journeySource: 'shared',
+    outcome: task(value),
+    additional: [task('zero')],
+    outcomeDigest: suiteId([task(value), task('zero')])
+  });
+  const calls = [];
+  let badFallback = false;
+  const inspect = async (release, checks) => {
+    calls.push([release.hash, checks.outcomeDigest]);
+    assert.equal(checks.release, release.hash);
+    if (
+      checks.outcomeDigest === suite('bad').outcomeDigest ||
+      (badFallback && checks.outcomeDigest === suite('old').outcomeDigest)
+    )
+      return 'customer:mobile:2';
+    return null;
+  };
+  let hosts = f.start({ inspect });
+  const check = () =>
+    hosts.control(f.project.id, { action: 'check', workspace: 'personal', updatedAt: f.get().updatedAt });
+  const good = await f.publish('old', suite('old'));
+  await check();
+  const broken = await f.publish('new', suite('bad'));
+  f.track(broken);
+  assert.equal((await check()).status, 'suspect');
+  badFallback = true;
+  assert.equal((await check()).status, 'blocked');
+  assert.equal(site.pointer().active, broken.release);
+  assert.deepEqual(calls.at(-1), [good.release, good.outcomeDigest]);
+  badFallback = false;
+  await hosts.close();
+  hosts = f.start({ inspect });
+  assert.equal((await check()).status, 'rolled_back');
+  assert.equal(site.pointer().active, good.release);
+  const fixed = { id: id(), tree: id(), journey: 'abc', ...suite('fixed') };
+  const files = new Map([['/index.html', { body: Buffer.from('corrected'), contentType: 'text/html' }]]);
+  const stage = candidate => site.publish(files, site.pointer(), candidate, async () => {});
+  assert.deepEqual(await stage(fixed), { staged: true });
+  assert.equal((await check()).status, 'healthy');
+  const hash = site.protection().candidate.release;
+  assert.deepEqual(calls.slice(-2), [
+    [good.release, good.outcomeDigest],
+    [hash, fixed.outcomeDigest]
+  ]);
+  assert.equal(site.protection().candidate.state, 'passed');
+  assert.deepEqual(await stage({ ...fixed, ...suite('bad') }), { staged: true });
+  await check();
+  assert.equal(site.protection().candidate.state, 'held');
+  assert.deepEqual(await stage({ ...fixed, ...suite('bad') }), { held: true });
+  assert.equal(site.pointer().active, good.release);
+  assert.deepEqual(await stage(fixed), { staged: true });
+  await check();
+  assert.equal(await stage(structuredClone(fixed)), hash);
+  assert.equal(site.pointer().active, hash);
+  const prior = JSON.parse(site.pointer().tracking).previousChecks;
+  assert.equal(prior.outcomeDigest, good.outcomeDigest);
+  assert.equal(prior.previousChecks, undefined);
+  assert.equal((await check()).proved, null);
+  assert.equal((await check()).proved, hash);
+  assert.deepEqual(calls.at(-1), [hash, fixed.outcomeDigest]);
 });
 
 test('repair needs prior permission, a current verified ticket and an unchanged deployment', async t => {
@@ -376,4 +508,33 @@ test('repeated customer failures roll back and retain the original independent t
   assert.equal(repair.productSource, source.id);
   f.app.objectives.incident(f.get(), next, 'customer:mobile:2');
   assert.equal(f.store.all('local_settings').length, 3);
+});
+
+test('weekly ownership permits one fresh repair after the original window only while active', async t => {
+  const f = await fixture(t);
+  const latest = await f.publish('weekly release');
+  const source = f.track(latest);
+  const weeklySince = new Date(Date.now() - 28 * 86400000).toISOString();
+  const expired = {
+    ...source,
+    expiresAt: new Date(Date.now() - 21 * 86400000).toISOString(),
+    verifiedAt: weeklySince,
+    product: { alternative: { task: 'Check saved value' } }
+  };
+  f.store.put('projects', { ...f.project, privateApp: true });
+  const site = { ...f.get(), objectiveId: source.id, release: source.release };
+  for (const ownership of [undefined, { remaining: 1 }, { weeklySince, stoppedAt: now() }]) {
+    f.store.put('local_settings', { ...expired, ownership });
+    f.app.objectives.incident(site, latest, 'javascript');
+    assert.equal(f.store.get('local_settings', source.id).repairId, undefined);
+  }
+  f.store.put('local_settings', { ...expired, ownership: { weeklySince } });
+  f.app.objectives.incident(site, latest, 'javascript');
+  const repair = f.store.get('local_settings', f.store.get('local_settings', source.id).repairId);
+  assert.equal(repair.repairOf, source.id);
+  assert.equal(repair.ownership.weeklySince, weeklySince);
+  assert.ok(Date.parse(repair.expiresAt) > Date.now());
+  assert.ok(Date.parse(repair.expiresAt) <= Date.now() + 7 * 86400000);
+  f.app.objectives.incident(site, latest, 'javascript');
+  assert.equal(f.store.all('local_settings').filter(s => s.repairOf).length, 1);
 });
