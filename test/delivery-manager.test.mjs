@@ -35,6 +35,10 @@ const run = {
 
 test('planning recovery is bounded, preserves consent and never replays paid or imported work', () => {
   assert.equal(Date.parse(planRecovery(row, run, 0).retryAt), 15000);
+  const repair = { ...row, repairOf: 'source', productSource: 'source', repairTree: 'tree', failedRelease: 'failed' };
+  assert.equal(planRecovery(repair, run, 0).planRetries, 1);
+  assert.equal(planRecovery({ ...repair, productSource: 'unrelated' }, run, 0), null);
+  assert.equal(planRecovery({ ...repair, grantId: 'paid' }, run, 0), null);
   assert.equal(Date.parse(planRecovery({ ...row, planRetries: 1 }, run, 0).retryAt), 60000);
   for (const change of [
     { planRetries: 2 },
@@ -124,6 +128,23 @@ test('the manager distinguishes paused, unconfirmed, verified and accepted work 
   data.objectives.push({ ...row, id: 'second', status: 'queued' });
   data.queueSettings = { paused: true };
   assert.match(view(), /Work is paused/);
+  const expiresAt = new Date(Date.now() + 360000).toISOString();
+  Object.assign(data.objectives.at(-1), {
+    feedbackFor: completed.id,
+    expiresAt,
+    ownership: { parent: completed.id, remaining: 1, healthyChecks: 3 },
+    brief: 'Show projected consumption.\nInternal planning detail.'
+  });
+  Object.assign(data, {
+    projectSites: [
+      { ...member, active: 'broken', objectiveId: completed.id, status: 'healthy', nextCheckAt: expiresAt }
+    ]
+  });
+  assert.match(view(), /Open app/);
+  assert.match(view(), /Stop future improvements/);
+  assert.doesNotMatch(view(), /This meets my goal|Give feedback|Internal planning detail/);
+  data.projectSites[0].status = 'suspect';
+  assert.doesNotMatch(view(), /Open app/);
   assert.match(managerStatus(data, project, 1).status, /decision/);
   let sent;
   await submitObjective(

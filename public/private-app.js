@@ -32,6 +32,7 @@ export function privateAppPanel(state) {
     }
     <p class="hint">The worker receives the goal, source and test results. The app can read and write its own SQLite data. Chrome and Gitleaks are required.</p>
     <div class="checkbox"><input type="checkbox" name="autoRepair" id="private-repair" checked><label for="private-repair">Allow one automatic repair ticket after repeated startup or interaction failures within the same seven-day limit.</label></div>
+    ${!paid && html`<div class="checkbox"><input type="checkbox" name="manageProduct" id="private-improve"><label for="private-improve">Keep improving this app for up to seven days. After three healthy checks per release, Peyton can choose, build and privately deploy up to two improvements using your subscription. You can stop future improvements from Home.</label></div>`}
     <button class="button primary" type="submit">Build and deploy privately</button>
     <p role="status"></p></form>`
        : html`<p class="hint">Connect a coding worker and select it for independent review in Spending controls. For an API worker, confirm prices and set a positive review allowance first.</p>`
@@ -58,6 +59,7 @@ export function bindPrivateApp(projectForm, { api, workspace, created }) {
         workspace,
         requestId,
         autoRepair: values.autoRepair === 'on',
+        manageProduct: values.manageProduct === 'on',
         approve: true,
         ...(values.maxUsd ? { maxUsd: Number(values.maxUsd) } : {})
       });

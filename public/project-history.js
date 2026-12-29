@@ -74,7 +74,40 @@ export function projectHistory(data, workspace, id) {
   for (const g of goals) {
     for (const entry of g.readinessRetries ?? [])
       add('check', entry.at, 'Planning connection retry scheduled', 'No planning work was repeated.');
+    if (g.ownership) {
+      add(
+        'decision',
+        g.createdAt,
+        g.ownership.parent ? 'Peyton selected an improvement' : 'Automatic improvements enabled',
+        g.ownership.parent
+          ? 'After ' + g.ownership.healthyChecks + ' successful checks. ' + g.brief
+          : 'Up to two improvements in seven days using the existing subscription.',
+        null,
+        g.runId,
+        g.ticketIds
+      );
+      if (g.ownership.stoppedAt)
+        add(
+          'decision',
+          g.ownership.stoppedAt,
+          'Future improvements stopped',
+          'No further suggestions will start automatically.'
+        );
+    }
     if (g.product) {
+      for (const task of [g.product.alternative, g.protectedOutcome].filter(Boolean)) {
+        add('plan', g.createdAt, 'Additional customer test', task.task, null, g.runId, g.ticketIds);
+        if (g.verifiedAt)
+          add(
+            'check',
+            g.verifiedAt,
+            'Additional test passed on phone and desktop',
+            task.task,
+            null,
+            g.runId,
+            g.ticketIds
+          );
+      }
       add('plan', g.createdAt, 'Planned customer test', g.product.outcome.task, null, g.runId, g.ticketIds);
       if (g.verifiedAt)
         add(
@@ -89,7 +122,7 @@ export function projectHistory(data, workspace, id) {
       for (const d of g.dismissedIdeas ?? [])
         add('decision', d.at, 'Improvement dismissed', g.product.ideas[d.index]?.change, null, g.runId, g.ticketIds);
     }
-    if (g.ideaIndex != null)
+    if (g.ideaIndex != null && !g.ownership?.parent)
       add('decision', g.createdAt, 'Suggested improvement started', g.brief, null, g.runId, g.ticketIds);
     if (g.acceptedAt)
       add('decision', g.acceptedAt, 'Customer accepted this result', g.brief, null, g.runId, g.ticketIds);
@@ -229,6 +262,15 @@ export function projectHistory(data, workspace, id) {
     const t = byId.get(job.ticketId);
     for (const entry of job.readinessRetries ?? [])
       add('check', entry.at, 'Connection retry scheduled', 'No worker had started. Peyton kept the existing files.', t);
+    if (job.customerCorrection)
+      add(
+        'check',
+        job.customerCorrection.at,
+        'Additional repair scheduled',
+        'The previous example passed and revealed a different customer problem.',
+        t,
+        job.customerCorrection.checksRunId
+      );
     if (job.reviewRetry)
       add(
         'check',
@@ -269,6 +311,24 @@ export function projectHistory(data, workspace, id) {
       r.id,
       r.importedTicketIds
     );
+    if (r.type === 'review' && r.hostEvidence?.workerTestReport)
+      add(
+        'check',
+        at,
+        'Test report shared with the reviewer',
+        'Peyton matched the reported test to a recorded successful run and independently checked the same files.',
+        t,
+        r.id
+      );
+    if (r.rejectedCommands && r.outputRetry?.at)
+      add(
+        'check',
+        r.outputRetry.at,
+        'New test evidence requested',
+        'The first report did not match the recorded commands. Peyton requested a fresh test before continuing.',
+        t,
+        r.id
+      );
     for (const check of r.report?.checks ?? [])
       for (const attempt of Array.isArray(check.recovery) ? check.recovery : [])
         add(
