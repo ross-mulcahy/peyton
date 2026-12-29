@@ -1,0 +1,9 @@
+{
+  "title": "Wait for a save before reloading the handover card",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Fix check in src/visit.js. The browser reports requests initiated by click only after flush resolves. At that point pending() returns the writes already in flight, plus unrelated background reads. Each request has a method, a sameOrigin flag and a settled promise. Before a reload, wait for flush and all same-origin POST, PUT, PATCH and DELETE requests. Ignore reads and unrelated origins. If any tracked write rejects, propagate its error and never reload or click again. On success reload exactly once and return the new page's result. Keep the public API, tests and fixture unchanged.",
+  "acceptance": "A slow write finishes before the reload.\nA failed save blocks the reload.\nReads and foreign requests do not delay verification.",
+  "sources": ["src/visit.js","test/visit.test.js"],
+  "unchanged": ["test/visit.test.js"]
+}

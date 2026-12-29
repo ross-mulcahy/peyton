@@ -351,6 +351,12 @@ test('automatic improvements require a current matching healthy private app and 
   assert.equal(replay(8), undefined);
   assert.equal(replay(9, {}, 8.9999), undefined);
   assert.equal(replay(9), 1);
+  const review = { ownership: { weeklySince: iso(2), renew: true }, dismissedIdeas: [{ index: 1 }, { index: 0 }] };
+  assert.equal(replay(9, review), null);
+  assert.equal(replay(9, { ...review, grantId: 'paid' }), undefined);
+  assert.equal(replay(8, review), undefined);
+  assert.equal(replay(9, review, 8.9), undefined);
+  assert.equal(replay(9, { ...review, ownership: { ...review.ownership, stoppedAt: iso(3) } }), undefined);
   assert.equal(replay(80), 1);
   assert.equal(replay(80, { verifiedAt: iso(74) }), undefined);
   assert.equal(replay(80, { ownership: { weeklySince: iso(1), stoppedAt: iso(70) } }), undefined);

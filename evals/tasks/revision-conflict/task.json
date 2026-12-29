@@ -1,0 +1,9 @@
+{
+  "title": "Keep the user's edits through repeated save conflicts",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Repair save in src/save.js for a shared reminder editor. Call write exactly once with {revision, note} from the current {revision, draft} state. Even when a nearby editor has saved changes, rely on the server to reject stale revisions. On a 200 response use the returned revision and set saved to the draft, with conflict false. On a 409 fetch the latest {revision, note} from read, require its integer revision to advance, keep the draft, update saved and revision, and set conflict true. Never automatically retry. The next explicit save may encounter another conflict. Throw on all other statuses and on invalid refresh, and propagate errors. Return a new state, never mutate the original or change the tests.",
+  "acceptance": "Keep both versions after a conflict.\nMake one request for each explicit save.\nA second conflict still keeps the current draft.\nUnexpected errors are visible.",
+  "sources": ["src/save.js","test/save.test.js"],
+  "unchanged": ["test/save.test.js"]
+}

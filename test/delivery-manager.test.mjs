@@ -148,6 +148,18 @@ test('the manager distinguishes paused, unconfirmed, verified and accepted work 
   current.ownership = { parent: completed.id, weeklySince: new Date(0).toISOString(), healthyChecks: 3 };
   assert.match(view(), /Weekly improvements are on/);
   assert.match(view(), /Stop future improvements/);
+  current.ownership.renew = true;
+  current.roadmapReviews = [
+    {
+      since: current.ownership.weeklySince,
+      status: 'empty',
+      current: { attempts: 6, succeeded: 4, conflicts: 2, days: 2 },
+      target: 'saveSuccess'
+    }
+  ];
+  assert.match(view(), /no new improvement/);
+  assert.match(view(), /4 of 6 saves/);
+  assert.match(view(), /2 conflicts/);
   current.ownership.stoppedAt = 'today';
   assert.doesNotMatch(view(), /Stop future improvements/);
   data.projectSites[0].status = 'suspect';

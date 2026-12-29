@@ -17,6 +17,8 @@ function sitePanel(project, site) {
   return html`<section class="notice">
     <strong>Private app · ${site.status ?? 'starting'}</strong>
     ${site.rolledBack && html`<p>Restored the previous release. Your data stays in the same project database.</p>`}
+    ${site.databaseProtection && html`<p>${site.databaseProtection.status === 'verified' ? 'Last verified recovery copy' : 'Recovery copy unavailable'} · ${new Date(site.databaseProtection.checkedAt).toLocaleString()}</p>`}
+    ${site.databaseRecoveries?.length > 0 && html`<p>Peyton restored the app database on ${new Date(site.databaseRecoveries.at(-1).at).toLocaleString()}. See project history for details.</p>`}
     ${site.checkedAt && html`<p>Last check ${new Date(site.checkedAt).toLocaleString()} · ${site.active?.slice(0, 8) ?? 'No active release'}</p>`}
     ${!site.stopped && site.nextCheckAt && html`<p>${site.journeyMonitored ? 'Startup plus desktop and mobile checks' : 'Startup only'} · Next check due ${new Date(site.nextCheckAt).toLocaleTimeString()}</p>`}
     ${
@@ -118,7 +120,14 @@ export async function submitObjective(form, values, state, api) {
   };
   const data =
     values.startWeekly === 'yes'
-      ? { ...binding, startWeekly: true, approve: true, provider: values.provider, updatedAt: values.updatedAt }
+      ? {
+          ...binding,
+          startWeekly: true,
+          ...(values.renewRoadmap === 'yes' ? { renewRoadmap: true } : {}),
+          approve: true,
+          provider: values.provider,
+          updatedAt: values.updatedAt
+        }
       : values.stopOwnership === 'yes'
         ? { ...binding, stopOwnership: true }
         : values.dismissIdea === 'yes'

@@ -1,3 +1,4 @@
+import { reviewSummary } from './roadmap.js';
 import { html } from './html.js';
 import { runOutcome } from './ui-state.js';
 
@@ -59,6 +60,13 @@ export function projectHistory(data, workspace, id) {
     });
   }
   const site = data.projectSites?.find(belongs);
+  for (const entry of site?.databaseRecoveries ?? [])
+    add(
+      'delivery',
+      entry.at,
+      'App database restored',
+      'Peyton preserved the damaged file and restored the verified copy from ' + when(entry.snapshotAt) + '.'
+    );
   const goals = (data.objectives ?? []).filter(belongs);
   const mission = data.autopilot?.find(belongs);
   const jobs = (data.queue ?? []).filter(j => belongs(j) && byId.has(j.ticketId));
@@ -74,13 +82,15 @@ export function projectHistory(data, workspace, id) {
   for (const g of goals) {
     for (const entry of g.readinessRetries ?? [])
       add('check', entry.at, 'Planning connection retry scheduled', 'No planning work was repeated.');
+    for (const review of g.roadmapReviews ?? [])
+      add('decision', review.at, 'Weekly results review', reviewSummary(review), null, review.runId);
     if (g.ownership) {
       for (const event of g.ownershipEvents ?? []) {
         if (event.action === 'weekly')
           add(
             'decision',
             event.at,
-            'Weekly improvements enabled',
+            event.renew ? 'Weekly results reviews enabled' : 'Weekly improvements enabled',
             'One private improvement per week at most, using the existing subscription until stopped.'
           );
         if (event.action === 'stop')
@@ -311,9 +321,11 @@ export function projectHistory(data, workspace, id) {
     const outcome =
       r.status === 'succeeded' && r.type === 'review' && verdict === 'incomplete'
         ? 'Review incomplete'
-        : r.status === 'succeeded' && r.type === 'scope' && r.imported
-          ? 'Plan put into action'
-          : runOutcome(r);
+        : r.status === 'succeeded' && r.featureRoadmap
+          ? 'Roadmap review completed'
+          : r.status === 'succeeded' && r.type === 'scope' && r.imported
+            ? 'Plan put into action'
+            : runOutcome(r);
     add(
       kind,
       at,
