@@ -18,6 +18,17 @@ function sitePanel(project, site) {
     <strong>Private app · ${site.status ?? 'starting'}</strong>
     ${site.rolledBack && html`<p>Restored the previous release. Your data stays in the same project database.</p>`}
     ${site.checkedAt && html`<p>Last check ${new Date(site.checkedAt).toLocaleString()} · ${site.active?.slice(0, 8) ?? 'No active release'}</p>`}
+    ${!site.stopped && site.nextCheckAt && html`<p>${site.journeyMonitored ? 'Startup plus desktop and mobile checks' : 'Startup only'} · Next check due ${new Date(site.nextCheckAt).toLocaleTimeString()}</p>`}
+    ${
+      site.healthHistory?.length > 0 &&
+      html`<details><summary>Recent health changes</summary><ol>${site.healthHistory
+        .slice()
+        .reverse()
+        .map(
+          e =>
+            html`<li>${new Date(e.at).toLocaleString()} · ${e.status}${e.reason && html` · ${e.reason.replace(/^journey:(desktop|mobile):/, '$1 step ')}`}</li>`
+        )}</ol></details>`
+    }
     <div class="actions">
     ${site.status === 'healthy' && action('open', 'Open app')}
     ${site.stopped ? action('start', 'Start app') : html`${action('check', 'Check now')}${action('stop', 'Stop app')}`}
@@ -81,7 +92,7 @@ export function objectiveBoard(state, project) {
      <div class="field"><label for="project-goal">What should Peyton deliver next?</label><textarea id="project-goal" name="brief" rows="3" maxlength="12000" required></textarea></div>
      <div class="checkbox"><input type="checkbox" name="deploy" id="goal-deploy" ${project.privateApp && 'checked'}><label for="goal-deploy">Deploy the verified web app privately on this computer</label></div>
      <p class="hint">Requires web/index.html, peyton.browser.json, Gitleaks and Chrome. The app can read and write its own persistent SQLite records. Peyton checks desktop and mobile, monitors while running and can restore the previous healthy version.</p>
-     <div class="checkbox"><input type="checkbox" name="autoRepair" id="goal-repair" checked><label for="goal-repair">If deployed, allow one automatic repair ticket after repeated startup failures within the original time and spending limits.</label></div>
+     <div class="checkbox"><input type="checkbox" name="autoRepair" id="goal-repair" checked><label for="goal-repair">If deployed, allow one automatic repair ticket after repeated startup or interaction failures within the original time and spending limits.</label></div>
      <p class="hint">${providerName(provider)} · ${worker.metered ? grant.model + ' · $' + grant.spentUsd + ' of $' + grant.maxUsd + ' used or reserved for project work including planning and review.' : 'Uses your existing subscription.'} Submitted goals start automatically when ready for up to seven days. The provider receives relevant project files and test results.</p>
      <button class="button primary" type="submit">Queue goal and start automatically</button>
    </form>`

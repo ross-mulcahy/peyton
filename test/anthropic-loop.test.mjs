@@ -377,3 +377,76 @@ test('a blocked worker or one awaiting an answer discards its candidate and repo
     assert.deepEqual(f.steps, ['create', 'write_file', 'close']);
   }
 });
+
+test('AI-24: an autonomous Claude turn can recover one truncation without accepting partial edits or increasing the grant', async () => {
+  const cut = {
+    ...ask(call('partial', 'write_file', { path, content: 'incomplete edit' })),
+    stop_reason: 'max_tokens',
+    usage: { ...usage, output_tokens: 6000 }
+  };
+  const goal = f => {
+    f.request.run.context = { ticket: { objectiveId: 'project-objective:demo' } };
+    return f;
+  };
+  const f = goal(fixture([ask(edit), cut, ask(check), answer()]));
+  await f.run();
+  assert.deepEqual(f.steps, ['create', 'write_file', 'run_tests', 'publish', 'close']);
+  assert.deepEqual(
+    f.requests.map(r => r.body.max_tokens),
+    [6000, 6000, 12000, 6000]
+  );
+  assert.deepEqual(f.requests[1].body.messages, f.requests[2].body.messages);
+  assert.doesNotMatch(JSON.stringify(f.requests), /incomplete edit/);
+  assert.equal(f.events.at(-1).usage.output_tokens, 6135);
+  assert.equal(f.events.at(-1).requests, 4);
+  const twice = goal(fixture([cut, cut]));
+  await assert.rejects(twice.run(), /truncated/);
+  assert.deepEqual(twice.steps, ['create', 'close']);
+  assert.equal(twice.requests.length, 2);
+  const limited = goal(fixture([cut, answer()], { maxOutputTokens: 6000 }));
+  await assert.rejects(limited.run(), /truncated/);
+  assert.equal(limited.requests.length, 1);
+  const missing = goal(fixture([{ ...cut, usage: null }]));
+  await assert.rejects(missing.run(), /Missing Anthropic/);
+  assert.equal(missing.requests.length, 1);
+  assert.ok(missing.billed().billing.uncertain);
+});
+
+test('risk-first Claude edits require observed tests before staging and matching evidence before promotion', async () => {
+  const ticket = { objectiveId: 'project-objective:automated', riskFirst: 'Verify the offline calculation.' };
+  const run = (turns, checks = [0, 0]) => {
+    const f = fixture(turns, {}, checks);
+    f.request.run.context = { ticket };
+    return f;
+  };
+  const success = answer({
+    ...completed,
+    riskProbe: { status: 'passed', evidence: 'Observed the existing calculation.', ...claim }
+  });
+  const first = ask(call('probe', 'run_tests', { runtime: 'node' }));
+  const f = run([ask(call('early', 'write_file', edit.input)), first, ask(edit, check), answer(), success]);
+  await f.run();
+  assert.deepEqual(f.steps, ['create', 'run_tests', 'write_file', 'run_tests', 'publish', 'close']);
+  assert.match(f.requests[1].body.messages.at(-1).content[0].content, /No edit made/);
+  assert.equal(f.events.at(-1).requests, 5);
+  const invalid = run([first, ask(edit, check), answer(), answer()]);
+  await assert.rejects(invalid.run(), /risk probe/);
+  assert.ok(!invalid.steps.includes('publish'));
+  const failed = run([first, ask(edit), success, success], [1]);
+  await assert.rejects(failed.run(), /passing risk probe/);
+  assert.deepEqual(failed.steps, ['create', 'run_tests', 'close']);
+});
+
+test('a goal can correct one unsupported completion but cannot publish a no-op', async () => {
+  const goal = turns => {
+    const f = fixture(turns);
+    f.request.run.context = { ticket: { objectiveId: 'project-objective:automated' } };
+    return f;
+  };
+  const f = goal([answer(), ask(edit, check), answer()]);
+  await f.run();
+  assert.deepEqual(f.steps, ['create', 'write_file', 'run_tests', 'publish', 'close']);
+  const stalled = goal([answer(), answer()]);
+  await assert.rejects(stalled.run(), /lacks matching/);
+  assert.deepEqual(stalled.steps, ['create', 'close']);
+});

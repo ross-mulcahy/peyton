@@ -256,7 +256,7 @@ async function nativeFixture(output, bundle, step, isolated) {
   await step(
     isolated ? 'native-work-smoke' : 'native-smoke',
     join(bundle, 'Contents/MacOS/Peyton'),
-    isolated ? ['--smoke-test', '--smoke-work'] : ['--smoke-test'],
+    ['--smoke-test', '--smoke-recovery', ...(isolated ? ['--smoke-work'] : [])],
     {
       PEYTON_SMOKE_DATA_DIR: fixture,
       PEYTON_SMOKE_SUPPORT_DIR: join(output, isolated ? 'work-smoke-support' : 'smoke-support'),

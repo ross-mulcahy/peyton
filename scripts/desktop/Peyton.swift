@@ -35,6 +35,9 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     var firstStatus = true
     var quitting = false
     var ready = false
+    var databaseIdentity: String?
+    var crashes: [TimeInterval] = []
+    var smokeRestart = false
     var smoke = CommandLine.arguments.contains("--smoke-test")
     var smokeDeadline: Timer?
     var isolated = false
@@ -70,6 +73,7 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
                 if isolated { throw error("The existing Work database is missing. Restore your Work folder or choose the regular workspace in File. No new database was created.") }
                 throw error("The existing workspace database could not be found at \(settings.dataDirectory). Peyton has not created an empty replacement. Use File → Choose Existing Workspace to locate your data folder.")
             }
+            databaseIdentity = try currentDatabase()
             buildWindow()
             buildMenus()
             UNUserNotificationCenter.current().delegate = self
@@ -92,6 +96,12 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
         window.title = (isolated ? "Peyton · Isolated Work · v" : "Peyton · v") + "\(release.version) · Build \(release.build)"
         window.minSize = NSSize(width: 720, height: 560); window.center(); window.delegate = self
         window.isReleasedWhenClosed = false; window.setFrameAutosaveName("PeytonMainWindow")
+        installWebView()
+    }
+    func installWebView() {
+        webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
+        webView?.stopLoading()
         let config = WKWebViewConfiguration(); config.websiteDataStore = (smoke || isolated) ? .nonPersistent() : .default()
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self; webView.uiDelegate = self
@@ -191,23 +201,63 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
         }
     }
     func connect(_ status: ServiceStatus) {
-        if isolated && Int(child?.processIdentifier ?? -1) != status.pid { failure("The Work process changed. Reopen Peyton."); return }
+        if let process = child, !process.isRunning || Int(process.processIdentifier) != status.pid { failure("The service process changed. Reopen Peyton."); return }
         guard status.app == "peyton", status.dataDirectory == settings.dataDirectory else { failure("Another workspace is using this port. Close its local service first; Peyton will not open a different history."); return }
         guard status.buildInfo.version == release.version, status.buildInfo.build == release.build else { failure("An older or different Peyton service is running. Finish its active work, stop that service, then reopen this app. No running work was stopped."); return }
-        if ready { return }; ready = true
+        if ready { return }; ready = true; window.subtitle = ""
         baseURL = URL(string: "http://127.0.0.1:\(settings.port ?? 4310)")!
         webView.load(URLRequest(url: baseURL))
         observe(status)
         statusTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self.fetchStatus { status in if let status = status { self.observe(status) } } }
     }
+    func currentDatabase() throws -> String {
+        let path = URL(fileURLWithPath: settings.dataDirectory).appendingPathComponent("peyton.sqlite").path
+        let attrs = try FileManager.default.attributesOfItem(atPath: path)
+        guard canonical(path) == path, attrs[.type] as? FileAttributeType == .typeRegular,
+              let device = attrs[.systemNumber] as? NSNumber, let file = attrs[.systemFileNumber] as? NSNumber else {
+            throw error("The selected workspace database is not a regular file.")
+        }
+        return "\(device):\(file)"
+    }
+    // Only restart a process we launched and authenticated. A normal stop,
+    // a startup error or a change of workspace needs no automatic relaunch.
+    func serviceExited(_ process: Process, resources: URL) {
+        guard process === child, !quitting else { return }
+        let verified = ready
+        ready = false
+        credential = nil
+        statusTimer?.invalidate()
+        try? logHandle?.close()
+        logHandle = nil
+        installWebView()
+        let now = ProcessInfo.processInfo.systemUptime
+        crashes.removeAll { now - $0 >= 600 }
+        let unexpected = process.terminationStatus != 0 || process.terminationReason == .uncaughtSignal
+        guard verified, unexpected || (smoke && smokeRestart && crashes.isEmpty), crashes.count < 3 else {
+            failure("The local service stopped (code \(process.terminationStatus)). See File → Show Service Log. Reopen Peyton to retry.")
+            return
+        }
+        let delay = [2.0, 10.0, 30.0][crashes.count]
+        crashes.append(now)
+        window.subtitle = "Restarting the local service…"
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            guard !self.quitting, self.child === process else { return }
+            self.child = nil
+            self.startService(resources)
+        }
+    }
     func startService(_ resources: URL) {
         do {
+            guard let databaseIdentity, try currentDatabase() == databaseIdentity else {
+                throw error("The selected database has changed. Reopen Peyton to verify the workspace.")
+            }
             let log = supportURL.appendingPathComponent("service.log")
             if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: log.path)
             logHandle = try FileHandle(forWritingTo: log); logHandle?.seekToEndOfFile()
             let process = Process(); process.executableURL = resources.appendingPathComponent("node/bin/node")
             var args = [resources.appendingPathComponent("app/scripts/desktop-server.mjs").path, "--data-dir", settings.dataDirectory, "--port", String(settings.port ?? 4310)]
+            args += ["--database-identity", databaseIdentity]
             if isolated { args += ["--isolated-work"] }
             if let file = settings.environmentFile { args += ["--environment-file", file] }
             process.arguments = args; process.currentDirectoryURL = URL(fileURLWithPath: settings.dataDirectory)
@@ -222,7 +272,9 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
                 process.environment = env; process.standardOutput = logHandle
             }
             process.standardError = logHandle
-            process.terminationHandler = { process in DispatchQueue.main.async { if !self.quitting { self.ready = false; self.failure("The local service stopped (code \(process.terminationStatus)). See File → Show Service Log. Reopen Peyton to retry.") } } }
+            process.terminationHandler = { process in
+                DispatchQueue.main.async { self.serviceExited(process, resources: resources) }
+            }
             try process.run(); child = process
             if !isolated { pollStartup(40); return }
             // Only contact a child which confirmed binding through our private pipe.
@@ -279,7 +331,7 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     func windowShouldClose(_ sender: NSWindow) -> Bool { sender.orderOut(nil); return false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showWindow(nil); return true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if quitting || child == nil { return .terminateNow }
+        if quitting || child?.isRunning != true { quitting = true; return .terminateNow }
         fetchStatus { status in
             if status == nil || status?.active == true || status?.maintenance == true {
                 let alert = NSAlert(); alert.messageText = "Peyton is still working"; alert.informativeText = "Keep Peyton running to finish. Quitting stops the current work; its history and partial output remain saved."
@@ -339,7 +391,20 @@ final class PeytonDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     }
     func checkSmoke(_ remaining: Int) {
         webView.evaluateJavaScript("if(document.querySelector('#page-title')?.textContent === 'Home' && document.querySelector('.delivery-home progress')) document.querySelector('#views [data-id=board]')?.click(); (document.querySelector('#page-title')?.textContent || '') + (document.body.innerText.includes('Preserved native smoke ticket') ? ' fixture-record-visible' : '')") { value, error in
-            if let title = value as? String, title.contains("board"), title.contains("fixture-record-visible") { self.finishSmoke(true, "Native WebKit loaded the bundled UI and rendered the isolated workspace.") }
+            if let title = value as? String, title.contains("board"), title.contains("fixture-record-visible") {
+                if CommandLine.arguments.contains("--smoke-recovery") {
+                    if !self.smokeRestart, let process = self.child, process.isRunning {
+                        self.smokeRestart = true
+                        process.terminate()
+                        return
+                    }
+                    guard self.crashes.count == 1, self.child?.isRunning == true, self.ready else {
+                        self.finishSmoke(false, "The fixture service did not restart exactly once.")
+                        return
+                    }
+                }
+                self.finishSmoke(true, "Native WebKit loaded the bundled UI and rendered the isolated workspace.")
+            }
             else if remaining > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.checkSmoke(remaining - 1) } }
             else { self.finishSmoke(false, "Native interface did not render: \(error?.localizedDescription ?? "missing board")") }
         }
