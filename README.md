@@ -8,6 +8,10 @@ Open **Project history** on a project board to follow progress at any stage. Fil
 
 On **Home**, **Your deliveries** shows submitted goals for adopted projects and private apps. See what Peyton is doing, open a healthy app and choose **This meets my goal** or **Give feedback**. New feedback starts a checked follow-up within the displayed limits. Product acceptance leaves your original project files alone. Private monitoring continues while Peyton is running, within the original repair permissions. Older deliveries without saved proof still have their project history and individual review controls.
 
+For newly submitted **private app** builds, Peyton chooses an example of success before writing code. You can see the task on Home and follow its test results in Project history. A fresh browser checks the exact answer on a phone-sized screen and a desktop screen. Peyton repeats the check with disposable data while the app is running. These checks cover one planned example alongside the app’s existing tests.
+
+Open **Suggested next steps** to see potential improvements, why they may help and how to check the result. Choose **Build this improvement**, dismiss it, or describe a different goal. Suggestions use the current plan and recorded project history. They do not start extra builds or change your spending permissions on their own.
+
 ## What it does
 
 - Scope ideas into draft tickets with requirements, acceptance criteria and per-phase model assignments.

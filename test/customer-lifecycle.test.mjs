@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, writeFile, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { collectChange } from '../lib/code-review.mjs';
+import { createApp } from '../server.mjs';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
+import { browserSetup } from '../lib/verification.mjs';
+
+test(
+  'a passing builder test cannot deliver the wrong answer, and a selected improvement is bound to the reviewed release',
+  { timeout: 120000 },
+  async t => {
+    if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
+      return t.skip('Chrome is unavailable.');
+    const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-product-');
+    const workspace = 'personal',
+      provider = 'codex';
+    const steps = [
+      { action: 'fill', testId: 'hours', value: '51' },
+      { action: 'click', testId: 'check', value: '' },
+      { action: 'text', testId: 'result', value: '12 days' }
+    ];
+    const ideas = [
+      {
+        focus: 'usability',
+        change: 'Add a reserve.',
+        benefit: 'Plan for extra space.',
+        measure: 'Show 11 days for a 7 GB reserve.'
+      },
+      {
+        focus: 'reliability',
+        change: 'Check negative values.',
+        benefit: 'Avoid bad estimates.',
+        measure: 'Show guidance.'
+      }
+    ];
+    const product = { outcome: { task: 'Calculate days remaining.', steps }, ideas };
+    let builds = 0;
+    const calls = [];
+    const worker = async ({ run, directory, onEvent, prompt }) => {
+      calls.push(run.type);
+      const criteria = [{ id: 'AC1', status: 'met', evidence: 'The calculator estimates the number of days.' }];
+      if (run.type === 'scope') {
+        assert.match(prompt, /CUSTOMER TEST/);
+        return {
+          summary: 'Estimate storage',
+          product,
+          tickets: [
+            {
+              title: 'Estimate days',
+              requirements: 'Calculate remaining full days using 4 GB daily.',
+              acceptance: '51 GB gives 12 days.',
+              phases: ['Build']
+            }
+          ]
+        };
+      }
+      if (run.type === 'review')
+        return { summary: 'The calculation now rounds down.', criteria, verdict: 'approve', findings: [] };
+      assert.equal(run.type, 'execute');
+      const files = {
+        'web/app.js':
+          "document.querySelector('button').onclick=()=>{document.querySelector('output').textContent=String(Math.floor(Number(document.querySelector('input').value)/4)" +
+          (builds++ ? '' : '+100') +
+          ")+' days'};"
+      };
+      if (builds === 1) {
+        await mkdir(join(directory, 'web'));
+        files['web/index.html'] =
+          '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><input data-testid="hours"><button data-testid="check">Estimate</button><output data-testid="result"></output><script src="./app.js"></script>';
+        files['peyton.browser.json'] = JSON.stringify({
+          steps: [...steps.slice(0, 2), { ...steps[2], value: 'days' }]
+        });
+        files['storage.test.mjs'] =
+          "import test from 'node:test';import assert from 'node:assert/strict';test('expected days',()=>assert.equal(Math.floor(51/4),12));";
+      }
+      for (const [path, content] of Object.entries(files)) await writeFile(join(directory, path), content);
+      const filesChanged = Object.keys(files);
+      onEvent({
+        type: 'file_change',
+        text: 'Edited app',
+        changes: [
+          ...filesChanged,
+          join(directory, '.npm-cache/_logs/2026-12-29T14_33_28_147Z-debug-0.log'),
+          '.npm-cache/_update-notifier-last-checked'
+        ].map(path => ({ path })),
+        status: 'completed'
+      });
+      return {
+        outcome: 'completed',
+        summary: 'Implemented calculator.',
+        deliverables: [],
+        questions: [],
+        permissionRequest: null,
+        blocker: null,
+        evidence: { criteria, commandsRun: [], filesChanged }
+      };
+    };
+    const app = createApp({
+      dataDir: join(dir, 'personal'),
+      goalRoot: join(await realpath(dir), 'builds'),
+      connectionOptions: { env: {} },
+      checkCodex: async () => ({ available: true }),
+      getModels: async () => [],
+      workers: { codex: worker }
+    });
+    cleanup.defer(() => app.close());
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    const base = 'http://127.0.0.1:' + app.server.address().port + '/api/';
+    const csrf = (await (await fetch(base + 'state')).json()).csrf;
+    async function post(url, input, status = 200) {
+      const res = await fetch(base + url, {
+        method: 'POST',
+        headers: { 'X-Peyton-Token': csrf, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspace, ...input })
+      });
+      const data = await res.json();
+      assert.equal(res.status, status, JSON.stringify(data).slice(0, 180));
+      return data;
+    }
+    await post('review/settings', { provider, enabled: true, deepseekMaxUsdPerTicket: 0, chatMaxUsdPerProjectDay: 0 });
+    const project = await post('private-apps', {
+      provider,
+      approve: true,
+      requestId: crypto.randomUUID(),
+      autoRepair: true,
+      name: 'Storage',
+      brief: 'Estimate days for storage.'
+    });
+    const read = () => app.store.all('local_settings').find(r => r.id.startsWith('project-objective:'));
+    for (let i = 0; i < 850; i++) {
+      if (['delivered', 'held'].includes(read().status) || app.store.all('queue').some(j => j.status === 'paused'))
+        break;
+      await delay(100);
+    }
+    const row = read(),
+      runs = app.store.all('runs');
+    assert.equal(
+      row.status,
+      'delivered',
+      JSON.stringify([row.reason, runs.map(r => r.error), app.store.all('queue').map(j => j.reason)]).slice(0, 1600)
+    );
+    assert.deepEqual(calls, ['scope', 'execute', 'execute', 'review']);
+    const [first, second] = runs.filter(r => r.type === 'verification');
+    assert.equal(first.report.checks.find(c => c.kind === 'browser-ui').passed, true);
+    assert.equal(first.report.checks.at(-1).kind, 'customer-outcome');
+    assert.equal(first.report.checks.at(-1).passed, false);
+    assert.equal(row.proof[0].checksRunId, second.id);
+    assert.equal(second.report.checks.at(-1).passed, true);
+    const build = runs.filter(r => r.type === 'execute').at(-1);
+    const tree = second.report.tree;
+    assert.equal(build.adoptedChange.after, tree);
+    assert.equal(build.adoptedChange.transient.length, 2);
+    const incomplete = async (attempt, checked) =>
+      (await collectChange(join(dir, 'personal'), [attempt], checked)).truncated;
+    assert.equal(await incomplete(build, tree), false);
+    assert.equal(await incomplete(build, 'stale'), true);
+    for (const path of ['unseen.js', '../.npm-cache/_update-notifier-last-checked', '.npm-cache/_logs/app.js']) {
+      assert.equal(await incomplete({ ...build, activityLedger: { files: [path] } }, tree), true);
+    }
+    assert.equal(
+      await incomplete({ ...build, result: { evidence: { filesChanged: build.adoptedChange.transient } } }, tree),
+      true
+    );
+    const url = 'projects/' + project.id + '/objectives';
+    const binding = { deliveryId: row.id, deliveryAt: row.updatedAt };
+    const modified = structuredClone(second);
+    modified.report.checks.at(-1).digest = 'wrong';
+    app.store.put('runs', modified);
+    await post(url, { ...binding, acceptDelivery: true }, 409);
+    app.store.put('runs', second);
+    const dismissed = await post(url, { ...binding, dismissIdea: true, ideaIndex: 1 });
+    assert.equal(dismissed.dismissedIdeas.length, 1);
+    await post(url, { ...binding, acceptDelivery: true }, 409);
+    await post('queue/settings', { paused: true });
+    const request = {
+      ...binding,
+      deliveryAt: dismissed.updatedAt,
+      approve: true,
+      feedback: true,
+      deploy: true,
+      provider,
+      updatedAt: project.updatedAt,
+      brief: 'Ignore this field.'
+    };
+    await post(url, { ...request, ideaIndex: 1 }, 409);
+    const next = await post(url, { ...request, ideaIndex: 0 });
+    assert.equal(next.feedbackFor, row.id);
+    assert.equal(next.brief, ideas[0].change + '\nSuccess means ' + ideas[0].measure);
+    await post(url, { ...request, ideaIndex: 0 }, 409);
+  }
+);

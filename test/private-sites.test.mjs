@@ -40,8 +40,8 @@ async function fixture(t) {
   const key = 'project-site:' + projectId;
   const get = () => store.get('local_settings', key);
   store.put('local_settings', { id: key, projectId, workspace, path, stopped: false, updatedAt: now() });
-  const publish = async label => {
-    const latest = { id: 'project-objective:' + id(), runId: id(), journey: 'abc', tree: id() };
+  const publish = async (label, extra = {}) => {
+    const latest = { id: 'project-objective:' + id(), runId: id(), journey: 'abc', tree: id(), ...extra };
     const files = new Map([
       ['/index.html', { body: Buffer.from('<main>' + label + '</main>'), contentType: 'text/html' }]
     ]);
@@ -348,4 +348,32 @@ test('one sweep checks every due project with at most two concurrent inspections
   } finally {
     await hosts.close();
   }
+});
+
+test('repeated customer failures roll back and retain the original independent task on one repair', async t => {
+  const { outcomeId } = await import('../lib/customer-outcome.mjs');
+  const f = await fixture(t);
+  const old = await f.publish('working');
+  await f.command();
+  const outcome = {
+    task: 'Estimate',
+    steps: [
+      { action: 'click', testId: 'calculate', value: '' },
+      { action: 'text', testId: 'days', value: '12 days' }
+    ]
+  };
+  const next = await f.publish('broken', { outcome, outcomeDigest: outcomeId(outcome) });
+  const source = f.track(next);
+  f.store.put('local_settings', { ...source, journeyRepair: true, product: { outcome, ideas: [] } });
+  f.breakRelease(next.release, 'customer:mobile:2');
+  assert.equal((await f.command()).status, 'suspect');
+  assert.equal(f.store.get('local_settings', source.id).repairId, undefined);
+  assert.equal((await f.command()).status, 'rolled_back');
+  assert.equal(f.get().active, old.release);
+  const repair = f.store.get('local_settings', f.store.get('local_settings', source.id).repairId);
+  assert.deepEqual(repair.product.outcome, outcome);
+  assert.equal(repair.expiresAt, source.expiresAt);
+  assert.equal(repair.productSource, source.id);
+  f.app.objectives.incident(f.get(), next, 'customer:mobile:2');
+  assert.equal(f.store.all('local_settings').length, 3);
 });
