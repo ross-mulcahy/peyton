@@ -871,3 +871,14 @@ test('Work-only Claude decisions require a separate opt-in and share real ticket
   assert.equal(f.app.store.get('tickets', ticket.id).guidance?.status, 'unavailable');
   assert.deepEqual(calls, ['decision']);
 });
+
+test('a reported delivery decision stays attached to the saved execution without granting access', async t => {
+  const deliveryDecisions = [{ choice: 'Keep alerts local', reason: 'No external delivery was requested.' }];
+  const f = await fixture(t, async () => ({ ...completed, deliveryDecisions }));
+  const ticket = await f.ticket();
+  const started = await f.request('/api/runs', { type: 'execute', ticketId: ticket.id });
+  const { run } = await f.wait(started.data.id);
+  assert.equal(run.status, 'succeeded');
+  assert.deepEqual(run.result.deliveryDecisions, deliveryDecisions);
+  assert.deepEqual(f.app.store.get('projects', f.project.id).permissions ?? [], []);
+});

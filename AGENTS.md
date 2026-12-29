@@ -1,4 +1,17 @@
-# Peyton release builds
+# Peyton product principles
+
+**The customer owns the outcome. Peyton owns delivery.**
+
+Treat the customer as an expert in what they need. Assume no technical knowledge. Design each feature so they can describe their goal, leave Peyton to work, try a verified product and give feedback in their own words.
+
+- Peyton owns planning, tickets, implementation, review, testing, integration, deployment and recovery within its authority. Make routine reversible choices. Consult saved context first. Keep setup, diagnosis and repair with the team.
+- Interrupt only for a material outcome choice that cannot safely be inferred, a missing fact only the customer knows or required authorization. Explain the effect in plain language and recommend a way forward. Continue independent work where possible. Preserve permissions, budgets, privacy, safety and acceptance rules.
+- Make progress and accountability available on demand at every stage. Keep dated decisions and reasons, ticket changes, dependencies, attempts, reviews, verification, releases and recovery linked to their source records in the correct project and Space. Keep consequential history when correcting work. Never pass off a proposal as approval or a report as proof. Exclude secrets and private reasoning.
+- Treat a new workflow as incomplete if the customer must manage routine delivery or cannot trace its work. Test both unattended delivery and optional inspection. Show the real impact of holds, what is verified and what remains. Keep technical detail available behind plain-language summaries.
+
+These principles govern Peyton's product behavior. The release and installation requirements for Peyton itself still apply.
+
+## Peyton release builds
 
 Use `package.json` as the source of truth for the semantic release version:
 

@@ -5,6 +5,7 @@ import { fileAccessFields, syncRunAccess, syncModelOverride } from './worker-acc
 import { providerName, providerDisplay } from './provider-display.js';
 import { html, raw } from './html.js';
 import { createViewState, compactNavigation, deliveryReturn } from './view-state.js';
+import { createProjectHistory } from './project-history.js';
 import { createHistory } from './history.js';
 import { projectEditor, authoritySummary } from './project-editor.js';
 import { previewAction } from './preview.js';
@@ -75,6 +76,7 @@ const sourceUI = createSourceUI({ state, api, openDialog, notify });
 const homeUI = createHome({ state, api, refresh, notify, openDialog, modal, renderApp });
 const viewState = createViewState($('#main'), modal);
 const deliveryNav = deliveryReturn(modal, state, homeUI);
+const projectHistoryUI = createProjectHistory({ state, renderApp });
 const historyUI = createHistory({ state, renderApp, providerName, date, providerIssue });
 const askUI = createAskPeyton({ state, api: (...args) => api(...args), modal });
 $('.topbar-right').insertAdjacentHTML('beforeend', String(askUI.launcher()));
@@ -261,7 +263,7 @@ modal.addEventListener('close', () => {
 });
 
 function renderApp() {
-  if (!['board', 'attention', 'inbox'].includes(state.view)) state.projectId = '';
+  if (!['board', 'attention', 'inbox', 'project-history'].includes(state.view)) state.projectId = '';
   const restore = viewState.before(state);
   const data = state.data;
   localStorage.setItem(`peyton-project-${state.workspace}`, state.projectId);
@@ -327,32 +329,34 @@ function renderApp() {
     `Workspace / ${state.workspace === 'work' ? 'Work' : 'Personal'}${state.projectId ? ` / ${data.projects.find(p => p.id === state.projectId)?.name}` : ''}`;
   $('#connection-count').textContent = Object.values(data.connections).filter(c => c.available).length;
   $('#main').innerHTML =
-    state.view === 'home'
-      ? String(homeUI.view())
-      : state.view === 'projects'
-        ? projectsView()
-        : state.view === 'queue'
-          ? automationUI.queueView()
-          : state.view === 'updates'
-            ? automationUI.updatesView()
-            : state.view === 'spending'
-              ? automationUI.spendingView()
-              : state.view === 'trash'
-                ? trashUI.view()
-                : state.view === 'icloud'
-                  ? icloudUI.view()
-                  : state.view === 'inbox'
-                    ? workflowUI.inboxView()
-                    : state.view === 'board'
-                      ? boardView()
-                      : state.view === 'attention'
-                        ? attentionView()
-                        : state.view === 'runs'
-                          ? historyUI.view()
-                          : state.view === 'backups'
-                            ? settingsUI.backupsView() + icloudUI.summary()
-                            : connectionsView();
-  document.title = `${state.view === 'home' ? 'Home' : state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'To do' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
+    state.view === 'project-history'
+      ? String(projectHistoryUI.view())
+      : state.view === 'home'
+        ? String(homeUI.view())
+        : state.view === 'projects'
+          ? projectsView()
+          : state.view === 'queue'
+            ? automationUI.queueView()
+            : state.view === 'updates'
+              ? automationUI.updatesView()
+              : state.view === 'spending'
+                ? automationUI.spendingView()
+                : state.view === 'trash'
+                  ? trashUI.view()
+                  : state.view === 'icloud'
+                    ? icloudUI.view()
+                    : state.view === 'inbox'
+                      ? workflowUI.inboxView()
+                      : state.view === 'board'
+                        ? boardView()
+                        : state.view === 'attention'
+                          ? attentionView()
+                          : state.view === 'runs'
+                            ? historyUI.view()
+                            : state.view === 'backups'
+                              ? settingsUI.backupsView() + icloudUI.summary()
+                              : connectionsView();
+  document.title = `${state.view === 'home' ? 'Home' : state.view === 'projects' ? 'Projects' : state.view === 'queue' ? 'Queue' : state.view === 'updates' ? 'Updates' : state.view === 'spending' ? 'Spending controls' : state.view === 'trash' ? 'Trash' : state.view === 'icloud' ? 'iCloud' : state.view === 'inbox' ? 'Inbox' : state.view === 'board' ? 'Board' : state.view === 'attention' ? 'To do' : state.view === 'project-history' ? 'Project history' : state.view === 'runs' ? 'Run history' : state.view === 'backups' ? 'Backups' : 'Connections'} · Peyton`;
   askUI.sync();
   restore();
 }
@@ -754,6 +758,7 @@ document.addEventListener('click', async event => {
       return;
     }
     if (action === 'back-delivery') return await deliveryNav.back();
+    if (projectHistoryUI.handle(action, key)) return;
     if (historyUI.handle(action)) return;
     if (await previewAction(button, event, api, notify)) return;
     if (await sourceUI.handle(action, key)) return;
@@ -838,6 +843,7 @@ document.addEventListener('change', event => {
     column?.scrollIntoView({ block: 'nearest', inline: 'start' });
     event.target.value = '';
   }
+  if (projectHistoryUI.change(event.target)) return;
   if (historyUI.change(event.target)) return;
   if (event.target.id === 'space-select') changeSpace(event.target.value);
   if (event.target.id === 'retry-model') updateRetryEfforts();

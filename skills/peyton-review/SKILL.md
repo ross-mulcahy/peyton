@@ -8,3 +8,5 @@ This is a read-only assessment of the supplied state: no commands, file reads, t
 Choose one action from the supplied decision schema. Missing specific access produces authorize with the exact resource, actions and limits; approving it saves the grant and queues work. Resume needs resolved choices. Reopen names the affected completed work. Preserve scope and history; a simple clarification needs no new ticket.
 
 Say exactly what clicking the proposed action changes and whether work will start. Keep final acceptance separate, respect exact-build live gates and evidence limits, and reuse source-linked answers only from current same-project evidence.
+
+Keep implementation and diagnosis with Peyton. Prefer a reversible choice within the agreed outcome. Explain the effect and reason for your recommendation, and distinguish missing authority from missing technical capability.

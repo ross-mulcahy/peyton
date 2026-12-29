@@ -1,6 +1,8 @@
 # Peyton
 
-A local-first AI project manager for Work and Personal. Plan projects, review tickets and coordinate AI workers from a Kanban board instead of separate chats.
+**The customer owns the outcome. Peyton owns delivery.** Describe what you want to achieve. Peyton is a local-first software delivery team for Work and Personal. Within your approved limits it plans the work, builds, checks and delivers a result you can try and give feedback on.
+
+Open **Project history** on a project board to follow progress at any stage. Filter by ticket or activity to see recorded choices and reasons, changes, attempts, reviews and delivery checks. Open a ticket or run for the underlying evidence. Inspection is optional. Older records may have gaps, and a worker’s explanation never grants permission.
 
 ## What it does
 

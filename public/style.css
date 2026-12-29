@@ -2778,3 +2778,38 @@ label.checkbox input[type='checkbox'] {
   max-height: 60vh;
   background: #171b20;
 }
+
+.project-history {
+  max-width: 62rem;
+  overflow-wrap: anywhere;
+}
+.project-history progress {
+  display: block;
+  width: 100%;
+  margin-block: 0.6rem;
+}
+.project-history .history-filters {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+}
+.project-history .row-list {
+  padding: 0;
+  list-style: none;
+  grid-template-columns: minmax(0, 1fr);
+}
+.project-history .list-row > div,
+.project-history .history-filters > label {
+  min-width: 0;
+}
+.project-history .actions {
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+.project-history .text-button {
+  white-space: normal;
+  text-align: left;
+}
+@media (max-width: 700px) {
+  .project-history .history-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
