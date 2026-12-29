@@ -111,24 +111,30 @@ export async function submitObjective(form, values, state, api) {
   }
   const projectId = form.dataset?.objective;
   if (!projectId) return false;
-  const binding = { deliveryId: values.deliveryId, deliveryAt: values.deliveryAt };
+  const binding = {
+    deliveryId: values.deliveryId,
+    deliveryAt: values.deliveryAt,
+    ...(values.ideaIndex != null ? { ideaIndex: Number(values.ideaIndex) } : {})
+  };
   const data =
-    values.acceptDelivery === 'yes'
-      ? { ...binding, acceptDelivery: true }
-      : values.retry
-        ? { retry: values.retry, updatedAt: values.updatedAt }
-        : values.cancel
-          ? { cancel: values.cancel }
-          : {
-              ...(values.feedback === 'yes' ? { ...binding, feedback: true } : {}),
-              brief: values.brief,
-              deploy: values.deploy === 'on',
-              autoRepair: values.autoRepair === 'on',
-              updatedAt: values.updatedAt,
-              provider: values.provider,
-              grantId: values.grantId || null,
-              approve: true
-            };
+    values.dismissIdea === 'yes'
+      ? { ...binding, dismissIdea: true }
+      : values.acceptDelivery === 'yes'
+        ? { ...binding, acceptDelivery: true }
+        : values.retry
+          ? { retry: values.retry, updatedAt: values.updatedAt }
+          : values.cancel
+            ? { cancel: values.cancel }
+            : {
+                ...(values.feedback === 'yes' ? { ...binding, feedback: true } : {}),
+                brief: values.brief,
+                deploy: values.deploy === 'on',
+                autoRepair: values.autoRepair === 'on',
+                updatedAt: values.updatedAt,
+                provider: values.provider,
+                grantId: values.grantId || null,
+                approve: true
+              };
   await api('/api/projects/' + projectId + '/objectives', { workspace: state.workspace, ...data });
   return true;
 }

@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../server.mjs';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 
-for (const scenario of ['normal', 'disconnect', 'reconsider'])
+for (const scenario of ['normal', 'disconnect', 'reconsider', 'handoff', 'readiness'])
   test('adopted goal survives restart and protects original files · ' + scenario, async t => {
     const interrupt = scenario === 'disconnect';
     const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-objective-');
@@ -20,6 +20,7 @@ for (const scenario of ['normal', 'disconnect', 'reconsider'])
       `import test from 'node:test';import assert from 'node:assert/strict';import {missing} from './inventory.mjs';test('missing',()=>{assert.equal(missing(null),true);assert.equal(missing(0),false)});`
     );
     const calls = [];
+    let offline = scenario === 'readiness';
     const workspace = 'personal',
       provider = 'codex';
     const worker = async ({ run, directory, onEvent, prompt }) => {
@@ -79,10 +80,10 @@ for (const scenario of ['normal', 'disconnect', 'reconsider'])
         status: 'completed'
       });
       return {
-        outcome: 'completed',
+        outcome: scenario === 'handoff' ? 'needs_input' : 'completed',
         summary: 'Checked for null.',
         deliverables: [],
-        questions: [],
+        questions: scenario === 'handoff' ? ['Can you run the test suite?'] : [],
         permissionRequest: null,
         blocker: null,
         evidence: { criteria, commandsRun: [], filesChanged: ['inventory.mjs'] }
@@ -93,7 +94,13 @@ for (const scenario of ['normal', 'disconnect', 'reconsider'])
       app = createApp({
         dataDir,
         connectionOptions: { env: {} },
-        checkCodex: async () => ({ available: true }),
+        checkCodex: async () => {
+          if (offline && calls.length === 1 && app.store.all('tickets').length) {
+            offline = false;
+            throw Object.assign(Error('Temporary connection outage'), { code: 'EAI_AGAIN' });
+          }
+          return { available: true };
+        },
         getModels: async () => [],
         workers: { codex: worker }
       });
@@ -163,8 +170,18 @@ for (const scenario of ['normal', 'disconnect', 'reconsider'])
         assert.deepEqual(calls, ['scope']);
         app.store.put('local_settings', { ...current, retryAt: new Date(0).toISOString() });
       }
+      if (scenario === 'readiness') {
+        const job = app.store.all('queue')[0];
+        if (job?.retryWorkerAt && Date.parse(job.retryWorkerAt) > Date.now()) {
+          assert.deepEqual(calls, ['scope']);
+          assert.equal(job.readinessRetries.length, 1);
+          app.store.put('queue', { ...job, retryWorkerAt: new Date(0).toISOString() });
+          await post('/api/queue/settings', { paused: false });
+        }
+      }
       await delay(30);
     }
+    if (scenario === 'readiness') assert.equal(app.store.all('queue')[0].readinessRetries.length, 1);
     const result = app.store.get('local_settings', row.id);
     assert.equal(
       result.status,
@@ -183,6 +200,10 @@ for (const scenario of ['normal', 'disconnect', 'reconsider'])
           ? ['scope', 'scope', 'execute', 'review', 'review']
           : ['scope', 'execute', 'review']
     );
+    if (scenario === 'handoff')
+      assert.deepEqual(app.store.get('runs', result.proof[0].buildRunId).testHandoff.requests, [
+        'Can you run the test suite?'
+      ]);
     assert.ok(result.proof[0].reviewRunId);
     assert.ok(result.proof[0].checksRunId);
     assert.equal(app.store.all('notifications').filter(n => n.title === 'Queue needs your attention').length, 0);

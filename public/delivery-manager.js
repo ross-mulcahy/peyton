@@ -23,6 +23,27 @@ function suggestion(history, site) {
   return '';
 }
 
+export function roadmap(row, history, site) {
+  if (!row.product) return [];
+  const answered = new Set(
+    history.flatMap(g => [
+      ...(g.dismissedIdeas ?? []).map(d => g.product?.ideas[d.index]?.change?.toLowerCase()),
+      ...(g.feedbackFor && g.ideaIndex != null
+        ? [history.find(h => h.id === g.feedbackFor)?.product?.ideas[g.ideaIndex]?.change?.toLowerCase()]
+        : [])
+    ])
+  );
+  const incident =
+    history.some(h => h.repairOf) || site?.healthHistory?.some(h => ['blocked', 'rolled_back'].includes(h.status));
+  const watch = site?.outcomeWatch;
+  const recovering = (incident || watch?.missed > 0) && !(watch?.streak >= 3);
+  const focus = recovering ? 'reliability' : 'usability';
+  return row.product.ideas
+    .map((idea, index) => ({ ...idea, index }))
+    .filter(idea => !answered.has(idea.change.toLowerCase()))
+    .sort((a, b) => Number(b.focus === focus) - Number(a.focus === focus));
+}
+
 export function managerStatus(data, project, decisions = 0) {
   const belongs = row => row.projectId === project.id && row.workspace === project.workspace && !row.deletedAt;
   const history = (data.objectives ?? []).filter(r => belongs(r) && r.status !== 'cancelled');
@@ -42,6 +63,9 @@ export function managerStatus(data, project, decisions = 0) {
   );
   const held = data.queue?.some(
     j => belongs(j) && tickets.some(t => t.id === j.ticketId) && ['paused', 'awaiting_approval'].includes(j.status)
+  );
+  const retry = data.queue?.find(
+    j => belongs(j) && tickets.some(t => t.id === j.ticketId) && Date.parse(j.retryWorkerAt) > Date.now()
   );
   const latestRun = (data.runs ?? []).find(
     r =>
@@ -74,6 +98,8 @@ export function managerStatus(data, project, decisions = 0) {
   else if (open(row) && data.queueSettings?.paused) status = 'Work is paused.';
   else if (row.status === 'held' || held)
     status = 'Work is on hold. Peyton has kept the last results. No new attempt is scheduled for this step.';
+  else if (open(row) && retry)
+    status = 'Peyton will reconnect at ' + new Date(retry.retryWorkerAt).toLocaleTimeString() + '.';
   else if (open(row) && row.retryAt) status = 'Peyton will retry after ' + new Date(row.retryAt).toLocaleString() + '.';
   else if (row.repairOf && open(row)) status = 'A repair is in progress or waiting to start.';
   else if (row.status === 'queued') status = 'Waiting to start.';
@@ -86,14 +112,24 @@ export function managerStatus(data, project, decisions = 0) {
     else status = 'Peyton is building and checking your changes.';
   } else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
   else status = row.acceptedAt ? 'You accepted this result.' : 'Ready for you to try.';
-  return { row, live, site, ready, status, checked, waiting: pending.length, idea: suggestion(history, site) };
+  return {
+    row,
+    live,
+    site,
+    ready,
+    status,
+    checked,
+    waiting: pending.length,
+    ideas: roadmap(row, history, site),
+    idea: row.product ? null : suggestion(history, site)
+  };
 }
 
 export function managerCard(state, project, decisions) {
   if (state.workspace !== project.workspace) return '';
   const info = managerStatus(state.data, project, decisions);
   if (!info) return '';
-  const { row, live, site, ready, status, checked, waiting, idea } = info;
+  const { row, live, site, ready, status, checked, waiting, idea, ideas } = info;
   const review = reviewerFor(state),
     grant = state.data.projectAllowances?.[project.id];
   const paid = providerDisplay(row.provider).metered;
@@ -110,6 +146,7 @@ export function managerCard(state, project, decisions) {
         grant.maxUsd > grant.spentUsd &&
         Date.parse(grant.expiresAt) > Date.now()));
   const field = (name, value) => html`<input type="hidden" name="${name}" id="${name}-${row.id}" value="${value}">`;
+  const watch = site?.outcomeWatch;
   const binding = html`<input type="hidden" name="deliveryId" value="${row.id}"><input type="hidden" name="deliveryAt" value="${row.updatedAt}">`;
   const route = '/api/projects/' + project.id + '/objectives';
   return html`<article class="panel home-card delivery-manager"><h3>${project.name}</h3>
@@ -118,6 +155,8 @@ export function managerCard(state, project, decisions) {
  <p><strong>${status}</strong>${waiting > 1 && html` ${waiting - 1} more goals waiting.`}</p>
  ${ready && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
  ${site && !live && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
+ ${row.product && html`<p><strong>${ready ? 'Tested on phone and desktop' : row.verifiedAt ? 'Previously tested' : 'What Peyton will check'}</strong> · ${row.product.outcome.task}</p>`}
+ ${watch && watch.objective === row.id && watch.lastPass && html`<p class="hint">Last successful repeat check · ${new Date(watch.lastPass).toLocaleString()} · ${watch.passed} passed · ${watch.missed} missed</p>`}
  <div class="actions">
  ${live && html`<form data-site="${project.id}"><input type="hidden" name="action" value="open"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button primary">Open app</button></form>`}
  ${ready && !live && link('ticket', row.ticketIds.at(-1), 'View result')}
@@ -125,6 +164,16 @@ export function managerCard(state, project, decisions) {
  ${link('project-history', project.id, 'Project history')}${link('project', project.id, 'Open project')}
  </div>
  ${ready && !row.acceptedAt && html`<p class="hint">Accepting records your feedback. It does not change original files or grant more access.</p>`}
+ ${
+   ready &&
+   ideas.length > 0 &&
+   html`<details><summary>Suggested next steps (${ideas.length})</summary><p class="hint">Peyton prioritises reliability after an incident until three spaced checks pass. Otherwise ease of use comes first. Nothing starts until you choose it.</p><ol>${ideas.map(
+     entry => html`<li><strong>${entry.change}</strong><p>${entry.benefit}</p><p>Success means ${entry.measure}</p>
+ <div class="actions">${canBuild && html`<form data-objective="${project.id}">${binding}<input type="hidden" name="feedback" value="yes"><input type="hidden" name="ideaIndex" value="${entry.index}"><input type="hidden" name="provider" value="${row.provider}"><input type="hidden" name="updatedAt" value="${project.updatedAt}"><input type="hidden" name="grantId" value="${paid ? grant.grantId : ''}"><input type="hidden" name="deploy" value="on"><input type="hidden" name="autoRepair" value="${row.autoRepair ? 'on' : 'off'}"><button type="submit" class="button">Build this improvement</button></form>`}
+ <form data-objective="${project.id}">${binding}<input type="hidden" name="ideaIndex" value="${entry.index}"><input type="hidden" name="dismissIdea" value="yes"><button type="submit" class="button">Dismiss</button></form></div></li>`
+   )}</ol>
+ ${canBuild && html`<p class="hint">Building updates this private app after testing and review. ${providerName(row.provider)} receives relevant files and results. ${paid ? 'Remaining project allowance $' + Math.max(0, grant.maxUsd - grant.spentUsd).toFixed(2) : 'Uses your subscription.'} ${row.autoRepair ? 'Includes one automatic repair.' : ''}</p>`}</details>`
+ }
  ${ready && idea && html`<p class="notice">Suggested improvement · ${idea} Nothing has been scheduled.</p>`}
  ${
    ready &&

@@ -72,6 +72,25 @@ export function projectHistory(data, workspace, id) {
       [d.text, d.rationale && 'Why — ' + d.rationale].filter(Boolean).join('\n')
     );
   for (const g of goals) {
+    for (const entry of g.readinessRetries ?? [])
+      add('check', entry.at, 'Planning connection retry scheduled', 'No planning work was repeated.');
+    if (g.product) {
+      add('plan', g.createdAt, 'Planned customer test', g.product.outcome.task, null, g.runId, g.ticketIds);
+      if (g.verifiedAt)
+        add(
+          'check',
+          g.verifiedAt,
+          'Customer test passed on phone and desktop',
+          g.product.outcome.task,
+          null,
+          g.runId,
+          g.ticketIds
+        );
+      for (const d of g.dismissedIdeas ?? [])
+        add('decision', d.at, 'Improvement dismissed', g.product.ideas[d.index]?.change, null, g.runId, g.ticketIds);
+    }
+    if (g.ideaIndex != null)
+      add('decision', g.createdAt, 'Suggested improvement started', g.brief, null, g.runId, g.ticketIds);
     if (g.acceptedAt)
       add('decision', g.acceptedAt, 'Customer accepted this result', g.brief, null, g.runId, g.ticketIds);
     if (g.verifiedAt)
@@ -208,6 +227,8 @@ export function projectHistory(data, workspace, id) {
   }
   for (const job of jobs) {
     const t = byId.get(job.ticketId);
+    for (const entry of job.readinessRetries ?? [])
+      add('check', entry.at, 'Connection retry scheduled', 'No worker had started. Peyton kept the existing files.', t);
     if (job.reviewRetry)
       add(
         'check',
@@ -248,6 +269,16 @@ export function projectHistory(data, workspace, id) {
       r.id,
       r.importedTicketIds
     );
+    for (const check of r.report?.checks ?? [])
+      for (const attempt of Array.isArray(check.recovery) ? check.recovery : [])
+        add(
+          'check',
+          attempt.at,
+          'Test browser restarted',
+          'Peyton retried the browser without changing the app.',
+          t,
+          r.id
+        );
     if (Array.isArray(r.result?.internalTasks))
       add('decision', at, 'Technical work kept with Peyton', r.result.internalTasks.join('\n'), t, r.id);
     if (Array.isArray(r.result?.deliveryDecisions))
