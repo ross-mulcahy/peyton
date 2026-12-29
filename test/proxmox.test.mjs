@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, realpathSync, existsSync, symlinkSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  realpathSync,
+  readFileSync,
+  existsSync,
+  symlinkSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -30,6 +39,10 @@ test('guest startup rejects missing, empty, redirected or uninitialized volumes'
   assert.equal(existsSync(path), false);
   writeFileSync(path, '', { mode: 0o600 });
   assert.throws(() => guestWorkspace(root));
+  const corrupt = Buffer.alloc(8192, 65);
+  writeFileSync(path, corrupt);
+  assert.throws(() => guestWorkspace(root));
+  assert.deepEqual(readFileSync(path), corrupt);
   rmSync(path);
   symlinkSync(path + '.old', path);
   assert.throws(() => guestWorkspace(root));

@@ -122,6 +122,8 @@ test('private deployment restores the healthy predecessor, retains data and queu
   assert.equal(put.status, 200);
   const latest = await f.publish('unhealthy');
   const source = f.track(latest);
+  const acceptedAt = now();
+  store.put('local_settings', { ...source, acceptedAt });
   f.breakRelease(latest.release);
   f.offline(true);
   assert.equal((await command()).status, 'unavailable');
@@ -133,6 +135,7 @@ test('private deployment restores the healthy predecessor, retains data and queu
   assert.equal(get().active, first.release);
   const prior = store.get('local_settings', latest.id);
   assert.equal(prior.status, 'withdrawn');
+  assert.equal(prior.acceptedAt, acceptedAt);
   const repair = store.get('local_settings', prior.repairId);
   assert.equal(repair.repairOf, source.id);
   assert.equal(repair.autoRepair, undefined);
@@ -228,6 +231,14 @@ test('scope and build prompts delegate private browser checks to the host withou
     assert.match(adopted, /Do not read, create or change peyton.browser.json/);
     assert.doesNotMatch(adopted, /Deliver the working web app and root/);
   }
+  const inherited = buildPrompt({
+    ...build,
+    project: { ...project, privateApp: true },
+    ticket: { ...build.ticket, objectiveJourney: 'generate', workCopy: { status: 'active' } }
+  });
+  assert.match(inherited, /Do not read, create or change peyton.browser.json/);
+  assert.match(inherited, /test\/peyton-feedback.steps.json/);
+  assert.doesNotMatch(inherited, /Deliver the working web app and root/);
   assert.match(prompt, /"browser":true/);
   assert.match(buildPrompt(build), /"browser":false/);
   assert.doesNotMatch(buildPrompt(plan), /PRIVATE APP/);

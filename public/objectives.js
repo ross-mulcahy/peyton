@@ -71,13 +71,13 @@ export function objectiveBoard(state, project) {
   return html`<details class="context-disclosure" id="project-goals" ${(pending.length > 0 || !!site) && 'open'}>
    <summary>Project goals · ${pending.length} pending · ${active} verified</summary>
    ${sitePanel(project, site)}
-   <p>Describe the result you want. Peyton plans the tickets, builds in separate copies, tests and reviews them in order. Follow-up goals build on verified work. You decide when to apply changes to the original.</p>
+   <p>Tell Peyton what you want to achieve. Peyton plans, builds and checks the result in a separate copy. Try the result and give feedback from Home. Original files stay separate until you choose to apply changes.</p>
    ${state.data.queueSettings?.paused && html`<p class="notice">The queue is paused. Your goals will wait.</p>`}
    ${
      goals.length > 0 &&
      html`<ol class="row-list">${goals.map(
        row => html`<li class="list-row"><div><strong>${labels[row.status] ?? row.status} · ${providerName(row.provider)}</strong><p class="prewrap">${row.brief}</p>
-   ${row.reason && html`<p class="notice">${row.reason}</p>`}
+   ${row.reason && html`<details><summary>${row.retryAt ? 'Peyton has scheduled another check' : 'Delivery details'}</summary><p class="notice">${row.reason}</p></details>`}
    ${row.release && html`<p>Deployed · ${row.release.slice(0, 8)}</p>`}
    ${row.status === 'held' && !!row.journey && !!row.ticketIds?.length && html`<form data-objective="${project.id}"><input type="hidden" name="retry" value="${row.id}"><input type="hidden" name="updatedAt" value="${row.updatedAt}"><button class="button" type="submit">Retry deployment</button></form>`}
    ${row.runId && html`<button class="text-button" type="button" data-action="run" data-id="${row.runId}">View plan</button>`}</div>
@@ -91,7 +91,7 @@ export function objectiveBoard(state, project) {
      <input type="hidden" name="updatedAt" value="${project.updatedAt}"><input type="hidden" name="provider" value="${provider}"><input type="hidden" name="grantId" value="${worker.metered ? grant.grantId : ''}">
      <div class="field"><label for="project-goal">What should Peyton deliver next?</label><textarea id="project-goal" name="brief" rows="3" maxlength="12000" required></textarea></div>
      <div class="checkbox"><input type="checkbox" name="deploy" id="goal-deploy" ${project.privateApp && 'checked'}><label for="goal-deploy">Deploy the verified web app privately on this computer</label></div>
-     <p class="hint">Requires web/index.html, peyton.browser.json, Gitleaks and Chrome. The app can read and write its own persistent SQLite records. Peyton checks desktop and mobile, monitors while running and can restore the previous healthy version.</p>
+     <p class="hint">The private app can save its own data. Peyton checks desktop and phone layouts, monitors it while running and can restore the previous healthy version.</p>
      <div class="checkbox"><input type="checkbox" name="autoRepair" id="goal-repair" checked><label for="goal-repair">If deployed, allow one automatic repair ticket after repeated startup or interaction failures within the original time and spending limits.</label></div>
      <p class="hint">${providerName(provider)} · ${worker.metered ? grant.model + ' · $' + grant.spentUsd + ' of $' + grant.maxUsd + ' used or reserved for project work including planning and review.' : 'Uses your existing subscription.'} Submitted goals start automatically when ready for up to seven days. The provider receives relevant project files and test results.</p>
      <button class="button primary" type="submit">Queue goal and start automatically</button>
@@ -111,19 +111,24 @@ export async function submitObjective(form, values, state, api) {
   }
   const projectId = form.dataset?.objective;
   if (!projectId) return false;
-  const data = values.retry
-    ? { retry: values.retry, updatedAt: values.updatedAt }
-    : values.cancel
-      ? { cancel: values.cancel }
-      : {
-          brief: values.brief,
-          deploy: values.deploy === 'on',
-          autoRepair: values.autoRepair === 'on',
-          updatedAt: values.updatedAt,
-          provider: values.provider,
-          grantId: values.grantId || null,
-          approve: true
-        };
+  const binding = { deliveryId: values.deliveryId, deliveryAt: values.deliveryAt };
+  const data =
+    values.acceptDelivery === 'yes'
+      ? { ...binding, acceptDelivery: true }
+      : values.retry
+        ? { retry: values.retry, updatedAt: values.updatedAt }
+        : values.cancel
+          ? { cancel: values.cancel }
+          : {
+              ...(values.feedback === 'yes' ? { ...binding, feedback: true } : {}),
+              brief: values.brief,
+              deploy: values.deploy === 'on',
+              autoRepair: values.autoRepair === 'on',
+              updatedAt: values.updatedAt,
+              provider: values.provider,
+              grantId: values.grantId || null,
+              approve: true
+            };
   await api('/api/projects/' + projectId + '/objectives', { workspace: state.workspace, ...data });
   return true;
 }

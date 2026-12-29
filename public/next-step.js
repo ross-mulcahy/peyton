@@ -90,6 +90,25 @@ export function nextStep(ticket, data) {
   };
 }
 
+// A verified step in a submitted goal is internal delivery work. Keep
+// genuine questions, approvals and explicit holds accessible throughout.
+export function managedReview(ticket, data) {
+  return (
+    ticket.status === 'review' &&
+    ticket.verified?.tree &&
+    ticket.verified.revision === ticket.revision &&
+    !ticket.condition &&
+    !ticket.questions?.some(q => !q.answer) &&
+    data.objectives?.some(
+      row =>
+        row.id === ticket.objectiveId &&
+        row.projectId === ticket.projectId &&
+        row.workspace === ticket.workspace &&
+        row.ticketIds?.includes(ticket.id) &&
+        (row.status === 'building' || (row.proof?.length && ['delivered', 'withdrawn'].includes(row.status)))
+    )
+  );
+}
 const priorityRank = { high: 0, medium: 1, low: 2 };
 
 /**
@@ -110,7 +129,7 @@ export function todoList(data, { workspace, projectId } = {}) {
       const step = nextStep(ticket, data);
       return { ticket, step, kind: attentionKind(ticket, step, data) };
     })
-    .filter(row => row.step.needsYou)
+    .filter(row => row.step.needsYou && !(row.kind === 'Deliverable reviews' && managedReview(row.ticket, data)))
     .sort(
       (a, b) =>
         b.step.unblocks.length - a.step.unblocks.length ||

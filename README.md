@@ -4,6 +4,10 @@
 
 Open **Project history** on a project board to follow progress at any stage. Filter by ticket or activity to see recorded choices and reasons, changes, attempts, reviews and delivery checks. Open a ticket or run for the underlying evidence. Inspection is optional. Older records may have gaps, and a worker’s explanation never grants permission.
 
+### Following a delivery
+
+On **Home**, **Your deliveries** shows submitted goals for adopted projects and private apps. See what Peyton is doing, open a healthy app and choose **This meets my goal** or **Give feedback**. New feedback starts a checked follow-up within the displayed limits. Product acceptance leaves your original project files alone. Private monitoring continues while Peyton is running, within the original repair permissions. Older deliveries without saved proof still have their project history and individual review controls.
+
 ## What it does
 
 - Scope ideas into draft tickets with requirements, acceptance criteria and per-phase model assignments.
