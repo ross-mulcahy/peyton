@@ -196,7 +196,10 @@ test('monitoring checks every retained example and reports the failing position 
 
 test(
   'Rackbook repeats every original example through weekly work and feedback and blocks a lost warning',
-  { timeout: 300000 },
+  // Four deliveries include independent browser runs for every retained
+  // example and repeated checks of the active site. Bound the whole trial
+  // separately from the watchdog for a stalled run on slower Macs.
+  { timeout: 900000 },
   async t => {
     if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
       return t.skip('Chrome is unavailable.');
@@ -315,13 +318,36 @@ test(
       brief
     });
     const wait = async index => {
-      for (let i = 0; i < 1000; i++) {
+      let progress,
+        stalledAt = Date.now();
+      while (Date.now() - stalledAt < 100000) {
         const row = goals()[index];
+        const latest = store.all('runs').at(-1);
+        const deployment = store
+          .where('local_settings', 'projectId', project.id)
+          .find(s => s.id === 'project-site:' + project.id);
+        const milestone = JSON.stringify([
+          row?.status,
+          latest?.id,
+          latest?.status,
+          latest?.events?.length,
+          deployment?.active,
+          deployment?.checkedAt
+        ]);
+        if (progress !== milestone) {
+          progress = milestone;
+          stalledAt = Date.now();
+        }
+        if (row?.status === 'awaiting_examples') {
+          assert.notEqual(index, 1, 'standing weekly work must remain autonomous');
+          assert.ok(!row.ticketIds);
+          await post(url, { approveExamples: row.id, proposal: row.proposal, approve: true });
+        }
         if (row && (['held', 'delivered'].includes(row.status) || store.all('queue').some(j => j.status === 'paused')))
           return row;
         await delay(100);
       }
-      assert.fail('Timed out waiting for release ' + index);
+      assert.fail('No progress for 100 seconds on release ' + index + ' ' + summary(goals()[index]));
     };
     const summary = row =>
       JSON.stringify([
@@ -336,9 +362,12 @@ test(
     const passed = async index => {
       const row = await wait(index);
       assert.equal(row.status, 'delivered', summary(row));
+      assert.ok(row.proof?.length);
+      assert.equal(row.release, site().active);
       return row;
     };
     const original = await passed(0);
+    assert.ok(original.examplesApprovedAt);
     const accepted = await post(url, { deliveryId: original.id, deliveryAt: original.updatedAt, acceptDelivery: true });
     const since = new Date(Date.now() - 8 * 86400000).toISOString();
     store.put('local_settings', {
@@ -351,6 +380,7 @@ test(
     assert.equal(weekly.ownership.parent, original.id);
     await post(url, feedback(weekly, 'Let me undo my edits.'));
     const good = await passed(2);
+    assert.ok(good.examplesApprovedAt);
     await t.test('a substituted promise or an unrelated review receipt cannot establish delivery', () => {
       assert.throws(() =>
         reviewedChain(store, project, { ...good, retainedOutcomes: good.retainedOutcomes?.slice(1) })

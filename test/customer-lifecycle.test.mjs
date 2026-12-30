@@ -170,6 +170,21 @@ test(
       brief: 'Estimate days for storage.'
     });
     const read = () => app.store.all('local_settings').find(r => r.id.startsWith('project-objective:'));
+    const url = 'projects/' + project.id + '/objectives';
+    for (let i = 0; i < 400 && ['queued', 'planning'].includes(read().status); i++) await delay(50);
+    const proposal = read();
+    assert.equal(proposal.status, 'awaiting_examples');
+    assert.deepEqual(calls, ['scope']);
+    assert.equal(app.store.all('tickets').length, 0);
+    assert.deepEqual(proposal.product, product);
+    const approval = { approveExamples: proposal.id, proposal: proposal.proposal, approve: true };
+    await post(url, { ...approval, approve: false }, 409);
+    await post(url, { ...approval, proposal: 'stale' }, 409);
+    await post('runs/' + proposal.runId + '/import', {}, 409);
+    assert.equal(app.store.all('tickets').length, 0);
+    const agreed = await post(url, approval);
+    assert.ok(Date.parse(agreed.examplesApprovedAt));
+    await post(url, approval, 409);
     for (let i = 0; i < 2400; i++) {
       if (['delivered', 'held'].includes(read().status) || app.store.all('queue').some(j => j.status === 'paused'))
         break;
@@ -210,7 +225,6 @@ test(
       await incomplete({ ...build, result: { evidence: { filesChanged: build.adoptedChange.transient } } }, tree),
       true
     );
-    const url = 'projects/' + project.id + '/objectives';
     assert.equal(row.ownership.remaining, 2);
     assert.equal(second.report.checks.filter(c => c.kind === 'customer-outcome' && c.passed).length, 2);
     const stopRequest = { deliveryId: row.id, deliveryAt: row.updatedAt, stopOwnership: true };
@@ -316,7 +330,19 @@ test(
       assert.deepEqual(read().product, product);
       await post(url, { cancel: update.id });
     }
+    // Expiry alone used to reject feedback as a changed spending agreement.
+    const activeSite = app.store.get('local_settings', site.id);
+    assert.equal(activeSite.status, 'healthy');
+    app.store.put('local_settings', { ...activeSite, nextCheckAt: new Date(0).toISOString() });
     const next = await post(url, { ...request, ideaIndex: 0 });
+    const refreshedSite = app.store.get('local_settings', site.id);
+    assert.equal(refreshedSite.active, activeSite.active);
+    assert.ok(Date.parse(refreshedSite.nextCheckAt) > Date.now());
+    assert.equal(
+      app.store.all('local_settings').filter(s => s.feedbackFor === row.id && s.status === 'queued').length,
+      1
+    );
+    await post(url, { ...request, ideaIndex: 0 }, 409);
     assert.equal(next.feedbackFor, row.id);
     // The superseded short permission belongs to the original decision only.
     assert.equal(weekly.ownership.previousShortCycle, true);
