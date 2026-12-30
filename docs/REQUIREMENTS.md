@@ -369,6 +369,7 @@ The browser UI and native Mac shell share one external workspace. Peyton is inte
 | RL-05 | Preserve uncommitted source on failure. A failed push leaves the checked commit on its release branch for a reviewed retry. Store gate reports locally outside Git. |
 | RL-06 | Installing the native update remains separate from pushing source: require an idle real workspace, a verified backup and before/after history comparison. The pipeline must not interrupt running work or install over it. |
 | RL-07 | Preserve MIT licensing, public setup documentation and this requirements baseline. Update source docs when scope changes; keep real project records private. |
+| RL-08 | GitHub must run every validation stage on macOS and assign each application test file to exactly one group, including new files. Run the groups independently so a retry can repeat only failed work. Limit Swift preparation to seven minutes in the native group. Keep the existing required check unsuccessful until all groups pass. Local validation still runs the entire suite. |
 
 ## 9. Quality, scale and threat model
 
