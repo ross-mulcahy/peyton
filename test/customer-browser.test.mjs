@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { privateCheckHost } from '../lib/goal-deployment.mjs';
+import { browserSetup } from '../lib/verification.mjs';
+import { runBrowserChecks } from '../lib/browser-verification.mjs';
+import { parseJourney } from '../lib/goal-browser.mjs';
+import { customerProfile, outcomeCheck } from '../lib/customer-outcome.mjs';
+
+const chrome = process.env.PEYTON_REQUIRE_CHROME === '1' || (await browserSetup()).available;
+const options = { timeout: 180000, skip: !chrome && 'Chrome is unavailable.' };
+const step = (action, testId = '', value = '') => ({ action, testId, value });
+const click = id => step('click', id);
+const fill = (id, value) => step('fill', id, value);
+const result = value => step('text', 'result', value);
+
+async function exercise(example, source, pass) {
+  const config = customerProfile(example);
+  const files = new Map([
+    ['/index.html', { body: Buffer.from('<!doctype html><meta charset="utf-8">' + source), contentType: 'text/html' }]
+  ]);
+  const replay = await runBrowserChecks(config, {
+    root: '.',
+    webRoot: 'web',
+    output: '.',
+    signal: new AbortController().signal,
+    onEvent() {},
+    exactOutcome: true,
+    monitorOnly: true,
+    requireOutcome: true,
+    serve: async () => privateCheckHost(files)
+  });
+  assert.equal(replay.viewports.length, 2, replay.error);
+  assert.equal(outcomeCheck(example, replay).passed, pass, replay.error);
+  for (const v of replay.viewports) {
+    assert.equal(v.passed, pass, replay.error);
+    assert.equal(v.pageErrors, 0, replay.error);
+    if (!pass) {
+      assert.equal(
+        replay.checks.find(c => c.viewport === v.name && !c.passed)?.missedStep,
+        example.steps.length,
+        replay.error
+      );
+      assert.match(v.error, /assertion did not become true|protected save conflict/);
+    }
+  }
+  assert.deepEqual(replay.evidenceFiles, []);
+  return replay;
+}
+
+const calendar = {
+  task: 'After one change two days ago and two yesterday, show only the two from yesterday.',
+  steps: [
+    click('record'),
+    step('nextDay'),
+    click('record'),
+    click('record'),
+    step('nextDay'),
+    click('report'),
+    result('Since yesterday 2 changes')
+  ]
+};
+const overlap = {
+  task: 'Two people edit the same note. Keep the first save and warn the second person without losing the draft.',
+  steps: [
+    fill('note', 'Order fan'),
+    step('secondSession'),
+    fill('note', 'Repair pump'),
+    step('firstSession'),
+    click('save'),
+    step('secondSession'),
+    click('save'),
+    step('firstSession'),
+    step('reload'),
+    result('Saved Order fan')
+  ]
+};
+
+test('only independent examples can control the calendar or change editor sessions', () => {
+  for (const example of [calendar, overlap]) {
+    const source = JSON.stringify({ steps: example.steps });
+    assert.throws(() => parseJourney(source));
+    assert.equal(parseJourney(source, true).steps.length, example.steps.length);
+    for (const control of [step('nextDay', 'target'), step('nextDay', '', 'arbitrary date'), step('firstSession')]) {
+      assert.throws(() => parseJourney(JSON.stringify({ steps: [control, ...example.steps] }), true));
+    }
+  }
+});
+
+test('Control Deck distinguishes yesterday from all history using only the test browser clock', options, async () => {
+  const start = Date.now();
+  for (const correct of [true, false]) {
+    const app = `<button id="add" data-testid="record">Add</button><button id="report" data-testid="report">Report</button><output id="out" data-testid="result"></output>
+      <script>
+      const historyRows = JSON.parse(localStorage.rows || '[]');
+      add.onclick=()=>{historyRows.push(Date.now());localStorage.rows=JSON.stringify(historyRows)};
+      report.onclick=()=>{out.textContent='Since yesterday '+historyRows.filter(ts=>${correct ? 'Date.now()-ts<=86400000' : 'true'}).length+' changes'};
+      </script>`;
+    await exercise(calendar, app, correct);
+  }
+  assert.ok(Math.abs(Date.now() - start) < 86400000);
+});
+
+test(
+  'Rackbook requires two isolated editors, a protected draft, a rejected save and the original note on reload',
+  options,
+  async () => {
+    for (const mode of ['preserve', 'overwrite', 'ignore']) {
+      const app = `<input data-testid="note" id="draft" disabled><button data-testid="save" id="save" disabled>Save</button>
+    <p role="alert" id="notice"></p><output id="out" data-testid="result"></output>
+    <script>
+    if(!sessionStorage.visit && localStorage.seen) throw Error('Shared browser storage');
+    sessionStorage.visit=localStorage.seen='yes';
+    const headers={'Content-Type':'application/json','X-Workspace':localStorage.id??=crypto.randomUUID().replaceAll('-','').repeat(2)};
+    let revision;
+    async function read(){const state=await(await fetch('/api/state',{headers})).json();revision=state.revision;out.textContent='Saved '+(state.data?.note??'');draft.disabled=save.disabled=false;}
+    save.onclick=async()=>{
+      if(${mode === 'ignore'} && (await(await fetch('/api/state',{headers})).json()).revision!==revision) return;
+      if(${mode === 'overwrite'}) await read();
+      const response=await fetch('/api/state',{method:'PUT',headers,body:JSON.stringify({revision,data:{note:draft.value}})});
+      if(response.status===409) notice.textContent='Another edit changed the note';
+      await read();
+    };
+    read();
+    </script>`;
+      const report = await exercise(overlap, app, mode === 'preserve');
+      if (mode === 'preserve') assert.ok(report.viewports.every(v => v.handledConflicts === 1));
+      assert.doesNotMatch(JSON.stringify(report), /Order fan|Repair pump/);
+    }
+  }
+);
+
+test(
+  'Power Ledger rejects rounded hours, binary halfway truncation and billing from rounded energy',
+  options,
+  async () => {
+    for (const [watts, hours, days, expected, broken] of [
+      ['24.7', '10.5', '10', '2.594 kWh, EUR 0.65', '(w*h*d/1000).toFixed(3)'],
+      ['19.9', '1', '1', '0.020 kWh, EUR 0.00', 'roundedCost'],
+      ['10', '0.5', '1', '0.005 kWh, EUR 0.00', '(w*Math.round(h)*d/1000).toFixed(3)']
+    ]) {
+      const example = {
+        task: 'Round energy half up and calculate cost from unrounded energy at 25 cents per kWh.',
+        steps: [fill('watts', watts), fill('hours', hours), fill('days', days), click('run'), result(expected)]
+      };
+      for (const correct of [true, false]) {
+        const app = `<input data-testid="watts" id="watts"><input data-testid="hours" id="hours"><input data-testid="days" id="days">
+      <button data-testid="run" id="run">Estimate</button><output id="out" data-testid="result"></output><script>
+      run.onclick=()=>{
+        const w=Number(watts.value),h=Number(hours.value),d=Number(days.value);
+        const hundredthsWh=Math.round(w*10)*Math.round(h*10)*d;
+        const energy=${correct || broken === 'roundedCost' ? '(Math.round(hundredthsWh/100)/1000).toFixed(3)' : broken};
+        const euros=${!correct && broken === 'roundedCost' ? '(energy*0.25).toFixed(2)' : '(Math.round(hundredthsWh*25/100000)/100).toFixed(2)'};
+        out.textContent=energy+' kWh, EUR '+euros;
+      };</script>`;
+        await exercise(example, app, correct);
+      }
+    }
+  }
+);

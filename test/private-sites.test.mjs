@@ -510,6 +510,44 @@ test('repeated customer failures roll back and retain the original independent t
   assert.equal(f.store.all('local_settings').length, 3);
 });
 
+test('one repair preserves the full suite when the fourth example fails', async t => {
+  const { customerTasks } = await import('../lib/customer-outcome.mjs');
+  const f = await fixture(t);
+  const tasks = ['Notice', 'Later', 'Original', 'Earlier warning'].map((task, i) => ({
+    task,
+    steps: [
+      { action: 'click', testId: 'control' + i, value: '' },
+      { action: 'text', testId: 'message', value: task }
+    ]
+  }));
+  const next = await f.publish('feedback', {
+    outcome: tasks[0],
+    additional: tasks.slice(1),
+    outcomeDigest: suiteId(tasks)
+  });
+  const source = f.track(next);
+  f.store.put('local_settings', {
+    ...source,
+    journeyRepair: true,
+    product: { outcome: tasks[0], alternative: tasks[1], ideas: [] },
+    retainedOutcomes: tasks.slice(2)
+  });
+  await f.command();
+  for (const bad of ['customer:mobile:2:5', 'customer:mobile:2:04', 'customer:mobile:3:4', 'customer:mobile:2:1']) {
+    f.app.objectives.incident(f.get(), next, bad);
+    assert.equal(f.store.get('local_settings', source.id).repairId, undefined);
+  }
+  f.breakRelease(next.release, 'customer:mobile:2:4');
+  assert.equal((await f.command()).status, 'suspect');
+  assert.equal((await f.command()).status, 'blocked');
+  const repairId = f.store.get('local_settings', source.id).repairId;
+  assert.ok(repairId);
+  const repair = f.store.get('local_settings', repairId);
+  assert.deepEqual(customerTasks(repair), tasks);
+  assert.equal(repair.productSource, source.id);
+  assert.match(repair.brief, /customer task 4/);
+});
+
 test('weekly ownership permits one fresh repair after the original window only while active', async t => {
   const f = await fixture(t);
   const latest = await f.publish('weekly release');
@@ -537,4 +575,48 @@ test('weekly ownership permits one fresh repair after the original window only w
   assert.ok(Date.parse(repair.expiresAt) <= Date.now() + 7 * 86400000);
   f.app.objectives.incident(site, latest, 'javascript');
   assert.equal(f.store.all('local_settings').filter(s => s.repairOf).length, 1);
+});
+
+test('feedback joins an in-flight health check and never continues on a different or stopped release', async t => {
+  const f = await fixture(t);
+  const target = f.track(await f.publish('available'));
+  await f.command();
+  await f.hosts.close();
+  const started = Promise.withResolvers(),
+    resume = Promise.withResolvers();
+  let inspections = 0;
+  const hosts = f.start({
+    inspect: async () => {
+      inspections++;
+      started.resolve();
+      await resume.promise;
+      return null;
+    }
+  });
+  const current = f.get();
+  const expired = { ...current, nextCheckAt: new Date(0).toISOString() };
+  f.store.put('local_settings', expired);
+  const checking = hosts.monitor();
+  await started.promise;
+  try {
+    let settled = false;
+    const pending = hosts.refreshFeedback(expired).then(() => {
+      settled = true;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    resume.resolve();
+    await Promise.all([pending, checking]);
+    assert.ok(Date.parse(f.get().nextCheckAt) > Date.now());
+    assert.equal(f.get().active, target.release);
+    assert.equal(inspections, 1);
+    for (const patch of [{ active: 'older' }, { objectiveId: 'previous' }, { workspace: 'work' }, { path: 'other' }])
+      await assert.rejects(hosts.refreshFeedback({ ...expired, ...patch }), { status: 409 });
+    await hosts.control(f.project.id, { action: 'stop', updatedAt: f.get().updatedAt, workspace: f.project.workspace });
+    await assert.rejects(hosts.refreshFeedback(expired), { status: 409 });
+    assert.equal(inspections, 1);
+  } finally {
+    resume.resolve();
+    await checking;
+  }
 });

@@ -21,7 +21,7 @@ const completed = {
   questions: []
 };
 const answer = value => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(value) }], usage });
-async function fixture(t, onScope = () => {}, requestRepair = false) {
+async function fixture(t, onScope = () => {}, requestRepair = false, moduleExamples = undefined) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'peyton-funded-')));
   initializeWorkRoot(root);
   const path = join(root, 'projects', 'rackbook');
@@ -51,6 +51,7 @@ test('overdue after seven days',()=>{assert.equal(overdue(7),false);assert.equal
             return Response.json(
               answer({
                 summary: 'Backups',
+                ...(moduleExamples ? { moduleExamples } : {}),
                 tickets: [
                   {
                     title: 'Age warning',
@@ -483,4 +484,42 @@ test('one private app request creates an isolated project, revocable allowance a
   await f.post('/api/queue/settings', { paused: false });
   await waitFor(() => f.app.store.get('local_settings', row.id).status === 'held');
   assert.equal(f.calls.length, 0);
+});
+
+test('adopted calculation examples must be approved and pass independently before delivery', async t => {
+  const examples = [7, 8].map(days => ({
+    task: 'Check a backup aged ' + days + ' days.',
+    module: 'recovery.mjs',
+    exportName: 'overdue',
+    args: JSON.stringify([days]),
+    expected: JSON.stringify(days > 7),
+    throws: ''
+  }));
+  const f = await fixture(t, undefined, false, examples);
+  const { send } = await configureGoals(f);
+  const row = await send({ brief: 'Fix the calculation in the exported function for the backup age limit.' });
+  const read = () => f.app.store.get('local_settings', row.id);
+  await waitFor(() => !['queued', 'planning'].includes(read().status));
+  assert.equal(read().status, 'awaiting_examples');
+  assert.deepEqual(read().moduleExamples, examples);
+  assert.equal(f.calls.length, 1);
+  const url = '/api/projects/' + row.projectId + '/objectives';
+  await f.post(url, { workspace, approveExamples: row.id, proposal: read().proposal, approve: true });
+  await waitFor(
+    () => ['delivered', 'held'].includes(read().status) || f.app.store.all('queue').some(j => j.status === 'paused')
+  );
+  assert.equal(read().status, 'delivered', read().reason);
+  for (const role of ['execute', 'review'])
+    assert.match(JSON.stringify(f.calls.find(c => c.type === role).body), /Check a backup aged 7 days/);
+});
+
+test('queued goals cannot lose an earlier set of independent calculation examples', async t => {
+  const f = await fixture(t);
+  const { send } = await configureGoals(f);
+  await f.post('/api/queue/settings', { paused: true });
+  const first = await send({ brief: 'Fix estimates for part of an hour.' });
+  assert.equal(first.modulePlan, true);
+  const next = await send({ brief: 'Explain the result.' });
+  assert.equal(next.modulePlan, true);
+  assert.equal(next.requireExamples, true);
 });
