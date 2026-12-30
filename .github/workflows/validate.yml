@@ -13,12 +13,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
-    name: npm run validate (macOS)
-    # Use distinct hosted macOS pools on the first attempt and retry.
-    # Both run the complete validation suite.
+  checks:
+    name: macOS · ${{ matrix.group }}
+    # A failed group can retry on a different Mac without repeating the others.
     runs-on: ${{ github.run_attempt == '1' && 'macos-latest' || 'macos-26-intel' }}
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [quality, delivery, review, browser, native]
     steps:
       - uses: actions/checkout@v4
 
@@ -43,14 +46,40 @@ jobs:
           sudo xcode-select --switch /Library/Developer/CommandLineTools
           xcrun --find swiftc
 
-      # Build the cold Swift module cache before other test processes compete
-      # for the hosted runner. The suite still compiles and tests its own binary.
+      - name: Check syntax, lint, types and formatting
+        if: matrix.group == 'quality'
+        run: npm run check && npm run lint && npm run typecheck && npm run format:check
+
+      # Only the native group needs the cold Swift module cache. Fail the
+      # group on a stalled compiler so a retry can start on a fresh machine.
       - name: Warm connector module cache
+        if: matrix.group == 'native'
+        timeout-minutes: 7
         run: |
           mkdir -p .cache/app-connector/module-cache
           xcrun swiftc -parse-as-library -module-cache-path "$PWD/.cache/app-connector/module-cache" \
             scripts/connectors/PeytonAppConnector.swift test/fixtures/app-connector.swift \
             -o "$RUNNER_TEMP/peyton-connector-warmup"
 
-      - name: Validate
-        run: npm run validate
+      - name: Run application tests
+        env:
+          TEST_GROUP: ${{ matrix.group }}
+        run: node .github/ci/test-groups.mjs "$TEST_GROUP"
+
+      - name: Run offline evaluations
+        if: matrix.group == 'quality'
+        run: npm run eval:offline
+
+  # Keep the existing required check. All application checks run on macOS.
+  # This job only combines the results, even if a prerequisite did not run.
+  validate:
+    name: npm run validate (macOS)
+    if: always()
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every macOS group to pass
+        env:
+          RESULT: ${{ needs.checks.result }}
+        run: test "$RESULT" = success
