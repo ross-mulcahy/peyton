@@ -125,6 +125,28 @@ test('the manager distinguishes paused, unconfirmed, verified and accepted work 
   ticket.revision--;
   completed.release = 'broken';
   assert.doesNotMatch(view(), /Ready for you to try|Give feedback/);
+  const overdue = {
+    ...member,
+    active: completed.release,
+    objectiveId: completed.id,
+    status: 'healthy',
+    nextCheckAt: new Date(0).toISOString()
+  };
+  data.projectSites = [overdue];
+  assert.match(view(), /Give feedback/);
+  assert.match(view(), /check the app before using your feedback/);
+  assert.doesNotMatch(view(), /Ready for you to try|This meets my goal|private app is healthy/);
+  for (const patch of [
+    { stopped: true },
+    { status: 'blocked' },
+    { active: 'other' },
+    { objectiveId: 'older' },
+    { rolledBack: true }
+  ]) {
+    data.projectSites = [{ ...overdue, ...patch }];
+    assert.doesNotMatch(view(), /Give feedback/);
+  }
+  data.projectSites = [];
   data.objectives.push({ ...row, id: 'second', status: 'queued' });
   data.queueSettings = { paused: true };
   assert.match(view(), /Work is paused/);

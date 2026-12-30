@@ -330,7 +330,19 @@ test(
       assert.deepEqual(read().product, product);
       await post(url, { cancel: update.id });
     }
+    // Expiry alone used to reject feedback as a changed spending agreement.
+    const activeSite = app.store.get('local_settings', site.id);
+    assert.equal(activeSite.status, 'healthy');
+    app.store.put('local_settings', { ...activeSite, nextCheckAt: new Date(0).toISOString() });
     const next = await post(url, { ...request, ideaIndex: 0 });
+    const refreshedSite = app.store.get('local_settings', site.id);
+    assert.equal(refreshedSite.active, activeSite.active);
+    assert.ok(Date.parse(refreshedSite.nextCheckAt) > Date.now());
+    assert.equal(
+      app.store.all('local_settings').filter(s => s.feedbackFor === row.id && s.status === 'queued').length,
+      1
+    );
+    await post(url, { ...request, ideaIndex: 0 }, 409);
     assert.equal(next.feedbackFor, row.id);
     // The superseded short permission belongs to the original decision only.
     assert.equal(weekly.ownership.previousShortCycle, true);
