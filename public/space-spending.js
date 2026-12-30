@@ -67,6 +67,7 @@ export function projectSpending(state) {
     const previous = grant?.active ? grant.grantId : '';
     return html`<details class="context-disclosure"><summary>${project.name} · ${grant?.active ? '$' + grant.spentUsd + ' of $' + grant.maxUsd : 'Approval per phase'}</summary>
      <p class="hint">${project.path || 'No folder'} · ${project.isolation === 'ticket' ? 'Ticket copies' : 'Shared folder'}</p>
+     ${grant?.carriedReservations?.map(item => html`<p class="hint">Kept $${item.usd} reserved on ${new Date(item.at).toLocaleString()} for an unconfirmed charge. <button type="button" class="text-button" data-action="run" data-id="${item.runId}">View attempt</button></p>`)}
      ${
        grant?.active &&
        html`<form data-revoke-project="${project.id}"><input type="hidden" name="previous" value="${previous}">
@@ -77,6 +78,7 @@ export function projectSpending(state) {
      ${
        choices.length > 0 &&
        html`<form data-fund-project="${project.id}">
+      ${grant?.carry && html`<label class="checkbox"><input type="checkbox" name="carry" value="${grant.carry.digest}" required>Keep the full $${grant.carry.usd} reserved for failed calls with unknown charges. This reduces the new allowance. Previous work will not restart.</label>`}
       <input type="hidden" name="previous" value="${previous}"><input type="hidden" name="path" value="${project.path}"><input type="hidden" name="isolation" value="${project.isolation ?? 'shared'}">
       <div class="field"><label for="fund-provider-${project.id}">Worker and model</label><select name="connection" id="fund-provider-${project.id}">${choices.map(c => html`<option value="${JSON.stringify(c)}">${providerName(c.provider)} · ${c.model}</option>`)}</select></div>
       <div class="form-grid">
@@ -102,6 +104,7 @@ export async function submitProjectSpending(form, values, state, api) {
         ...JSON.parse(values.connection),
         includeGoals: values.includeGoals === 'on',
         approve: values.approve === 'on',
+        ...(values.carry ? { carry: values.carry } : {}),
         days: Number(values.days),
         maxUsd: Number(values.maxUsd),
         path: values.path,

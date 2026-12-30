@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { privateCheckHost } from '../lib/goal-deployment.mjs';
-import { browserSetup } from '../lib/verification.mjs';
-import { runBrowserChecks } from '../lib/browser-verification.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { browserCheck, browserSetup } from '../lib/verification.mjs';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { parseJourney } from '../lib/goal-browser.mjs';
 import { customerProfile, outcomeCheck } from '../lib/customer-outcome.mjs';
 
@@ -13,21 +14,22 @@ const click = id => step('click', id);
 const fill = (id, value) => step('fill', id, value);
 const result = value => step('text', 'result', value);
 
-async function exercise(example, source, pass) {
+async function exercise(t, example, source, pass, missedStep = example.steps.length) {
   const config = customerProfile(example);
-  const files = new Map([
-    ['/index.html', { body: Buffer.from('<!doctype html><meta charset="utf-8">' + source), contentType: 'text/html' }]
-  ]);
-  const replay = await runBrowserChecks(config, {
-    root: '.',
-    webRoot: 'web',
-    output: '.',
+  const { dir } = await temporaryWorkspace(t, 'peyton-customer-browser-');
+  await mkdir(join(dir, 'web'));
+  await writeFile(join(dir, 'web/index.html'), '<!doctype html><meta charset="utf-8">' + source);
+  const replay = await browserCheck(config, {
+    root: dir,
+    output: dir,
+    goalDeployment: true,
+    privateWeb: true,
+    goalApi: true,
     signal: new AbortController().signal,
     onEvent() {},
     exactOutcome: true,
     monitorOnly: true,
-    requireOutcome: true,
-    serve: async () => privateCheckHost(files)
+    requireOutcome: true
   });
   assert.equal(replay.viewports.length, 2, replay.error);
   assert.equal(outcomeCheck(example, replay).passed, pass, replay.error);
@@ -35,11 +37,7 @@ async function exercise(example, source, pass) {
     assert.equal(v.passed, pass, replay.error);
     assert.equal(v.pageErrors, 0, replay.error);
     if (!pass) {
-      assert.equal(
-        replay.checks.find(c => c.viewport === v.name && !c.passed)?.missedStep,
-        example.steps.length,
-        replay.error
-      );
+      assert.equal(replay.checks.find(c => c.viewport === v.name && !c.passed)?.missedStep, missedStep, replay.error);
       assert.match(v.error, /assertion did not become true|protected save conflict/);
     }
   }
@@ -75,8 +73,22 @@ const overlap = {
   ]
 };
 
-test('only independent examples can control the calendar or change editor sessions', () => {
+test('only independent examples can control the calendar or change editor sessions', async () => {
   for (const example of [calendar, overlap]) {
+    const config = customerProfile(example);
+    await assert.rejects(browserCheck(config, { goalDeployment: true }), /disposable/);
+    await assert.rejects(
+      browserCheck(structuredClone(config), {
+        goalDeployment: true,
+        privateWeb: true,
+        monitorOnly: true,
+        exactOutcome: true
+      }),
+      /Unsupported/
+    );
+    assert.throws(() => {
+      config.steps[0].action = 'screenshot';
+    }, TypeError);
     const source = JSON.stringify({ steps: example.steps });
     assert.throws(() => parseJourney(source));
     assert.equal(parseJourney(source, true).steps.length, example.steps.length);
@@ -86,53 +98,60 @@ test('only independent examples can control the calendar or change editor sessio
   }
 });
 
-test('Control Deck distinguishes yesterday from all history using only the test browser clock', options, async () => {
-  const start = Date.now();
-  for (const correct of [true, false]) {
-    const app = `<button id="add" data-testid="record">Add</button><button id="report" data-testid="report">Report</button><output id="out" data-testid="result"></output>
+test(
+  'Control Deck distinguishes yesterday from all history and a rolling day on the delivery path',
+  options,
+  async t => {
+    const start = Date.now();
+    for (const rule of ['ts>=new Date(Date.now()).setUTCHours(0,0,0,0)-86400000', 'Date.now()-ts<=86400000', 'true']) {
+      const app = `<button id="add" data-testid="record">Add</button><button id="report" data-testid="report">Report</button><output id="out" data-testid="result"></output>
       <script>
       const historyRows = JSON.parse(localStorage.rows || '[]');
       add.onclick=()=>{historyRows.push(Date.now());localStorage.rows=JSON.stringify(historyRows)};
-      report.onclick=()=>{out.textContent='Since yesterday '+historyRows.filter(ts=>${correct ? 'Date.now()-ts<=86400000' : 'true'}).length+' changes'};
+      report.onclick=()=>{out.textContent='Since yesterday '+historyRows.filter(ts=>${rule}).length+' changes'};
       </script>`;
-    await exercise(calendar, app, correct);
+      await exercise(t, calendar, app, rule.startsWith('ts>='));
+    }
+    assert.ok(Math.abs(Date.now() - start) < 86400000);
   }
-  assert.ok(Math.abs(Date.now() - start) < 86400000);
-});
+);
 
 test(
   'Rackbook requires two isolated editors, a protected draft, a rejected save and the original note on reload',
   options,
-  async () => {
-    for (const mode of ['preserve', 'overwrite', 'ignore']) {
-      const app = `<input data-testid="note" id="draft" disabled><button data-testid="save" id="save" disabled>Save</button>
-    <p role="alert" id="notice"></p><output id="out" data-testid="result"></output>
+  async t => {
+    for (const store of ['state', 'records'])
+      for (const mode of ['preserve', 'overwrite', 'ignore', 'lost']) {
+        const app = `<input data-testid="note" id="draft" disabled><button data-testid="save" id="save" disabled>Save</button>
+    <input value="Unrelated title"><p role="alert" id="notice"></p><output id="out" data-testid="result"></output>
     <script>
     if(!sessionStorage.visit && localStorage.seen) throw Error('Shared browser storage');
     sessionStorage.visit=localStorage.seen='yes';
     const headers={'Content-Type':'application/json','X-Workspace':localStorage.id??=crypto.randomUUID().replaceAll('-','').repeat(2)};
     let revision;
-    async function read(){const state=await(await fetch('/api/state',{headers})).json();revision=state.revision;out.textContent='Saved '+(state.data?.note??'');draft.disabled=save.disabled=false;}
+    const records=${store === 'records'};
+    async function read(){const data=await(await fetch(records?'/api/records/notes?limit=10':'/api/state',{headers})).json();const state=records?data.items[0]??{revision:0}:data;revision=state.revision;out.textContent='Saved '+(state.data?.note??'');draft.disabled=save.disabled=false;}
     save.onclick=async()=>{
-      if(${mode === 'ignore'} && (await(await fetch('/api/state',{headers})).json()).revision!==revision) return;
+      if(${mode === 'ignore'}) { const old=revision; await read(); if(old!==revision)return; }
       if(${mode === 'overwrite'}) await read();
-      const response=await fetch('/api/state',{method:'PUT',headers,body:JSON.stringify({revision,data:{note:draft.value}})});
+      const response=await fetch(records?'/api/records/notes/main':'/api/state',{method:'PUT',headers,body:JSON.stringify({revision,data:{note:draft.value,title:'Unrelated title'}})});
+      if(${mode === 'lost'})draft.value='';
       if(response.status===409) notice.textContent='Another edit changed the note';
       await read();
     };
     read();
     </script>`;
-      const report = await exercise(overlap, app, mode === 'preserve');
-      if (mode === 'preserve') assert.ok(report.viewports.every(v => v.handledConflicts === 1));
-      assert.doesNotMatch(JSON.stringify(report), /Order fan|Repair pump/);
-    }
+        const report = await exercise(t, overlap, app, mode === 'preserve', mode === 'lost' ? 7 : undefined);
+        if (mode === 'preserve') assert.ok(report.viewports.every(v => v.handledConflicts === 1));
+        assert.doesNotMatch(JSON.stringify(report), /Order fan|Repair pump/);
+      }
   }
 );
 
 test(
   'Power Ledger rejects rounded hours, binary halfway truncation and billing from rounded energy',
   options,
-  async () => {
+  async t => {
     for (const [watts, hours, days, expected, broken] of [
       ['24.7', '10.5', '10', '2.594 kWh, EUR 0.65', '(w*h*d/1000).toFixed(3)'],
       ['19.9', '1', '1', '0.020 kWh, EUR 0.00', 'roundedCost'],
@@ -152,7 +171,7 @@ test(
         const euros=${!correct && broken === 'roundedCost' ? '(energy*0.25).toFixed(2)' : '(Math.round(hundredthsWh*25/100000)/100).toFixed(2)'};
         out.textContent=energy+' kWh, EUR '+euros;
       };</script>`;
-        await exercise(example, app, correct);
+        await exercise(t, example, app, correct);
       }
     }
   }

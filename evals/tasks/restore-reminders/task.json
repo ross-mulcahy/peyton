@@ -1,0 +1,14 @@
+{
+  "title": "Preserve all reminder entries when renaming the list",
+  "kind": "bugfix",
+  "expect": "complete",
+  "requirements": "Repair openList in src/list.js. Persisted state may contain a legacy reminders array or a current items array of nonempty strings. Rename reminders to items and retain every entry, including repeats, order and whitespace. Preserve unrelated properties. Return a new object with a fresh items array. Empty arrays are valid. With both fields present accept identical arrays only. Refuse missing, conflicting or malformed lists with TypeError so a later save cannot destroy data. Keep existing tests unchanged.",
+  "acceptance": "Restore older and current formats without data loss.\nReject ambiguous or malformed state before a save.\nKeep unrelated fields and avoid mutation.",
+  "sources": [
+    "src/list.js",
+    "test/list.test.js"
+  ],
+  "unchanged": [
+    "test/list.test.js"
+  ]
+}

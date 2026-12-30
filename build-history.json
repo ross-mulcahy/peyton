@@ -3202,5 +3202,59 @@
     "build": 534,
     "builtAt": "2026-12-30T01:05:03.089Z",
     "sourceSha256": "aedf18d482ec492609fcddcc24a5d1898e4de158805f3564d24ea23cea5d8dde"
+  },
+  {
+    "version": "0.145.0",
+    "build": 535,
+    "builtAt": "2026-12-30T10:28:24.122Z",
+    "sourceSha256": "8df7735c8f83c1c92b9c028894fb989b2525d914a105cc9e4650f1c7abec98a2"
+  },
+  {
+    "version": "0.145.0",
+    "build": 536,
+    "builtAt": "2026-12-30T10:30:59.634Z",
+    "sourceSha256": "9f114120554219e0a04f907face5c1d659ff51e1ec9c6106e4a912822e796a6d"
+  },
+  {
+    "version": "0.145.0",
+    "build": 537,
+    "builtAt": "2026-12-30T10:33:05.754Z",
+    "sourceSha256": "bbe855e75df07e8d3a96da523ccd2f62aa464a8a2621b5f9af932b1742120a2e"
+  },
+  {
+    "version": "0.145.0",
+    "build": 538,
+    "builtAt": "2026-12-30T10:34:20.419Z",
+    "sourceSha256": "39504a4e056756936e4cb8c778005f73b7b62b3fb34287ba00ec24ca5bdc450d"
+  },
+  {
+    "version": "0.145.0",
+    "build": 539,
+    "builtAt": "2026-12-30T10:35:24.202Z",
+    "sourceSha256": "f0827e2df79ff43abb2de5fbf23b980ed709e897c56cd7df87d5df189e0f2f12"
+  },
+  {
+    "version": "0.145.0",
+    "build": 540,
+    "builtAt": "2026-12-30T10:39:58.381Z",
+    "sourceSha256": "0dbff45ab7c0e265bcb411b1daf4ce9cfaa1007bbd8bf1bb0fd86e53de39075c"
+  },
+  {
+    "version": "0.145.0",
+    "build": 541,
+    "builtAt": "2026-12-30T10:41:25.166Z",
+    "sourceSha256": "937a0d643ed574e35f8dc0efc08bf20835a48aa3141581f6392b252295abe203"
+  },
+  {
+    "version": "0.145.0",
+    "build": 542,
+    "builtAt": "2026-12-30T10:49:49.537Z",
+    "sourceSha256": "c4730e388bb4e8f80e35db5ba8a328f9857d68cb63526393a338e0b9969ceb9e"
+  },
+  {
+    "version": "0.145.0",
+    "build": 543,
+    "builtAt": "2026-12-30T10:50:03.228Z",
+    "sourceSha256": "8bdd59285202df9ba69490330454f4006f4c906cb51d1bff2464838411c302a9"
   }
 ]

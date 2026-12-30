@@ -19,12 +19,25 @@ const product = {
 test('routine integer inputs cannot prove a rounding, next-day or conflicting edit goal', () => {
   for (const brief of [
     'Correct fractional rounding.',
+    'Show changes in the last 24 hours.',
+    'Show changes in the past twenty-four hours.',
+    'Reset the list the next morning.',
+    'Avoid data loss in two browser windows.',
+    'Keep both drafts during simultaneous editing.',
+    'Never overwrite a newer draft.',
     'Show changes since yesterday.',
     'Prevent stale saves in two tabs.'
   ])
     assert.throws(() => checkedProduct(product, true, brief), /examples/i);
   assert.ok(
     checkedProduct({ ...product, alternative: example('1.125', '1.13 units') }, true, 'Round fractional amounts.')
+  );
+});
+
+test('a decimal alone cannot demonstrate correct rounding at the halfway point', () => {
+  assert.throws(
+    () => checkedProduct({ ...product, alternative: example('1.123', '1.12 units') }, true, 'Check rounding.'),
+    /halfway/
   );
 });
 test('the plain language agreement shows exact inputs and results and sends only the selected proposal', async () => {

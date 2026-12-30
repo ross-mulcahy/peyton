@@ -354,6 +354,30 @@ test('a later connection check cannot inherit a standing allowance', async t => 
   assert.equal(f.calls.length, 0);
 });
 
+test('a failed call stays reserved until the owner carries the full amount into a new allowance', async t => {
+  const f = await fixture(t);
+  const first = await f.fund(f.grant);
+  const ticket = await f.ticket();
+  await f.queue(ticket);
+  const run = f.app.store.all('runs').find(r => r.type === 'execute');
+  const billing = { ...run.billing, uncertain: true, accountedUsd: run.billing.reservationUsd };
+  f.app.store.put('runs', { ...run, status: 'failed', billing });
+  const get = async () => (await f.state()).projectAllowances[f.project.id];
+  const pending = await get();
+  assert.equal(pending.uncertain, true);
+  assert.equal(pending.carry.usd, billing.reservationUsd);
+  const next = { ...f.grant, previous: first.grantId, maxUsd: 12 };
+  for (const carry of [undefined, 'stale']) await f.fund({ ...next, carry }, 409);
+  await f.fund({ ...next, carry: pending.carry.digest, maxUsd: 0.01 }, 409);
+  const renewed = await f.fund({ ...next, carry: pending.carry.digest });
+  assert.notEqual(renewed.grantId, first.grantId);
+  assert.equal((await get()).uncertain, false);
+  assert.equal((await get()).spentUsd, pending.spentUsd);
+  assert.equal(renewed.carriedReservations[0].runId, run.id);
+  assert.equal(f.app.store.get('runs', run.id).billing.uncertain, true);
+  assert.equal(f.calls.length, 3);
+});
+
 async function configureGoals(f) {
   const testProfile = {
     version: 1,

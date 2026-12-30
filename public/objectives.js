@@ -1,4 +1,6 @@
 import { saveWarning } from './save-warning.js';
+import { restorePanel } from './private-restore.js';
+import { outcomeQuestions, selectedChecks } from './private-questions.js';
 import { approvalPanel } from './approve-examples.js';
 import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
@@ -21,6 +23,7 @@ function sitePanel(project, site) {
   return html`<section class="notice">
     <strong>Private app · ${warning && site.status === 'healthy' ? 'Check saving' : (site.status ?? 'starting')}</strong>
     ${warning}
+    ${restorePanel(site)}
     ${site.rolledBack && html`<p>Restored the previous release. Your data stays in the same project database.</p>`}
     ${site.databaseProtection && html`<p>${site.databaseProtection.status === 'verified' ? 'Last verified recovery copy' : 'Recovery copy unavailable'} · ${new Date(site.databaseProtection.checkedAt).toLocaleString()}</p>`}
     ${site.databaseRecoveries?.length > 0 && html`<p>Peyton restored the app database on ${new Date(site.databaseRecoveries.at(-1).at).toLocaleString()}. See project history for details.</p>`}
@@ -98,6 +101,7 @@ export function objectiveBoard(state, project) {
        : html`<form data-objective="${project.id}" id="project-goal-form">
      <input type="hidden" name="updatedAt" value="${project.updatedAt}"><input type="hidden" name="provider" value="${provider}"><input type="hidden" name="grantId" value="${worker.metered ? grant.grantId : ''}">
      <div class="field"><label for="project-goal">What should Peyton deliver next?</label><textarea id="project-goal" name="brief" rows="3" maxlength="12000" required></textarea></div>
+     ${project.privateApp && outcomeQuestions()}
      <div class="checkbox"><input type="checkbox" name="deploy" id="goal-deploy" ${project.privateApp && 'checked disabled'}><label for="goal-deploy">Deploy the verified web app privately on this computer</label></div>
      ${project.privateApp && html`<input type="hidden" name="deploy" value="on">`}
      <p class="hint">Only you can open this app on this computer. The private app can save its own data. Peyton checks desktop and phone layouts, monitors it while running and can restore the previous healthy version.</p>
@@ -115,6 +119,7 @@ export async function submitObjective(form, values, state, api) {
     await api('/api/projects/' + form.dataset.site + '/private-site', {
       workspace: state.workspace,
       action: values.action,
+      ...(values.action === 'restore' ? { restoreId: values.restoreId } : {}),
       updatedAt: values.updatedAt
     });
     return true;
@@ -178,6 +183,7 @@ export async function submitObjective(form, values, state, api) {
                     ...(exampleChange ? { exampleChange } : {}),
                     ...(values.checkExamples === 'on' ? { checkExamples: true } : {}),
                     brief: values.brief,
+                    ...selectedChecks(values),
                     deploy: values.deploy === 'on',
                     autoRepair: values.autoRepair === 'on',
                     updatedAt: values.updatedAt,

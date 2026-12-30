@@ -381,6 +381,24 @@ test(
     await post(url, feedback(weekly, 'Let me undo my edits.'));
     const good = await passed(2);
     assert.ok(good.examplesApprovedAt);
+    await t.test(
+      'a restore is bound to the exact version, project and Space, and undo reinstates its checks',
+      async () => {
+        const target = 'projects/' + project.id + '/private-site';
+        const restore = () => ({ action: 'restore', updatedAt: site().updatedAt, restoreId: site().restorePoint.id });
+        const original = restore();
+        await post(target, { ...original, workspace: 'work' }, 409);
+        await post(target, { ...original, restoreId: 'stale' }, 409);
+        assert.equal((await post(target, original)).restored, weekly.release);
+        await post(target, original, 409);
+        assert.equal(site().objectiveId, weekly.id);
+        assert.equal(site().restorePoint.undo, true);
+        assert.equal((await post(target, restore())).restored, good.release);
+        assert.equal(site().objectiveId, good.id);
+        assert.equal(site().status, 'healthy');
+        assert.equal(site().restoreHistory.length, 2);
+      }
+    );
     await t.test('a substituted promise or an unrelated review receipt cannot establish delivery', () => {
       assert.throws(() =>
         reviewedChain(store, project, { ...good, retainedOutcomes: good.retainedOutcomes?.slice(1) })

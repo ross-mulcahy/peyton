@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { runVerification } from '../lib/verification.mjs';
-import { checkedModuleExamples, provedModuleExamples } from '../lib/module-examples.mjs';
+import { checkedModuleExamples, completeModuleExamples, provedModuleExamples } from '../lib/module-examples.mjs';
 
 // The adopted calculator has only a whole-day test. These are customer
 // examples held outside the candidate, including the half-unit boundary.
@@ -99,6 +99,24 @@ test('Power Ledger cannot report delivery when a partial fix prices rounded ener
   const report = await verify(t, incomplete);
   assert.equal(report.passed, false);
   assert.equal(report.checks.at(-1).name, examples[4].task);
+});
+
+test('ordinary examples for a part-time electricity request gain independent half-unit and unrounded bill checks', async t => {
+  const brief =
+    'My electricity estimates look wrong when a server runs for part of an hour. Fix part-time use and small amounts. Follow the billing rules.';
+  const weak = [examples[0], { ...examples[1], task: 'A halfway example in name only' }];
+  assert.throws(() => checkedModuleExamples(weak, false, brief), /halfway/);
+  const reorderedKeys = { ...weak[1], args: '[{"hoursPerDay":8.5,"days":30,"watts":80,"centsPerKwh":25}]' };
+  assert.throws(() => checkedModuleExamples([weak[0], reorderedKeys], false, brief), /halfway/);
+  const strong = completeModuleExamples(weak, brief);
+  assert.equal(weak.length, 2);
+  assert.equal(strong.length, 5);
+  assert.equal(JSON.parse(strong[2].expected).kWh, 2.594);
+  assert.deepEqual(completeModuleExamples(strong, brief), strong);
+  for (const source of [incomplete, reordered, correct]) {
+    const report = await verify(t, source, strong);
+    assert.equal(report.passed, source === correct);
+  }
 });
 
 test('Power Ledger blocks a reordered floating-point result of 2.593 instead of 2.594', async t => {

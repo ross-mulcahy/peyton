@@ -70,6 +70,20 @@ export function projectHistory(data, workspace, id) {
       'Peyton preserved the damaged file and restored the verified copy from ' + when(entry.snapshotAt) + '.'
     );
   const goals = (data.objectives ?? []).filter(belongs);
+  for (const event of site?.restoreHistory ?? [])
+    add(
+      'delivery',
+      event.at,
+      event.undo ? 'App restore undone' : 'Previous app and data restored',
+      'Restored the saved copy from ' +
+        when(event.snapshotAt) +
+        ' · ' +
+        event.from.slice(0, 8) +
+        ' → ' +
+        event.release.slice(0, 8),
+      null,
+      goals.find(goal => goal.release === event.release)?.runId
+    );
   const mission = data.autopilot?.find(belongs);
   const jobs = (data.queue ?? []).filter(j => belongs(j) && byId.has(j.ticketId));
   if (project.brief) add('plan', project.updatedAt ?? project.createdAt, 'Current project brief', project.brief);

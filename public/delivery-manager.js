@@ -6,6 +6,8 @@ import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
 import { reviewerFor } from './space-spending.js';
 import { customerTasks, examplesForUpdate } from './customer-examples.js';
+import { restorePanel } from './private-restore.js';
+import { outcomeQuestions } from './private-questions.js';
 
 function exampleChanges(history, row) {
   if (!row.product) return '';
@@ -131,6 +133,8 @@ export function managerStatus(data, project, decisions = 0) {
       status = 'Peyton is checking the finished version before delivery.';
     else status = 'Peyton is building and checking your changes.';
   } else if (ready && site?.saveHealth?.rejected) status = 'The app opens, but a save was rejected.';
+  else if (site?.restorePoint?.undo && !site.stopped && site.status === 'healthy')
+    status = 'Restored version ready to open.';
   else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
   else status = row.acceptedAt ? 'You accepted this result.' : 'Ready for you to try.';
   return {
@@ -189,9 +193,10 @@ export function managerCard(state, project, decisions) {
  ${open(row) && row.ticketIds?.length > 0 && html`<label>${checked} of ${row.ticketIds.length} steps verified<progress value="${checked}" max="${row.ticketIds.length}"></progress></label>`}
  <p><strong>${status}</strong>${waiting > 1 && html` ${waiting - 1} more goals waiting.`}</p>
  ${warning}
+ ${restorePanel(site)}
  ${ready && !warning && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
  ${previousLive && html`<p>You can keep using the current app while Peyton works on the update.</p>`}
- ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
+ ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.restorePoint?.undo && site.status === 'healthy' ? 'Your previous app and saved data are back. Undo the restore to return to the newer version.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
  ${approvalPanel(row)}
  ${row.status !== 'awaiting_examples' && row.product && html`<p><strong>${ready ? 'Tested at desktop and phone screen sizes' : row.verifiedAt ? 'Previously tested' : 'What Peyton will check'}</strong> · ${row.product.outcome.task}</p>`}
  ${row.status !== 'awaiting_examples' && row.product?.alternative && html`<p>Second example · ${row.product.alternative.task}</p>`}
@@ -226,7 +231,7 @@ export function managerCard(state, project, decisions) {
  }
  ${watch && watch.objective === row.id && watch.lastPass && html`<p class="hint">Last successful repeat check · ${new Date(watch.lastPass).toLocaleString()} · ${watch.passed} passed · ${watch.missed} missed</p>`}
  <div class="actions">
- ${(live || previousLive) && html`<form data-site="${project.id}"><input type="hidden" name="action" value="open"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button primary">Open app</button></form>`}
+ ${(live || previousLive || (site?.restorePoint?.undo && !site.stopped && site.status === 'healthy')) && html`<form data-site="${project.id}"><input type="hidden" name="action" value="open"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button primary">Open app</button></form>`}
  ${ready && !live && link('ticket', row.ticketIds.at(-1), 'View result')}
  ${ready && !row.acceptedAt && html`<form data-objective="${project.id}">${binding}<input type="hidden" name="acceptDelivery" value="yes"><button type="submit" class="button">This meets my goal</button></form>`}
  ${link('project-history', project.id, 'Project history')}${link('project', project.id, 'Open project')}
@@ -252,6 +257,7 @@ export function managerCard(state, project, decisions) {
  ${field('deliveryId', row.id)}${field('deliveryAt', row.updatedAt)}${field('updatedAt', project.updatedAt)}${field('provider', row.provider)}${field('grantId', paid ? grant.grantId : '')}${field('feedback', 'yes')}${field('deploy', row.journey ? 'on' : 'off')}${field('autoRepair', row.autoRepair ? 'on' : 'off')}
  <div class="field"><label for="comment-${row.id}">What would you like to change?</label><textarea id="comment-${row.id}" rows="3" name="brief" required maxlength="12000"></textarea></div>
  ${exampleChanges(state.data.objectives, row)}
+ ${project.privateApp && outcomeQuestions()}
  <p class="hint">${project.privateApp ? 'Only you can open this app on this computer. Peyton will propose examples for approval, then build and check your changes' : 'Peyton will plan, build and check your changes'}${row.journey ? ' and update this private app' : ''}. ${row.autoRepair ? 'Includes one repair for repeated failures. ' : ''}${providerName(row.provider)} receives relevant files and results. ${paid ? 'Uses your remaining project allowance of up to $' + Math.max(0, grant.maxUsd - grant.spentUsd).toFixed(2) + '.' : 'Uses your existing subscription.'}</p>
  <button type="submit" class="button primary">${project.privateApp ? 'Propose examples' : 'Build these changes'}</button></form></details>`
  }

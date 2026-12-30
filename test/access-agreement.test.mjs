@@ -6,6 +6,8 @@ import { createStore } from '../lib/store.mjs';
 import { createPrivateApp } from '../lib/server/private-apps.mjs';
 import { enqueueObjective } from '../lib/server/objectives.mjs';
 import { privateAppPanel } from '../public/private-app.js';
+import { requirePrivateAccess } from '../lib/private-access.mjs';
+import { allowPrivateOverlap, goalWorkerCapacity } from '../lib/goal-schedule.mjs';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 
 const workspace = 'personal',
@@ -53,7 +55,68 @@ test('the private offer states where the result will open and who can use it bef
   assert.match(panel, /only you.*this computer/i);
   assert.match(panel, /phone.*layout/i);
   assert.match(panel, /name="audience"/);
+  assert.match(panel, /name="device" required/);
+  assert.match(panel, /What must never go wrong/);
   assert.match(panel, /propose examples/i);
+});
+
+test('access decisions distinguish people in the data from people who need the app across 30 requests', () => {
+  const connected = [
+    'A chore list for the whole household.',
+    'A grocery list for our family.',
+    'My partner and I need to tick off jobs.',
+    'Our volunteers can post updates.',
+    'Each of us can add reminders.',
+    'Anyone in the club should see the results.',
+    'A timetable for the entire team.',
+    'Let my colleagues contribute notes.',
+    'I want to open it on my Pixel.',
+    'Let me access it anywhere.',
+    'I want to check in on the go.',
+    'Use it across my devices.',
+    'Access from a tablet.',
+    'My kids can mark their chores complete.',
+    'Share this with a friend.'
+  ];
+  const local = [
+    'Split a bill between several people.',
+    'Track birthdays for two people.',
+    'Compare the costs of two accounts.',
+    'Keep my family birthdays in one place.',
+    'Track my team scores.',
+    'A list of my friends and their phone numbers.',
+    'Record my mobile bill.',
+    'Divide shared rent between two people.',
+    'Show contact phone numbers.',
+    'Log phone calls and write notes.',
+    'Compare mobile plans.',
+    'Show how the app looks at phone width.',
+    'A tip calculator for shared meals.',
+    'Keep track of shared expenses on this computer.',
+    'Two windows for the same owner.'
+  ];
+  for (const goal of connected) assert.throws(() => requirePrivateAccess(goal), accessQuestion, goal);
+  for (const goal of local) assert.doesNotThrow(() => requirePrivateAccess(goal, 'local', 'local'), goal);
+});
+
+test('the device answer prevents a local substitution and chosen safeguards reach the saved plan', async t => {
+  const app = await fixture(t);
+  await assert.rejects(
+    createPrivateApp(app, { ...request('List reminders.', 'local'), device: 'connected' }),
+    accessQuestion
+  );
+  assert.equal(app.store.all('projects').length, 0);
+  const project = await createPrivateApp(app, {
+    ...request('List reminders.', 'local'),
+    device: 'local',
+    protectEdits: true,
+    protectDates: true
+  });
+  const goal = app.store
+    .where('local_settings', 'projectId', project.id)
+    .find(r => r.id.startsWith('project-objective:'));
+  assert.match(goal.brief, /two windows.*\n.*midnight/);
+  assert.equal(project.privateAccess.device, 'local');
 });
 for (const [label, brief, audience] of [
   ['phone', 'Show my equipment history since yesterday. Make it work on my phone.'],
@@ -85,6 +148,49 @@ test('a local simulation, shared costs and narrow previews do not require a sepa
     const project = await createPrivateApp(app, request(brief, 'local'));
     assert.equal(project.privateApp, true);
   }
+});
+
+test('only two independent private plans in the same Space may share subscription capacity', async t => {
+  const app = await fixture(t);
+  const { store } = app;
+  const first = await createPrivateApp(app, request('Organise books.'));
+  const second = await createPrivateApp(app, request('Track equipment.'));
+  const goal = p => store.where('local_settings', 'projectId', p.id).find(g => g.id.startsWith('project-objective:'));
+  const a = goal(first),
+    b = goal(second);
+  const run = store.put('runs', {
+    id: crypto.randomUUID(),
+    projectId: first.id,
+    status: 'running',
+    type: 'scope',
+    automaticPlan: { objectiveId: a.id }
+  });
+  store.put('local_settings', { ...a, status: 'planning', runId: run.id });
+  app.active = new Map([[run.id, {}]]);
+  app.queue = { preferences: () => ({ paused: false }) };
+  const mayStart = () => allowPrivateOverlap(app, second.id, b.id);
+  if (goalWorkerCapacity() >= 2) assert.equal(mayStart(), true);
+  assert.equal(allowPrivateOverlap(app, first.id, a.id), false);
+  for (const changes of [
+    { grantId: 'paid' },
+    { provider: 'unknown' },
+    { repairOf: a.id },
+    { ownership: { parent: a.id } },
+    { status: 'held' }
+  ]) {
+    store.put('local_settings', { ...b, ...changes });
+    assert.equal(mayStart(), false);
+  }
+  store.put('local_settings', { ...b, workspace: 'work' });
+  store.put('projects', { ...second, workspace: 'work' });
+  assert.equal(mayStart(), false);
+  store.put('local_settings', b);
+  store.put('projects', second);
+  app.active.set('another', {});
+  assert.equal(mayStart(), false);
+  app.active.delete('another');
+  app.queue.preferences = () => ({ paused: true });
+  assert.equal(mayStart(), false);
 });
 
 test('a phone layout and phone number are local, but feedback requesting device or shared access must pause', async t => {

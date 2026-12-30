@@ -22,7 +22,7 @@ const assets = script =>
     ['/app.js', { body: Buffer.from(script), contentType: 'text/javascript' }]
   ]);
 const request = (path, method = 'GET') => new Request('https://upgrade.invalid/api/' + path, { method });
-async function fixture(t) {
+async function fixture(t, original = reader) {
   const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-private-upgrade-');
   const folder = join(dir, 'site');
   initializeSite(folder, origin);
@@ -30,7 +30,7 @@ async function fixture(t) {
   cleanup.defer(() => site.close());
   const latest = { id: 'new', journey: 'abc', tree: 'next' };
   const active = await site.publish(
-    assets(reader),
+    assets(original),
     site.pointer(),
     { ...latest, id: 'original', tree: 'initial' },
     async () => {}
@@ -59,6 +59,83 @@ async function fixture(t) {
     );
   return { site, active, write, publish };
 }
+
+test('release and data restore together, including records, with a reversible snapshot and fresh revisions', async t => {
+  const { site, active, write, publish } = await fixture(t);
+  await write();
+  await write('records/notes/one');
+  const next = await publish(reader + '// upgrade', async () => true);
+  await write('state', 1, { label: 'Later' });
+  await write('records/notes/one', 1, { label: 'Later' });
+  await write('records/notes/two', 0, { label: 'New' });
+  const point = site.recoveryPoint();
+  assert.equal(point.release, active);
+  assert.equal(point.replacement, next);
+  assert.doesNotMatch(JSON.stringify(point), /synthetic|Later/);
+  assert.throws(() => site.restorePrivate('wrong'), /changed/);
+  site.restorePrivate(point.id);
+  assert.equal(site.current().hash, active);
+  assert.equal(JSON.parse(site.pointer().tracking).id, 'original');
+  assert.deepEqual(await site.admin('state'), { revision: 3, data: { label } });
+  assert.deepEqual(
+    (await site.admin('records/notes')).items.map(r => r.data),
+    [{ label }]
+  );
+  assert.throws(() => site.restorePrivate(point.id), /changed/);
+  const undo = site.recoveryPoint();
+  assert.equal(undo.undo, true);
+  site.restorePrivate(undo.id);
+  assert.equal(site.current().hash, next);
+  assert.deepEqual(await site.admin('state'), { revision: 4, data: { label: 'Later' } });
+  assert.deepEqual(
+    (await site.admin('records/notes')).items.map(r => r.data),
+    [{ label: 'Later' }, { label: 'New' }]
+  );
+});
+
+test(
+  'compare visible reminders, including duplicates, and reopen lossless startup conversions privately',
+  { timeout: 110000 },
+  async t => {
+    if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
+      return t.skip('Chrome is unavailable.');
+    const read = "const state=await(await fetch('/api/state')).json();const data={...state.data};";
+    const list = 'document.body.textContent=data.reminders.join(", ");';
+    const { site, active, write, publish } = await fixture(t, read + list);
+    const data = { reminders: ['Order fan', 'Repair pump', 'Repair pump'], theme: 'dark' };
+    await write('state', 0, data);
+    for (const bad of [
+      'document.body.textContent=data.tasks?.join(", ")??"No reminders yet";',
+      'document.body.textContent=data.reminders.slice(0,2).join(", ");',
+      'document.body.textContent=data.reminders.map(x=>String(x.title)).join(", ");',
+      list + 'document.body.append(" undefined");',
+      list +
+        `await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.revision,data:{items:[]}})});`
+    ]) {
+      await assert.rejects(publish(read + bad), /saved data/);
+      assert.equal(site.current().hash, active);
+      assert.equal(site.recoveryPoint(), null);
+      assert.deepEqual(await site.admin('state'), { revision: 1, data });
+    }
+    await publish(
+      read +
+        list +
+        'const a=document.createElement("aside");a.role="alert";a.textContent="Router offline";document.body.append(a);'
+    );
+    await publish(
+      read +
+        `
+      if(!data.items) {
+        data.items=data.reminders; delete data.reminders;
+        const r=await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.revision,data})});
+        if(!r.ok) throw Error();
+      }
+      document.body.textContent=data.items.join(", ");`
+    );
+    assert.deepEqual(await site.admin('state'), { revision: 1, data });
+    assert.doesNotMatch(JSON.stringify(site.recoveryPoint()), /Repair pump/);
+  }
+);
 
 test(
   'the previous private app still serves its data after an incompatible upgrade and a readable update can replace it',
