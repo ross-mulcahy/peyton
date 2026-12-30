@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: validate-${{ github.ref }}
-  cancel-in-progress: true
+  group: validate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -43,6 +43,12 @@ jobs:
         run: |
           brew install gitleaks
           gitleaks version
+          for pg in "$(brew --prefix)"/opt/postgresql*/bin; do
+            if [[ -x "$pg/initdb" && -x "$pg/pg_ctl" ]]; then
+              echo "$pg" >> "$GITHUB_PATH"
+              break
+            fi
+          done
           sudo xcode-select --switch /Library/Developer/CommandLineTools
           xcrun --find swiftc
 
@@ -64,6 +70,7 @@ jobs:
       - name: Run application tests
         env:
           TEST_GROUP: ${{ matrix.group }}
+          PEYTON_REQUIRE_CHROME: '1'
         run: node .github/ci/test-groups.mjs "$TEST_GROUP"
 
       - name: Run offline evaluations

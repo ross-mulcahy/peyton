@@ -131,6 +131,7 @@ export async function submitObjective(form, values, state, api) {
     await api('/api/projects/' + projectId + '/objectives', {
       workspace: state.workspace,
       approveDisplay: values.approveDisplay,
+      receipt: values.receipt,
       updatedAt: values.updatedAt,
       proposal: values.proposal,
       approve: true
@@ -188,7 +189,10 @@ export async function submitObjective(form, values, state, api) {
             : values.retry
               ? { retry: values.retry, updatedAt: values.updatedAt }
               : values.cancel
-                ? { cancel: values.cancel }
+                ? {
+                    cancel: values.cancel,
+                    ...(values.proposal ? { proposal: values.proposal, updatedAt: values.updatedAt } : {})
+                  }
                 : {
                     ...(values.feedback === 'yes' ? { ...binding, feedback: true } : {}),
                     ...(exampleChange ? { exampleChange } : {}),

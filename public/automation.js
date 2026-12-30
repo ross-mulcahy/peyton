@@ -1,4 +1,5 @@
 import { submitObjective } from './objectives.js';
+import { displayComparison } from './approve-examples.js';
 import { projectSpending, reviewerFor, reviewerForm, submitProjectSpending } from './space-spending.js';
 import { providerName, providerDisplay } from './provider-display.js';
 import { todoList } from './next-step.js';
@@ -255,6 +256,27 @@ export function createAutomationUI({
     return `<p>Conservative reservation for this call: <strong>${usd(quote.reservationUsd)}</strong>. Available estimated API budget: ${usd(quote.remainingUsd)}.</p><p>Model: ${escape(quote.model)} · ${quote.agentic ? `allowance of ${quote.inputTokenAllowance.toLocaleString()} input and ${quote.maxOutputTokens.toLocaleString()} output tokens across the phase. This is an estimate, not a hard cap: the spending limit on your provider key is the hard stop, and the actual cost is recorded afterwards.` : `maximum ${quote.maxOutputTokens} output tokens.`}</p>${budgetCopy}<p class="notice">This approval is for this phase and current request only. Changes to the request, price or budget require a fresh approval.</p><div class="checkbox"><input id="approve-paid" name="approvePaid" type="checkbox" required><label for="approve-paid">Approve this paid ${escape(providerName(quote.provider))} call up to the displayed estimated reservation.</label></div><button class="button primary" type="submit" ${quote.affordable ? '' : 'disabled'}>Approve & start paid phase</button>${!quote.affordable ? '<p class="error">Increase the ticket API budget before approving.</p>' : ''}`;
   }
   async function handleAction(action, key) {
+    if (action === 'review-display') {
+      const current = () =>
+        state.data.objectives.find(
+          row => row.workspace === state.workspace && row.id === key && row.status === 'awaiting_display'
+        );
+      const row = current();
+      if (!row?.displayReview) throw Error('Open the latest display question.');
+      const comparison = await api('/api/projects/' + row.projectId + '/objectives', {
+        workspace: state.workspace,
+        previewDisplay: row.id,
+        updatedAt: row.updatedAt,
+        proposal: row.displayReview.proposal
+      });
+      if (comparison.rechecking) {
+        await refresh();
+        notify('The comparison expired. Peyton will check the update again.');
+      } else if (current()?.updatedAt === row.updatedAt) {
+        openDialog('display', row.id, 'Compare saved items', displayComparison(row, comparison));
+      }
+      return true;
+    }
     if (action === 'more-updates') {
       updateLimits[state.workspace] += 20;
       renderApp();
@@ -351,7 +373,14 @@ export function createAutomationUI({
   async function handleSubmit(form, values, dialog) {
     if (await submitObjective(form, values, state, api)) {
       form.reset();
+      if (dialog.kind === 'display') modal.close();
       await refresh();
+      if (values.approveDisplay || (values.cancel && values.proposal)) {
+        notify(
+          values.approveDisplay ? 'Peyton will recheck the update before switching.' : 'The current version stays live.'
+        );
+        return true;
+      }
       notify(
         values.startWeekly === 'yes'
           ? 'Weekly improvements are on. Peyton will wait at least seven days before choosing an update.'

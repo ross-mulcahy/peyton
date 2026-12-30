@@ -537,6 +537,30 @@ test('adopted calculation examples must be approved and pass independently befor
     assert.match(JSON.stringify(f.calls.find(c => c.type === role).body), /Check a backup aged 7 days/);
 });
 
+test('a prohibited billing direction holds planning for clarification before creating any tickets', async t => {
+  const examples = [1, 2].map(days => ({
+    task: 'Price ' + days + ' days of electricity.',
+    module: 'recovery.mjs',
+    exportName: 'estimate',
+    args: JSON.stringify([{ watts: 100, hours: 10, days, centsPerKwh: 25 }]),
+    expected: JSON.stringify({ kWh: days, euros: days / 4 }),
+    throws: ''
+  }));
+  const f = await fixture(t, undefined, false, examples);
+  const { send } = await configureGoals(f);
+  const row = await send({ brief: 'Fix electricity estimates. Never round the bill up.' });
+  const read = () => f.app.store.get('local_settings', row.id);
+  await waitFor(() => !['queued', 'planning'].includes(read().status));
+  assert.equal(read().status, 'held');
+  assert.match(read().reason, /Which rounding rule/);
+  assert.equal(read().proposal, undefined);
+  assert.equal(f.app.store.all('tickets').length, 0);
+  assert.deepEqual(
+    f.calls.map(c => c.type),
+    ['scope']
+  );
+});
+
 test('queued goals cannot lose an earlier set of independent calculation examples', async t => {
   const f = await fixture(t);
   const { send } = await configureGoals(f);

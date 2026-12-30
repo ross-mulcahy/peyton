@@ -108,11 +108,15 @@ export function projectHistory(data, workspace, id) {
         g.runId,
         g.ticketIds
       );
-      if (decision.approvedAt)
+      if (decision.approvedAt || decision.declinedAt || decision.expiredAt)
         add(
           'decision',
-          decision.approvedAt,
-          'Customer approved the display change',
+          decision.approvedAt ?? decision.declinedAt ?? decision.expiredAt,
+          decision.declinedAt
+            ? 'Customer declined the display change and kept the current version'
+            : decision.expiredAt
+              ? 'Display comparison expired and Peyton requested a new check'
+              : 'Customer approved the display change',
           displaySummary(decision),
           null,
           g.runId,
