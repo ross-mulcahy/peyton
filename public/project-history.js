@@ -20,6 +20,7 @@ const labels = {
   queued: 'Waiting to start',
   building: 'Building',
   planning: 'Planning',
+  awaiting_examples: 'Waiting for example approval',
   held: 'On hold',
   withdrawn: 'Withdrawn',
   delivered: 'Verified',
@@ -81,6 +82,21 @@ export function projectHistory(data, workspace, id) {
       [d.text, d.rationale && 'Why — ' + d.rationale].filter(Boolean).join('\n')
     );
   for (const g of goals) {
+    if (g.examplesApprovedAt)
+      add(
+        'decision',
+        g.examplesApprovedAt,
+        'Customer approved the examples',
+        [
+          g.brief,
+          ...(g.moduleExamples ?? customerTasks(g)).map(
+            item => item.task + ' — ' + (item.steps?.at(-1).value ?? (item.expected || item.throws))
+          )
+        ].join('\n'),
+        null,
+        g.runId,
+        g.ticketIds
+      );
     if (g.exampleChange) {
       const { original, replacement, approvedAt } = g.exampleChange;
       add(

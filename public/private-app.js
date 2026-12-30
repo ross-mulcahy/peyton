@@ -16,10 +16,14 @@ export function privateAppPanel(state) {
     (!paid || (worker.toolLoop && connection && review.deepseekMaxUsdPerTicket > 0));
   return html`<details class="context-disclosure" id="private-app-panel">
    <summary>Build a private web app from a goal</summary>
+   <p>Only you can open this app in Chrome on this computer. Peyton checks phone and desktop layouts here. You won’t be able to open it on a phone or share it with another person.</p>
    ${
      ready
        ? html`<form id="private-app-form">
-    <p>Peyton creates a new writable project in ${state.workspace === 'work' ? 'Work' : 'Personal'}. ${providerName(provider)} plans and builds the tickets and reviews changes in a fresh session. Peyton runs tests, checks desktop and mobile, and deploys a private app on this computer.</p>
+    <div class="field"><label for="private-audience">Who needs to use the app?</label>
+      <select id="private-audience" name="audience"><option value="local">Just me on this computer</option><option value="connected">I need another device or another person to have access</option></select>
+    </div>
+    <p>Peyton creates a new project in ${state.workspace === 'work' ? 'Work' : 'Personal'} and proposes examples for you to approve before building. ${providerName(provider)} plans the work, builds it and reviews the changes in a fresh session. Peyton tests the app before you try it.</p>
     <input type="hidden" name="provider" value="${provider}">
     <div class="field"><label for="private-name">App name</label><input id="private-name" name="name" required maxlength="100"></div>
     <div class="field"><label for="private-goal">What should the app do?</label><textarea rows="4" name="brief" id="private-goal" required maxlength="12000"></textarea></div>
@@ -27,7 +31,7 @@ export function privateAppPanel(state) {
       paid
         ? html`<div class="field"><label for="private-ceiling">Seven-day project limit in USD · ${connection.model}</label><input id="private-ceiling" name="maxUsd" type="number" step="0.01" min="0.01" max="10000" required>
     <input type="hidden" name="model" value="${connection.model}"><input type="hidden" name="checkedAt" value="${connection.checkedAt}"><input type="hidden" name="rateAt" value="${connection.rateAt}">
-    <p class="hint">Starting authorizes planning, execution and automatic review under this ceiling, including follow-up goals and newly queued work. Ticket review limits still apply. Estimates can differ from invoices.</p></div>`
+    <p class="hint">Planning can use this allowance now. After you approve the examples, it also covers building and automatic review, including follow-up goals and newly queued work. Ticket review limits still apply. Estimates can differ from invoices.</p></div>`
         : html`<p class="hint">Uses your existing subscription.</p>`
     }
     <p class="hint">The worker receives the goal, source and test results. The app can read and write its own SQLite data. Chrome and Gitleaks are required.</p>
@@ -37,7 +41,7 @@ export function privateAppPanel(state) {
       html`<div class="field"><label for="private-improve">After delivery</label><select name="manageProduct" id="private-improve"><option value="off">Only make changes I request</option><option value="on">Up to two improvements in the first seven days</option><option value="weekly">Keep improving weekly until I stop it</option><option value="renew">Review results and improve weekly</option></select>
     <p class="hint">With automatic improvements, Peyton chooses, tests and privately deploys changes using your subscription after three healthy checks. Weekly improvements wait at least seven days after each release and continue through feedback and repairs. Stop them from Home.</p><p class="hint">Review results adds one planning session at most each week. Peyton uses successful checks, your decisions and daily save totals to choose a change or skip a week. Save totals contain no names or saved content.</p></div>`
     }
-    <button class="button primary" type="submit">Build and deploy privately</button>
+    <button class="button primary" type="submit">Propose examples</button>
     <p role="status"></p></form>`
        : html`<p class="hint">Connect a coding worker and select it for independent review in Spending controls. For an API worker, confirm prices and set a positive review allowance first.</p>`
    }

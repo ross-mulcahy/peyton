@@ -1,0 +1,189 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
+import { runVerification } from '../lib/verification.mjs';
+import { checkedModuleExamples, provedModuleExamples } from '../lib/module-examples.mjs';
+
+// The adopted calculator has only a whole-day test. These are customer
+// examples held outside the candidate, including the half-unit boundary.
+function usage(task, watts, hoursPerDay, days, centsPerKwh, kWh, euros) {
+  return {
+    task,
+    module: 'usage.mjs',
+    exportName: 'estimate',
+    args: JSON.stringify([{ watts, hoursPerDay, days, centsPerKwh }]),
+    expected: kWh === undefined ? '' : JSON.stringify({ kWh, euros }),
+    throws: kWh === undefined ? 'RangeError' : ''
+  };
+}
+const examples = [
+  usage('Leave a device running all month.', 100, 24, 30, 25, 72, 18),
+  usage('Use a partial hour.', 80, 8.5, 30, 25, 20.4, 5.1),
+  usage('Use a quarter hour.', 125, 1.25, 8, 32, 1.25, 0.4),
+  usage('Apply a fractional tariff.', 100, 10, 10, 28.75, 10, 2.88),
+  usage('Price the unrounded amount of energy.', 19.6, 1, 1, 25, 0.02, 0),
+  usage('Round a half cent up.', 20, 1, 1, 25, 0.02, 0.01),
+  usage('Round a half watt-hour up.', 24.7, 10.5, 10, 25, 2.594, 0.65),
+  usage('Switch the device off.', 500, 0, 31, 31, 0, 0),
+  usage('Run at no charge.', 1000, 1.5, 2, 0, 3, 0),
+  usage('Reject negative power.', -1, 4, 3, 27),
+  usage('Reject a longer day.', 100, 24.01, 3, 27),
+  usage('Reject a fraction of a day.', 100, 4, 1.5, 27),
+  usage('Reject text instead of a number.', 100, 4, '5', 27),
+  usage('Reject missing hours.', 100, undefined, 3, 27)
+];
+const candidate = calculation => `
+export function estimate({ watts, hoursPerDay, days, centsPerKwh }) {
+  if (![watts, hoursPerDay, days, centsPerKwh].every(v => Number.isFinite(v) && v >= 0)
+     || hoursPerDay > 24 || !Number.isInteger(days)) throw new RangeError();
+  const raw = watts * hoursPerDay * days / 1000;
+  ${calculation}
+}`;
+const incomplete = candidate(`
+  const kWh = Math.round(raw * 1000) / 1000;
+  return { kWh, euros: Math.round(kWh * centsPerKwh) / 100 };`);
+const reordered = candidate(`
+  const kWh = Number((watts * hoursPerDay * days / 1000).toFixed(3));
+  return { kWh, euros: Math.round(raw * centsPerKwh) / 100 };`);
+const correct = candidate(`
+  // Multiply decimal factors exactly, then round the final ratio half up.
+  function rounded(factors) {
+    let n = 1n, d = 1n;
+    for (const factor of factors) {
+      const [digits, exp = 0] = String(factor).split('e');
+      const [whole, fraction=''] = digits.split('.');
+      const places = fraction.length - Number(exp);
+      n *= BigInt(whole + fraction) * 10n ** BigInt(Math.max(-places, 0));
+      d *= 10n ** BigInt(Math.max(places, 0));
+    }
+    return Number((2n * n + d) / (2n * d));
+  }
+  return { kWh: rounded([watts, hoursPerDay, days]) / 1000,
+    euros: rounded([watts, hoursPerDay, days, centsPerKwh, 0.001]) / 100 };`);
+
+async function verify(t, source, moduleExamples = examples) {
+  const { dir } = await temporaryWorkspace(t, 'peyton-adopted-check-');
+  const root = join(dir, 'copy');
+  await mkdir(root);
+  await writeFile(join(root, 'usage.mjs'), source);
+  await writeFile(
+    join(root, 'usage.test.mjs'),
+    `
+    import test from 'node:test';
+    import assert from 'node:assert/strict';
+    import { estimate } from './usage.mjs';
+    test('whole days', () => assert.deepEqual(estimate({ watts: 100, hoursPerDay: 24, days: 30, centsPerKwh: 25 }), { kWh: 72, euros: 18 }));
+  `
+  );
+  const result = await runVerification({
+    project: {
+      path: root,
+      adoption: true,
+      testProfile: {
+        version: 1,
+        commands: [{ name: 'Owner tests', kind: 'test', argv: [process.execPath, '--test', 'usage.test.mjs'] }]
+      }
+    },
+    outputDirectory: join(dir, 'receipts'),
+    moduleExamples,
+    signal: new AbortController().signal,
+    onEvent: () => {}
+  });
+  assert.equal(result.report.checks[0].passed, true, JSON.stringify(result.report.checks[0]));
+  return result.report;
+}
+
+test('Power Ledger cannot report delivery when a partial fix prices rounded energy', async t => {
+  const report = await verify(t, incomplete);
+  assert.equal(report.passed, false);
+  assert.equal(report.checks.at(-1).name, examples[4].task);
+});
+
+test('Power Ledger blocks a reordered floating-point result of 2.593 instead of 2.594', async t => {
+  assert.equal(((24.7 * 10.5 * 10) / 1000).toFixed(3), '2.593');
+  const report = await verify(t, reordered);
+  assert.equal(report.passed, false);
+  assert.equal(report.checks.at(-1).name, examples[6].task);
+});
+
+test('Power Ledger passes the independent fractional, boundary and invalid-input examples', async t => {
+  const report = await verify(t, correct);
+  assert.equal(report.passed, true, JSON.stringify(report.checks.at(-1)));
+  assert.equal(report.checks.length, 1 + examples.length);
+  assert.ok(report.tree);
+  assert.ok(provedModuleExamples(examples, report.checks));
+  assert.equal(provedModuleExamples(examples, report.checks.slice(0, -1)), false);
+  assert.equal(provedModuleExamples(examples, report.checks.toReversed()), false);
+  const tampered = structuredClone(examples);
+  tampered[0].expected = '{}';
+  assert.equal(provedModuleExamples(tampered, report.checks), false);
+});
+
+test('module checks require specific local functions, distinct inputs and one precise result', () => {
+  for (const extra of [
+    { module: '../outside.mjs' },
+    { module: '/absolute.js' },
+    { module: 'https:script.js' },
+    { module: 'node_modules/pkg/run.mjs' },
+    { module: 'name.js?source.js' },
+    { exportName: 'run()' },
+    { args: '[]; throw Error()' },
+    { args: 'null' },
+    { args: '[1e309]' },
+    { expected: '' },
+    { expected: 'NaN' },
+    { throws: 'TypeError' },
+    { expected: '', throws: 'Any' },
+    { script: 'return true' },
+    { args: examples[0].args }
+  ])
+    assert.throws(() => checkedModuleExamples([examples[0], { ...examples[1], ...extra }]));
+  const many = Array.from({ length: 36 }, (_, index) => ({ ...examples[0], args: JSON.stringify([index]) }));
+  assert.throws(() => checkedModuleExamples(many));
+  assert.equal(checkedModuleExamples(many, true).length, 36);
+  assert.throws(() => checkedModuleExamples([], true));
+});
+
+test('a process that exits without returning cannot satisfy the approved result', async t => {
+  const report = await verify(
+    t,
+    correct.replace('  const raw =', '  if(hoursPerDay < 24) process.exit(0);\n  const raw =')
+  );
+  assert.equal(report.passed, false);
+  assert.equal(report.checks.at(-1).name, examples[1].task);
+});
+
+test('a missing export cannot satisfy an expected error', async t => {
+  const report = await verify(t, correct, [
+    { ...examples.at(-2), exportName: 'absent', throws: 'TypeError' },
+    examples[1]
+  ]);
+  assert.equal(report.passed, false);
+  assert.equal(report.checks.at(-1).name, examples.at(-2).task);
+});
+
+test('approved module checks cannot write into the candidate', async t => {
+  const triesToWrite =
+    "import { writeFileSync } from 'node:fs';\n" +
+    correct.replace('  const raw =', "  if(hoursPerDay < 24) writeFileSync('new-file','unexpected');\n  const raw =");
+  const report = await verify(t, triesToWrite);
+  assert.equal(report.passed, false);
+  assert.equal(report.checks.at(-1).name, examples[1].task);
+});
+
+test('incomplete proposed examples cannot prove a rounding request', () => {
+  const brief = 'Check fractional usage, rounding results to the nearest unit.';
+  for (const cases of [
+    [examples[0], examples[5]],
+    [examples[0], examples[1]],
+    [examples[0], examples[10]],
+    [examples[0], { ...examples[1], args: '["1.125"]' }],
+    [examples[0], { ...examples[6], expected: examples[0].expected }],
+    [examples[1], { ...examples[1], args: '[{"centsPerKwh":25,"days":30,"hoursPerDay":8.5,"watts":80}]' }]
+  ])
+    assert.throws(() => checkedModuleExamples(cases, false, brief));
+  assert.equal(checkedModuleExamples(examples, false, brief), examples);
+  assert.throws(() => checkedModuleExamples(examples.slice(-2)));
+});

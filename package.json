@@ -1,6 +1,6 @@
 {
   "name": "peyton",
-  "version": "0.142.0",
+  "version": "0.143.0",
   "private": true,
   "type": "module",
   "description": "A local project board with bounded coding and text workers",
