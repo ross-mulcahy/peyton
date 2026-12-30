@@ -121,6 +121,8 @@ npm run desktop:package  # macOS; produces dist/Peyton.app
 
 Validation includes application tests and offline prompt contract evaluations. Offline evaluations make no AI calls. The Mac app is locally signed; it is not a notarized public installer.
 
+GitHub runs the same checks in five parallel macOS groups. Only the native group prepares the Swift connector. The quality group runs the static checks, the timing-sensitive tests in sequence and the offline evaluations. The remaining groups share the other application tests. New test files join automatically. To reproduce one group locally, run `node .github/ci/test-groups.mjs browser` with `quality`, `delivery`, `review`, `browser` or `native` as the group name. This runs the group's application tests. Use `npm run validate` for the full check. For a temporary runner failure, choose **Re-run failed jobs** in GitHub Actions to retain the passing groups.
+
 See the [user guide](docs/USER_GUIDE.md) for setup, providers, permissions, backups and testing. Product requirements are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). Release/build conventions are in [AGENTS.md](AGENTS.md).
 
 For maintainers, `npm run release:publish` runs all release checks, a synthetic native smoke, and required secret scans, then commits to a release branch and opens a pull request against `main` on `ross-mulcahy/peyton`. Merge it after the Validate check passes. It requires macOS, GitHub CLI write access and Gitleaks (on PATH, in `.cache/tools/gitleaks`, or via `GITLEAKS_BIN`). Reports stay under `.cache/releases/`. Ordinary validation never publishes.
