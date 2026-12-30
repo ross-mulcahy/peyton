@@ -1,3 +1,4 @@
+import { saveWarning } from './save-warning.js';
 import { approvalPanel } from './approve-examples.js';
 import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
@@ -14,10 +15,12 @@ const labels = {
 };
 function sitePanel(project, site) {
   if (!site) return '';
+  const warning = saveWarning(site);
   const action = (value, label) =>
     html`<form data-site="${project.id}"><input type="hidden" name="action" value="${value}"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button">${label}</button></form>`;
   return html`<section class="notice">
-    <strong>Private app · ${site.status ?? 'starting'}</strong>
+    <strong>Private app · ${warning && site.status === 'healthy' ? 'Check saving' : (site.status ?? 'starting')}</strong>
+    ${warning}
     ${site.rolledBack && html`<p>Restored the previous release. Your data stays in the same project database.</p>`}
     ${site.databaseProtection && html`<p>${site.databaseProtection.status === 'verified' ? 'Last verified recovery copy' : 'Recovery copy unavailable'} · ${new Date(site.databaseProtection.checkedAt).toLocaleString()}</p>`}
     ${site.databaseRecoveries?.length > 0 && html`<p>Peyton restored the app database on ${new Date(site.databaseRecoveries.at(-1).at).toLocaleString()}. See project history for details.</p>`}

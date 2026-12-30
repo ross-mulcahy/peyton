@@ -1,3 +1,4 @@
+import { saveWarning } from './save-warning.js';
 import { approvalPanel } from './approve-examples.js';
 import { roadmap, weeklyReviewAt, reviewSummary } from './roadmap.js';
 export { roadmap };
@@ -51,13 +52,14 @@ export function managerStatus(data, project, decisions = 0) {
   const site = data.projectSites?.find(belongs);
   const pending = history.filter(open);
   const row = pending.find(r => r.repairOf) ?? pending[0] ?? history.at(-1);
-  const live =
+  const currentApp =
     !!row.release &&
     site?.active === row.release &&
     site.objectiveId === row.id &&
     !site.stopped &&
-    site.status === 'healthy' &&
-    Date.parse(site.nextCheckAt) > Date.now();
+    !site.rolledBack &&
+    site.status === 'healthy';
+  const live = currentApp && Date.parse(site.nextCheckAt) > Date.now();
   const previousLive =
     open(row) &&
     !!row.feedbackFor &&
@@ -93,7 +95,7 @@ export function managerStatus(data, project, decisions = 0) {
   const checked = tickets.filter(
     t => t.verified?.tree && t.verified.revision === t.revision && ['review', 'done'].includes(t.status)
   ).length;
-  const ready =
+  const proven =
     row.status === 'delivered' &&
     row.proof?.length > 0 &&
     tickets.length === row.ticketIds.length &&
@@ -106,8 +108,9 @@ export function managerStatus(data, project, decisions = 0) {
           ['review', 'done'].includes(t.status) &&
           !t.workCopy?.revertedAt
       )
-    ) &&
-    (!row.release || live);
+    );
+  const ready = proven && (!row.release || live);
+  const waitingForCheck = proven && currentApp && !live;
   let status;
   if (decisions) status = 'A decision needs your attention below.';
   else if (row.status === 'withdrawn') status = 'This version was withdrawn.';
@@ -127,7 +130,8 @@ export function managerStatus(data, project, decisions = 0) {
     else if (row.ticketIds?.length && checked === row.ticketIds.length)
       status = 'Peyton is checking the finished version before delivery.';
     else status = 'Peyton is building and checking your changes.';
-  } else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
+  } else if (ready && site?.saveHealth?.rejected) status = 'The app opens, but a save was rejected.';
+  else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
   else status = row.acceptedAt ? 'You accepted this result.' : 'Ready for you to try.';
   return {
     row,
@@ -135,6 +139,7 @@ export function managerStatus(data, project, decisions = 0) {
     previousLive,
     site,
     ready,
+    waitingForCheck,
     status,
     checked,
     waiting: pending.length,
@@ -163,6 +168,7 @@ export function managerCard(state, project, decisions) {
         !grant.uncertain &&
         grant.maxUsd > grant.spentUsd &&
         Date.parse(grant.expiresAt) > Date.now()));
+  const warning = saveWarning(site);
   const field = (name, value) => html`<input type="hidden" name="${name}" id="${name}-${row.id}" value="${value}">`;
   const watch = site?.outcomeWatch;
   const latest =
@@ -182,7 +188,8 @@ export function managerCard(state, project, decisions) {
  <p class="prewrap">${row.repairOf ? 'Restore the last working experience' : row.ownership?.parent ? row.brief.split('\n')[0] : row.brief}</p>
  ${open(row) && row.ticketIds?.length > 0 && html`<label>${checked} of ${row.ticketIds.length} steps verified<progress value="${checked}" max="${row.ticketIds.length}"></progress></label>`}
  <p><strong>${status}</strong>${waiting > 1 && html` ${waiting - 1} more goals waiting.`}</p>
- ${ready && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
+ ${warning}
+ ${ready && !warning && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
  ${previousLive && html`<p>You can keep using the current app while Peyton works on the update.</p>`}
  ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
  ${approvalPanel(row)}
@@ -237,9 +244,10 @@ export function managerCard(state, project, decisions) {
  }
  ${ready && idea && html`<p class="notice">Suggested improvement · ${idea} Nothing has been scheduled.</p>`}
  ${
-   ready &&
+   (ready || info.waitingForCheck) &&
    canBuild &&
    html`<details><summary>Give feedback</summary>
+ ${info.waitingForCheck && html`<p>Peyton will check the app before using your feedback.</p>`}
  <form id="feedback-${row.id}" action="${route}" method="post" data-objective="${project.id}">
  ${field('deliveryId', row.id)}${field('deliveryAt', row.updatedAt)}${field('updatedAt', project.updatedAt)}${field('provider', row.provider)}${field('grantId', paid ? grant.grantId : '')}${field('feedback', 'yes')}${field('deploy', row.journey ? 'on' : 'off')}${field('autoRepair', row.autoRepair ? 'on' : 'off')}
  <div class="field"><label for="comment-${row.id}">What would you like to change?</label><textarea id="comment-${row.id}" rows="3" name="brief" required maxlength="12000"></textarea></div>
