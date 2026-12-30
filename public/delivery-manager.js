@@ -116,6 +116,7 @@ export function managerStatus(data, project, decisions = 0) {
   let status;
   if (decisions) status = 'A decision needs your attention below.';
   else if (row.status === 'withdrawn') status = 'This version was withdrawn.';
+  else if (row.status === 'awaiting_display') status = 'Review the display change before Peyton switches versions.';
   else if (open(row) && data.queueSettings?.paused) status = 'Work is paused.';
   else if (row.status === 'held' || held)
     status = 'Work is on hold. Peyton has kept the last results. No new attempt is scheduled for this step.';

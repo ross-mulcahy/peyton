@@ -1,4 +1,5 @@
 import { reviewSummary } from './roadmap.js';
+import { displaySummary } from './approve-examples.js';
 import { customerTasks } from './customer-examples.js';
 import { html } from './html.js';
 import { runOutcome } from './ui-state.js';
@@ -21,6 +22,7 @@ const labels = {
   building: 'Building',
   planning: 'Planning',
   awaiting_examples: 'Waiting for example approval',
+  awaiting_display: 'Waiting for display approval',
   held: 'On hold',
   withdrawn: 'Withdrawn',
   delivered: 'Verified',
@@ -96,6 +98,27 @@ export function projectHistory(data, workspace, id) {
       [d.text, d.rationale && 'Why — ' + d.rationale].filter(Boolean).join('\n')
     );
   for (const g of goals) {
+    for (const decision of [...(g.displayDecisions ?? []), ...(g.displayReview ? [g.displayReview] : [])]) {
+      add(
+        'decision',
+        decision.askedAt,
+        'Peyton requested a display check',
+        displaySummary(decision),
+        null,
+        g.runId,
+        g.ticketIds
+      );
+      if (decision.approvedAt)
+        add(
+          'decision',
+          decision.approvedAt,
+          'Customer approved the display change',
+          displaySummary(decision),
+          null,
+          g.runId,
+          g.ticketIds
+        );
+    }
     if (g.examplesApprovedAt)
       add(
         'decision',

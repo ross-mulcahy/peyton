@@ -110,7 +110,7 @@ test('ordinary examples for a part-time electricity request gain independent hal
   assert.throws(() => checkedModuleExamples([weak[0], reorderedKeys], false, brief), /halfway/);
   const strong = completeModuleExamples(weak, brief);
   assert.equal(weak.length, 2);
-  assert.equal(strong.length, 5);
+  assert.equal(strong.length, 7);
   assert.equal(JSON.parse(strong[2].expected).kWh, 2.594);
   assert.deepEqual(completeModuleExamples(strong, brief), strong);
   for (const source of [incomplete, reordered, correct]) {
@@ -204,4 +204,46 @@ test('incomplete proposed examples cannot prove a rounding request', () => {
     assert.throws(() => checkedModuleExamples(cases, false, brief));
   assert.equal(checkedModuleExamples(examples, false, brief), examples);
   assert.throws(() => checkedModuleExamples(examples.slice(-2)));
+});
+
+test('renamed electricity inputs retain independent time, cost and energy checks with the customer billing rule', async t => {
+  const renamed = examples.slice(0, 2).map(item => {
+    const [{ watts, hoursPerDay, days, centsPerKwh }] = JSON.parse(item.args);
+    const { kWh, euros } = JSON.parse(item.expected);
+    return {
+      ...item,
+      exportName: 'bill',
+      args: JSON.stringify([{ rate: centsPerKwh, days, hours: hoursPerDay, power: watts }]),
+      expected: JSON.stringify({ cost: euros, energy: kWh })
+    };
+  });
+  const goal = 'Fix electricity estimates for part-time use and small amounts.';
+  const suite = completeModuleExamples(renamed, goal);
+  const added = suite.slice(2).map(item => [JSON.parse(item.args)[0], JSON.parse(item.expected)]);
+  assert.deepEqual(added.find(([a]) => a.hours === 0.25)[1], { energy: 0.25, cost: 0.1 });
+  assert.equal(added.find(([a]) => a.power === 290)[1].cost, 0.15);
+  assert.equal(added.find(([a]) => a.power === 19.6)[1].cost, 0);
+  assert.deepEqual(completeModuleExamples(suite, goal), suite);
+  const halfHour = correct.replace('  const raw =', '  hoursPerDay = Math.round(hoursPerDay*2)/2; const raw =');
+  for (const [code, pass] of [
+    [halfHour, false],
+    [incomplete, false],
+    [correct, true]
+  ]) {
+    const implementation =
+      code +
+      'export function bill({power,hours,days,rate}){const {kWh,euros}=estimate({watts:power,hoursPerDay:hours,days,centsPerKwh:rate});return {energy:kWh,cost:euros}}';
+    const result = await verify(t, implementation, suite);
+    assert.equal(result.passed, pass, JSON.stringify(result.checks.at(-1)));
+  }
+  const rule = 'Every bill is rounded down to a whole cent.';
+  for (const cases of [
+    completeModuleExamples(renamed, goal + ' ' + rule),
+    completeModuleExamples(renamed, goal, rule)
+  ]) {
+    const outputs = cases.slice(2).map(item => JSON.parse(item.expected));
+    assert.deepEqual(outputs[0], { energy: 2.594, cost: 0.64 });
+    assert.equal(outputs[2].cost, 0.14);
+    assert.equal(outputs[4].cost, 2.87);
+  }
 });

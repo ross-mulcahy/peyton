@@ -38,3 +38,6 @@ export function examplesForUpdate(history, delivery) {
   }
   return distinctExamples(tasks);
 }
+// Minutes after local midnight, shared by approval and the private browser.
+export const calendarMinutes = (remaining, screen) =>
+  remaining > 1 ? 23 * 60 + 30 : remaining === 1 ? 30 : (screen === 'mobile' ? 16 : 9) * 60;

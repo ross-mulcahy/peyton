@@ -275,3 +275,35 @@ test('private goals cannot skip the example agreement by omitting delivery check
     /private app checks/i
   );
 });
+
+test('indirect collaborators and remote use contradict a local answer, while personal tracking stays local', () => {
+  for (const goal of [
+    'My dad and I both see the same shopping list.',
+    'My sister should be able to tick things off from her house.',
+    'The babysitter needs to look at the routine.',
+    'Our group votes on a new book.',
+    'A rota that each nurse on the ward can fill in.',
+    'Clients pick a time themselves.',
+    'Tenants report repairs and I reply.',
+    'The cleaner marks the finished rooms.',
+    'Let the neighbours sign up for dinner.',
+    'Pull it up on the train.',
+    'I want to check it while I’m at the shops.',
+    'Put it on the kitchen display as well as my desk.'
+  ]) {
+    assert.throws(() => requirePrivateAccess(goal), accessQuestion, goal);
+    assert.throws(() => requirePrivateAccess(goal, 'local', 'local'), accessQuestion, goal);
+  }
+  for (const goal of [
+    'Track which phone I lent to whom.',
+    'Record two tablets a day of vitamin D.',
+    'Compare tariffs for our household electricity.',
+    'Record when each tenant paid rent.',
+    'Plan my team’s shifts for me to print.'
+  ])
+    assert.doesNotThrow(() => requirePrivateAccess(goal, 'local', 'local'), goal);
+  assert.throws(
+    () => requirePrivateAccess('Record two tablets a day of vitamin D.', 'local', 'connected'),
+    accessQuestion
+  );
+});

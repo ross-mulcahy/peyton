@@ -10,6 +10,7 @@ const labels = {
   queued: 'Waiting',
   planning: 'Planning',
   awaiting_examples: 'Review examples',
+  awaiting_display: 'Review display change',
   building: 'Building',
   delivered: 'Verified',
   withdrawn: 'Withdrawn',
@@ -126,6 +127,16 @@ export async function submitObjective(form, values, state, api) {
   }
   const projectId = form.dataset?.objective;
   if (!projectId) return false;
+  if (values.approveDisplay) {
+    await api('/api/projects/' + projectId + '/objectives', {
+      workspace: state.workspace,
+      approveDisplay: values.approveDisplay,
+      updatedAt: values.updatedAt,
+      proposal: values.proposal,
+      approve: true
+    });
+    return true;
+  }
   if (values.approveExamples) {
     await api('/api/projects/' + projectId + '/objectives', {
       workspace: state.workspace,
