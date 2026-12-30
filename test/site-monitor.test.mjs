@@ -40,6 +40,29 @@ test('history keeps twelve transitions, without probe diagnostics or records', (
   assert.equal(record.healthHistory.length, 12);
   assert.doesNotMatch(JSON.stringify(record), /private/);
 });
+
+test(
+  'slow controls are allowed to settle and a browser timeout cannot condemn the app',
+  { timeout: 100000 },
+  async t => {
+    if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
+      return t.skip('Chrome is unavailable.');
+    const probe = script =>
+      replayJourney(
+        release(
+          `<button data-testid="run" disabled onclick="document.querySelector('output').textContent='ready'">Run</button><output data-testid="result"></output><script>${script}</script>`
+        ),
+        tracking,
+        controller.signal
+      );
+    assert.equal(await probe("setTimeout(()=>document.querySelector('button').disabled=false,5300)"), null);
+    await assert.rejects(probe(''), /could not be verified/);
+    await assert.rejects(
+      probe("const button=document.querySelector('button');button.disabled=false;button.onclick=()=>{}"),
+      /could not be verified/
+    );
+  }
+);
 test('a responsive app can boot but fail only its mobile interaction', { timeout: 60000 }, async t => {
   if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
     return t.skip('Chrome is unavailable.');

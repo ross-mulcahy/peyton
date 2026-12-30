@@ -2,6 +2,7 @@ import { distributedEvidence } from './goal-evidence.js';
 import { goalRoadmapView } from './goal-roadmap.js';
 import { careOption, createGoalCare } from './goal-care.js';
 import { html } from './html.js';
+import { accessQuestions } from './private-questions.js';
 import { createGoalMembers, hostedHealth, sharingDetails } from './goal-members.js';
 
 const teamSlug = /^[a-z0-9](?:(?:[a-z0-9]|-){0,61}[a-z0-9])?$/;
@@ -263,9 +264,9 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
         previous ? 'Give feedback' : 'Build from goal',
         String(html`<form id="goal-build-form">
     <div class="field"><label for="customer-goal">${previous ? 'What should change in the next build?' : 'What should the finished product do?'}</label><textarea id="customer-goal" name="goal" rows="6" required maxlength="8000" autofocus></textarea></div>
-    ${!previous?.goalSelfHosted && html`<p>Local web apps open for you on this computer only. For access on a phone or by another person, you need a shared app.</p>`}
     <p class="hint">${previous ? 'Peyton starts from the delivered files and keeps the previous build.' : state.data.linuxHost ? 'Peyton creates a new project on this server.' : 'Peyton creates a new project under ~/Peyton Builds.'} Work starts immediately using your subscription. Peyton checks each ticket in a clean copy. ${previous?.goalSelfHosted ? 'A configured self-hosted site follows this feedback build after verification.' : update ? 'Feedback creates a local revision unless you choose to update the hosted app.' : previous?.goalCloud || previous?.goalApi ? 'Feedback creates a local revision and leaves the public site unchanged.' : 'Verified web builds run on a private local address while Peyton is open.'}</p>
     ${!previous && html`<div class="field"><label for="goal-product">Product</label><select id="goal-product" name="product"><option value="auto">Choose from the goal · local</option><option value="node">Node.js</option><option value="python">Python 3</option><option value="web">Static web app · Node.js and Chrome</option>${personal && html`<option value="self-hosted">Self-hosted web app · private SQL on your server</option>`}${offerCloud && html`<option value="cloud">Web app + managed JSON API · public Spacefast site</option><option value="persistent">Hosted web app · public files and private SQL data</option>`}</select></div>`}
+    ${!previous && html`<fieldset id="local-access"><legend>Access</legend><p>Local web apps open for you on this computer only. For access on a phone or by another person, you need a shared app.</p>${accessQuestions()}</fieldset>`}
     ${update && html`<div class="field"><label for="goal-product">Delivery</label><select id="goal-product" name="product"><option value="">Local revision only</option><option value="persistent">Update the existing hosted app</option></select></div>`}
     ${personal && html`<div id="self-hosted-hint" hidden><p class="hint">Self-hosted builds use the SQL service on your server. A configured automatic site publishes the verified app files and follows feedback builds. Use synthetic data only. Local preview data resets on restart.</p>${careOption()}</div>`}
     ${(offerCloud || update) && cloudOptions(update)}
@@ -274,6 +275,15 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
         previous?.name || 'Autonomous development'
       );
       if (offerCloud || update) syncCloudOptions(modal, update);
+      const access = !previous && modal.querySelector?.('#local-access');
+      if (access) {
+        const product = modal.querySelector('[name="product"]');
+        const syncAccess = () => {
+          access.hidden = access.disabled = !['auto', 'web'].includes(product.value);
+        };
+        product.addEventListener('change', syncAccess);
+        syncAccess();
+      }
       const note = personal && modal.querySelector?.('#self-hosted-hint');
       if (note) {
         const selector = modal.querySelector('[name="product"]');
@@ -329,6 +339,8 @@ export function createGoalBuild({ state, api, refresh, notify, openDialog, modal
     await api('/api/goals', {
       workspace: state.workspace,
       goal: values.goal,
+      ...(values.audience ? { audience: values.audience } : {}),
+      ...(values.device ? { device: values.device } : {}),
       ...(product ? { product } : {}),
       ...(product === 'self-hosted' && state.workspace === 'personal' && values.care === 'on'
         ? {

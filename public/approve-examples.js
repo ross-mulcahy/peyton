@@ -12,14 +12,20 @@ function readable(value) {
 
 function example(item) {
   const special = {
-    nextDay: 'Move ahead one day',
     secondSession: 'Use the second editor',
     firstSession: 'Return to the first editor',
     reload: 'Reopen the page'
   };
+  const lastDay = item.steps?.findLastIndex(s => s.action === 'nextDay');
   const inputs = item.steps
     ? item.steps
-        .map(s => special[s.action] ?? (['fill', 'select'].includes(s.action) ? readable(s.value) : ''))
+        .map((s, i) =>
+          s.action === 'nextDay'
+            ? i === lastDay
+              ? 'Next day at 17:00'
+              : 'Next day at 08:00'
+            : (special[s.action] ?? (['fill', 'select'].includes(s.action) ? readable(s.value) : ''))
+        )
         .filter(Boolean)
         .join(' → ')
     : readable(JSON.parse(item.args));
@@ -28,7 +34,7 @@ function example(item) {
     : item.throws
       ? 'Reject the invalid input'
       : readable(JSON.parse(item.expected));
-  return html`<li><strong>${item.task}</strong>${inputs && html`<p>${inputs}</p>`}<p>Expected result · ${result}</p></li>`;
+  return html`<li><strong>${item.task}</strong>${inputs && html`<p>${lastDay >= 0 && 'Start at 08:00 → '}${inputs}</p>`}<p>Expected result · ${result}</p></li>`;
 }
 
 export function approvalPanel(row) {

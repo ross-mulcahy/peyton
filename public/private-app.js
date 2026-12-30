@@ -1,4 +1,5 @@
 import { html } from './html.js';
+import { accessQuestions, outcomeQuestions, selectedChecks } from './private-questions.js';
 import { choice, reviewerFor } from './space-spending.js';
 import { providerDisplay, providerName } from './provider-display.js';
 
@@ -20,13 +21,12 @@ export function privateAppPanel(state) {
    ${
      ready
        ? html`<form id="private-app-form">
-    <div class="field"><label for="private-audience">Who needs to use the app?</label>
-      <select id="private-audience" name="audience"><option value="local">Just me on this computer</option><option value="connected">I need another device or another person to have access</option></select>
-    </div>
+    ${accessQuestions()}
     <p>Peyton creates a new project in ${state.workspace === 'work' ? 'Work' : 'Personal'} and proposes examples for you to approve before building. ${providerName(provider)} plans the work, builds it and reviews the changes in a fresh session. Peyton tests the app before you try it.</p>
     <input type="hidden" name="provider" value="${provider}">
     <div class="field"><label for="private-name">App name</label><input id="private-name" name="name" required maxlength="100"></div>
     <div class="field"><label for="private-goal">What should the app do?</label><textarea rows="4" name="brief" id="private-goal" required maxlength="12000"></textarea></div>
+    ${outcomeQuestions()}
     ${
       paid
         ? html`<div class="field"><label for="private-ceiling">Seven-day project limit in USD · ${connection.model}</label><input id="private-ceiling" name="maxUsd" type="number" step="0.01" min="0.01" max="10000" required>
@@ -64,6 +64,7 @@ export function bindPrivateApp(projectForm, { api, workspace, created }) {
     try {
       const project = await api('/api/private-apps', {
         ...values,
+        ...selectedChecks(values),
         workspace,
         requestId,
         autoRepair: values.autoRepair === 'on',
