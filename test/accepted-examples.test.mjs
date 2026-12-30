@@ -323,13 +323,16 @@ test(
       while (Date.now() - stalledAt < 100000) {
         const row = goals()[index];
         const latest = store.all('runs').at(-1);
+        const deployment = store
+          .where('local_settings', 'projectId', project.id)
+          .find(s => s.id === 'project-site:' + project.id);
         const milestone = JSON.stringify([
           row?.status,
           latest?.id,
           latest?.status,
           latest?.events?.length,
-          site()?.active,
-          site()?.checkedAt
+          deployment?.active,
+          deployment?.checkedAt
         ]);
         if (progress !== milestone) {
           progress = milestone;
