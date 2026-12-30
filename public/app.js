@@ -426,7 +426,7 @@ function projectDialog(projectId = '') {
         modal.close();
         notify(
           saved.privateApp
-            ? 'Private build queued. Follow its progress in Project goals.'
+            ? 'Peyton is preparing examples for you to review in Project goals.'
             : 'Project adopted with separate ticket copies.'
         );
       }

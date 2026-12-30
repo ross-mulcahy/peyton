@@ -35,7 +35,7 @@ fi
 if [[ $managed == 1 && -f $reservation ]]; then
   cmp -s "$tmp/identity" "$reservation" || { echo "Changed pool identity."; exit 1; }
 else
-  for dest in "$site" "$units/$unit.service" "$units/$sync.service" "$units/$sync.timer"; do
+  for dest in "$site" "$units/$unit.service" "$units/$sync.service" "$units/$sync.timer" "$units/peyton-backup-$name.timer" "$units/peyton-backup-$name.service" "/var/backups/peyton-sites/$name"; do
     [[ ! -e $dest && ! -L $dest ]] || { echo "Refusing to overwrite $dest"; exit 1; }
   done
   node -e "require('node:net').createServer().listen(Number(process.argv[1]),'127.0.0.1',function(){this.close()})" "$port"
@@ -123,4 +123,5 @@ done
 systemctl daemon-reload
 systemctl enable --now "$unit.service" "$sync.timer"
 bash scripts/proxmox/recover.sh "$name" "$port"
+bash scripts/proxmox/site-backup.sh "$name"
 echo "Installed $unit and $sync.timer for $origin on 127.0.0.1:$port."

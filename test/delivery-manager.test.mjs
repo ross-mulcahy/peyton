@@ -125,6 +125,28 @@ test('the manager distinguishes paused, unconfirmed, verified and accepted work 
   ticket.revision--;
   completed.release = 'broken';
   assert.doesNotMatch(view(), /Ready for you to try|Give feedback/);
+  const overdue = {
+    ...member,
+    active: completed.release,
+    objectiveId: completed.id,
+    status: 'healthy',
+    nextCheckAt: new Date(0).toISOString()
+  };
+  data.projectSites = [overdue];
+  assert.match(view(), /Give feedback/);
+  assert.match(view(), /check the app before using your feedback/);
+  assert.doesNotMatch(view(), /Ready for you to try|This meets my goal|private app is healthy/);
+  for (const patch of [
+    { stopped: true },
+    { status: 'blocked' },
+    { active: 'other' },
+    { objectiveId: 'older' },
+    { rolledBack: true }
+  ]) {
+    data.projectSites = [{ ...overdue, ...patch }];
+    assert.doesNotMatch(view(), /Give feedback/);
+  }
+  data.projectSites = [];
   data.objectives.push({ ...row, id: 'second', status: 'queued' });
   data.queueSettings = { paused: true };
   assert.match(view(), /Work is paused/);
@@ -148,6 +170,18 @@ test('the manager distinguishes paused, unconfirmed, verified and accepted work 
   current.ownership = { parent: completed.id, weeklySince: new Date(0).toISOString(), healthyChecks: 3 };
   assert.match(view(), /Weekly improvements are on/);
   assert.match(view(), /Stop future improvements/);
+  current.ownership.renew = true;
+  current.roadmapReviews = [
+    {
+      since: current.ownership.weeklySince,
+      status: 'empty',
+      current: { attempts: 6, succeeded: 4, conflicts: 2, days: 2 },
+      target: 'saveSuccess'
+    }
+  ];
+  assert.match(view(), /no new improvement/);
+  assert.match(view(), /4 of 6 saves/);
+  assert.match(view(), /2 conflicts/);
   current.ownership.stoppedAt = 'today';
   assert.doesNotMatch(view(), /Stop future improvements/);
   data.projectSites[0].status = 'suspect';

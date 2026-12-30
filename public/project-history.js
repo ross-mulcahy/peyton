@@ -1,3 +1,5 @@
+import { reviewSummary } from './roadmap.js';
+import { customerTasks } from './customer-examples.js';
 import { html } from './html.js';
 import { runOutcome } from './ui-state.js';
 
@@ -18,6 +20,7 @@ const labels = {
   queued: 'Waiting to start',
   building: 'Building',
   planning: 'Planning',
+  awaiting_examples: 'Waiting for example approval',
   held: 'On hold',
   withdrawn: 'Withdrawn',
   delivered: 'Verified',
@@ -59,6 +62,13 @@ export function projectHistory(data, workspace, id) {
     });
   }
   const site = data.projectSites?.find(belongs);
+  for (const entry of site?.databaseRecoveries ?? [])
+    add(
+      'delivery',
+      entry.at,
+      'App database restored',
+      'Peyton preserved the damaged file and restored the verified copy from ' + when(entry.snapshotAt) + '.'
+    );
   const goals = (data.objectives ?? []).filter(belongs);
   const mission = data.autopilot?.find(belongs);
   const jobs = (data.queue ?? []).filter(j => belongs(j) && byId.has(j.ticketId));
@@ -72,15 +82,51 @@ export function projectHistory(data, workspace, id) {
       [d.text, d.rationale && 'Why — ' + d.rationale].filter(Boolean).join('\n')
     );
   for (const g of goals) {
+    if (g.examplesApprovedAt)
+      add(
+        'decision',
+        g.examplesApprovedAt,
+        'Customer approved the examples',
+        [
+          g.brief,
+          ...(g.moduleExamples ?? customerTasks(g)).map(
+            item => item.task + ' — ' + (item.steps?.at(-1).value ?? (item.expected || item.throws))
+          )
+        ].join('\n'),
+        null,
+        g.runId,
+        g.ticketIds
+      );
+    if (g.exampleChange) {
+      const { original, replacement, approvedAt } = g.exampleChange;
+      add(
+        'decision',
+        approvedAt,
+        replacement ? 'Customer approved a new expected result' : 'Customer approved retiring an example',
+        [
+          original.task,
+          'Previous result · ' + original.steps.at(-1).value,
+          replacement && 'New result · ' + replacement.steps.at(-1).value,
+          g.brief
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        null,
+        g.runId,
+        g.ticketIds
+      );
+    }
     for (const entry of g.readinessRetries ?? [])
       add('check', entry.at, 'Planning connection retry scheduled', 'No planning work was repeated.');
+    for (const review of g.roadmapReviews ?? [])
+      add('decision', review.at, 'Weekly results review', reviewSummary(review), null, review.runId);
     if (g.ownership) {
       for (const event of g.ownershipEvents ?? []) {
         if (event.action === 'weekly')
           add(
             'decision',
             event.at,
-            'Weekly improvements enabled',
+            event.renew ? 'Weekly results reviews enabled' : 'Weekly improvements enabled',
             'One private improvement per week at most, using the existing subscription until stopped.'
           );
         if (event.action === 'stop')
@@ -107,7 +153,7 @@ export function projectHistory(data, workspace, id) {
         );
     }
     if (g.product) {
-      for (const task of [g.product.alternative, g.protectedOutcome].filter(Boolean)) {
+      for (const task of customerTasks(g).slice(1)) {
         add('plan', g.createdAt, 'Additional customer test', task.task, null, g.runId, g.ticketIds);
         if (g.verifiedAt)
           add(
@@ -311,9 +357,11 @@ export function projectHistory(data, workspace, id) {
     const outcome =
       r.status === 'succeeded' && r.type === 'review' && verdict === 'incomplete'
         ? 'Review incomplete'
-        : r.status === 'succeeded' && r.type === 'scope' && r.imported
-          ? 'Plan put into action'
-          : runOutcome(r);
+        : r.status === 'succeeded' && r.featureRoadmap
+          ? 'Roadmap review completed'
+          : r.status === 'succeeded' && r.type === 'scope' && r.imported
+            ? 'Plan put into action'
+            : runOutcome(r);
     add(
       kind,
       at,

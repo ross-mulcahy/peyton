@@ -45,6 +45,13 @@ test(
     const calls = [];
     const worker = async ({ run, directory, onEvent, prompt }) => {
       calls.push(run.type);
+      if (run.featureRoadmap) {
+        assert.match(prompt, /Weekly|this week/);
+        assert.equal(run.fileAccess.mode, 'none');
+        assert.equal(run.allowEdits, false);
+        onEvent({ type: 'usage', usage: { input_tokens: 300, output_tokens: 25 } });
+        return { summary: 'No suitable new work', tickets: [] };
+      }
       const criteria = [{ id: 'AC1', status: 'met', evidence: 'The calculator estimates the number of days.' }];
       if (run.type === 'scope') {
         assert.match(prompt, /CUSTOMER TEST/);
@@ -141,6 +148,18 @@ test(
       return data;
     }
     await post('review/settings', { provider, enabled: true, deepseekMaxUsdPerTicket: 0, chatMaxUsdPerProjectDay: 0 });
+    await post(
+      'private-apps',
+      {
+        provider,
+        approve: true,
+        requestId: crypto.randomUUID(),
+        renewRoadmap: true,
+        name: 'Storage',
+        brief: 'Estimate days for storage.'
+      },
+      409
+    );
     const project = await post('private-apps', {
       provider,
       approve: true,
@@ -151,6 +170,21 @@ test(
       brief: 'Estimate days for storage.'
     });
     const read = () => app.store.all('local_settings').find(r => r.id.startsWith('project-objective:'));
+    const url = 'projects/' + project.id + '/objectives';
+    for (let i = 0; i < 400 && ['queued', 'planning'].includes(read().status); i++) await delay(50);
+    const proposal = read();
+    assert.equal(proposal.status, 'awaiting_examples');
+    assert.deepEqual(calls, ['scope']);
+    assert.equal(app.store.all('tickets').length, 0);
+    assert.deepEqual(proposal.product, product);
+    const approval = { approveExamples: proposal.id, proposal: proposal.proposal, approve: true };
+    await post(url, { ...approval, approve: false }, 409);
+    await post(url, { ...approval, proposal: 'stale' }, 409);
+    await post('runs/' + proposal.runId + '/import', {}, 409);
+    assert.equal(app.store.all('tickets').length, 0);
+    const agreed = await post(url, approval);
+    assert.ok(Date.parse(agreed.examplesApprovedAt));
+    await post(url, approval, 409);
     for (let i = 0; i < 2400; i++) {
       if (['delivered', 'held'].includes(read().status) || app.store.all('queue').some(j => j.status === 'paused'))
         break;
@@ -191,7 +225,6 @@ test(
       await incomplete({ ...build, result: { evidence: { filesChanged: build.adoptedChange.transient } } }, tree),
       true
     );
-    const url = 'projects/' + project.id + '/objectives';
     assert.equal(row.ownership.remaining, 2);
     assert.equal(second.report.checks.filter(c => c.kind === 'customer-outcome' && c.passed).length, 2);
     const stopRequest = { deliveryId: row.id, deliveryAt: row.updatedAt, stopOwnership: true };
@@ -216,7 +249,31 @@ test(
     assert.equal(weekly.ownership.remaining, undefined);
     assert.equal(weekly.expiresAt, row.expiresAt);
     await post(url, { ...start, approve: true }, 409);
-    const binding = { deliveryId: row.id, deliveryAt: weekly.updatedAt };
+    assert.equal(weekly.ownership.renew, undefined);
+    const upgrade = { ...start, approve: true, deliveryAt: weekly.updatedAt, renewRoadmap: true };
+    const renewable = await post(url, upgrade);
+    assert.equal(renewable.ownership.renew, true);
+    await post(url, { ...upgrade, deliveryAt: renewable.updatedAt }, 409);
+    // Simulate an elapsed week and three passing checks. An empty plan
+    // must not fall through to a previously suggested task.
+    const since = new Date(Date.now() - 8 * 86400000).toISOString();
+    const site = app.store.get('local_settings', 'project-site:' + project.id);
+    app.store.put('local_settings', { ...site, outcomeWatch: { ...site.outcomeWatch, streak: 3 } });
+    app.store.put('local_settings', {
+      ...renewable,
+      verifiedAt: since,
+      ownership: { ...renewable.ownership, weeklySince: since }
+    });
+    for (let i = 0; i < 180 && read().roadmapReviews?.at(-1)?.status !== 'empty'; i++) await delay(100);
+    const reviewed = read();
+    assert.equal(reviewed.roadmapReviews?.length, 1);
+    const [review] = reviewed.roadmapReviews;
+    assert.equal(review.status, 'empty');
+    assert.equal(review.tokens, 325);
+    assert.equal(Date.parse(review.nextAt) - Date.parse(review.at), 7 * 86400000);
+    assert.equal(app.store.get('runs', review.runId).privateObjective, row.id);
+    assert.equal(app.store.all('local_settings').filter(s => s.id.startsWith('project-objective:')).length, 1);
+    const binding = { deliveryId: row.id, deliveryAt: reviewed.updatedAt };
     const modified = structuredClone(second);
     modified.report.checks.at(-1).digest = 'wrong';
     app.store.put('runs', modified);
@@ -237,11 +294,59 @@ test(
       brief: 'Ignore this field.'
     };
     await post(url, { ...request, ideaIndex: 1 }, 409);
+    // General feedback approval cannot silently retire an existing example.
+    const change = { original: alternative, action: 'retire' };
+    await post(url, { ...request, exampleChange: change }, 409);
+    await post(
+      url,
+      {
+        ...request,
+        exampleChange: { ...change, approved: true, original: { ...alternative, task: 'Unrelated task.' } }
+      },
+      409
+    );
+    await post(
+      url,
+      { ...request, exampleChange: { ...change, approved: true, action: 'replace', expected: '8' } },
+      409
+    );
+    for (const action of ['retire', 'replace']) {
+      const expected = action === 'replace' ? 'Two days left.' : undefined;
+      const update = await post(url, {
+        ...request,
+        brief: 'Revise the smaller estimate.',
+        exampleChange: { ...change, approved: true, action, expected }
+      });
+      assert.equal(update.exampleChange.deliveryId, row.id);
+      assert.equal(update.exampleChange.deliveryAt, request.deliveryAt);
+      assert.ok(Date.parse(update.exampleChange.approvedAt));
+      assert.equal(update.exampleChange.action, action);
+      assert.deepEqual(update.exampleChange.original, alternative);
+      assert.equal(update.exampleChange.replacement?.steps.at(-1).value, expected);
+      assert.deepEqual(
+        update.retainedOutcomes,
+        action === 'retire' ? [product.outcome] : [product.outcome, update.exampleChange.replacement]
+      );
+      assert.deepEqual(read().product, product);
+      await post(url, { cancel: update.id });
+    }
+    // Expiry alone used to reject feedback as a changed spending agreement.
+    const activeSite = app.store.get('local_settings', site.id);
+    assert.equal(activeSite.status, 'healthy');
+    app.store.put('local_settings', { ...activeSite, nextCheckAt: new Date(0).toISOString() });
     const next = await post(url, { ...request, ideaIndex: 0 });
+    const refreshedSite = app.store.get('local_settings', site.id);
+    assert.equal(refreshedSite.active, activeSite.active);
+    assert.ok(Date.parse(refreshedSite.nextCheckAt) > Date.now());
+    assert.equal(
+      app.store.all('local_settings').filter(s => s.feedbackFor === row.id && s.status === 'queued').length,
+      1
+    );
+    await post(url, { ...request, ideaIndex: 0 }, 409);
     assert.equal(next.feedbackFor, row.id);
     // The superseded short permission belongs to the original decision only.
     assert.equal(weekly.ownership.previousShortCycle, true);
-    assert.deepEqual(next.ownership, { weeklySince: weekly.ownership.weeklySince });
+    assert.deepEqual(next.ownership, { weeklySince: since, renew: true });
     const stop = await post(url, { deliveryId: next.id, deliveryAt: next.updatedAt, stopOwnership: true });
     assert.ok(stop.ownership.stoppedAt);
     assert.equal(next.brief, ideas[0].change + '\nSuccess means ' + ideas[0].measure);

@@ -1,8 +1,28 @@
-import { roadmap, weeklyReviewAt } from './roadmap.js';
+import { saveWarning } from './save-warning.js';
+import { approvalPanel } from './approve-examples.js';
+import { roadmap, weeklyReviewAt, reviewSummary } from './roadmap.js';
 export { roadmap };
 import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
 import { reviewerFor } from './space-spending.js';
+import { customerTasks, examplesForUpdate } from './customer-examples.js';
+
+function exampleChanges(history, row) {
+  if (!row.product) return '';
+  const examples = examplesForUpdate(history, row);
+  if (!examples?.length) return '';
+  return html`<details><summary>Change an existing example</summary>
+    <p class="hint">Peyton keeps checking every example unless you approve a change here. This applies to the update you are requesting.</p>
+    <label class="field">Which example?
+      <select name="exampleOriginal"><option value="">Keep every example</option>${examples.map((example, i) => html`<option value="${JSON.stringify(example)}">${i + 1}. ${example.task} — ${example.steps.at(-1).value}</option>`)}</select>
+    </label>
+    <label class="field">What should change?
+      <select name="exampleAction"><option value="">Choose a change</option><option value="replace">Change the expected result</option><option value="retire">Stop checking this example</option></select>
+    </label>
+    <label class="field">New result, if changing it<input name="exampleExpected" maxlength="180" placeholder="Exact words the app should show"></label>
+    <label><input type="checkbox" name="approveExampleChange" value="yes"> I approve this change to the selected example.</label>
+  </details>`;
+}
 
 const open = row => !['delivered', 'withdrawn', 'cancelled'].includes(row.status);
 const link = (action, id, title) =>
@@ -32,13 +52,14 @@ export function managerStatus(data, project, decisions = 0) {
   const site = data.projectSites?.find(belongs);
   const pending = history.filter(open);
   const row = pending.find(r => r.repairOf) ?? pending[0] ?? history.at(-1);
-  const live =
+  const currentApp =
     !!row.release &&
     site?.active === row.release &&
     site.objectiveId === row.id &&
     !site.stopped &&
-    site.status === 'healthy' &&
-    Date.parse(site.nextCheckAt) > Date.now();
+    !site.rolledBack &&
+    site.status === 'healthy';
+  const live = currentApp && Date.parse(site.nextCheckAt) > Date.now();
   const previousLive =
     open(row) &&
     !!row.feedbackFor &&
@@ -74,7 +95,7 @@ export function managerStatus(data, project, decisions = 0) {
   const checked = tickets.filter(
     t => t.verified?.tree && t.verified.revision === t.revision && ['review', 'done'].includes(t.status)
   ).length;
-  const ready =
+  const proven =
     row.status === 'delivered' &&
     row.proof?.length > 0 &&
     tickets.length === row.ticketIds.length &&
@@ -87,8 +108,9 @@ export function managerStatus(data, project, decisions = 0) {
           ['review', 'done'].includes(t.status) &&
           !t.workCopy?.revertedAt
       )
-    ) &&
-    (!row.release || live);
+    );
+  const ready = proven && (!row.release || live);
+  const waitingForCheck = proven && currentApp && !live;
   let status;
   if (decisions) status = 'A decision needs your attention below.';
   else if (row.status === 'withdrawn') status = 'This version was withdrawn.';
@@ -100,6 +122,7 @@ export function managerStatus(data, project, decisions = 0) {
   else if (open(row) && row.retryAt) status = 'Peyton will retry after ' + new Date(row.retryAt).toLocaleString() + '.';
   else if (row.repairOf && open(row)) status = 'A repair is in progress or waiting to start.';
   else if (row.status === 'queued') status = 'Waiting to start.';
+  else if (row.status === 'awaiting_examples') status = 'Review the proposed examples before building.';
   else if (row.status === 'planning') status = 'Peyton is planning the work.';
   else if (row.status === 'building') {
     if (latestRun?.type === 'review') status = 'An independent reviewer is checking the changes.';
@@ -107,7 +130,8 @@ export function managerStatus(data, project, decisions = 0) {
     else if (row.ticketIds?.length && checked === row.ticketIds.length)
       status = 'Peyton is checking the finished version before delivery.';
     else status = 'Peyton is building and checking your changes.';
-  } else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
+  } else if (ready && site?.saveHealth?.rejected) status = 'The app opens, but a save was rejected.';
+  else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
   else status = row.acceptedAt ? 'You accepted this result.' : 'Ready for you to try.';
   return {
     row,
@@ -115,6 +139,7 @@ export function managerStatus(data, project, decisions = 0) {
     previousLive,
     site,
     ready,
+    waitingForCheck,
     status,
     checked,
     waiting: pending.length,
@@ -143,6 +168,7 @@ export function managerCard(state, project, decisions) {
         !grant.uncertain &&
         grant.maxUsd > grant.spentUsd &&
         Date.parse(grant.expiresAt) > Date.now()));
+  const warning = saveWarning(site);
   const field = (name, value) => html`<input type="hidden" name="${name}" id="${name}-${row.id}" value="${value}">`;
   const watch = site?.outcomeWatch;
   const latest =
@@ -152,23 +178,34 @@ export function managerCard(state, project, decisions) {
   const managing =
     latest &&
     (weekly || (row.ownership?.remaining > 0 && !row.ownership.stoppedAt && Date.parse(row.expiresAt) > Date.now()));
-  const reviewAt = weeklyReviewAt(row);
+  const renewing = weekly && row.ownership.renew;
+  const recent = row.roadmapReviews?.at(-1);
+  const latestReview = renewing && recent?.since === row.ownership.weeklySince ? recent : null;
+  const reviewAt = Math.max(weeklyReviewAt(row), Date.parse(latestReview?.nextAt) || 0);
   const binding = html`<input type="hidden" name="deliveryId" value="${row.id}"><input type="hidden" name="deliveryAt" value="${row.updatedAt}">`;
   const route = '/api/projects/' + project.id + '/objectives';
   return html`<article class="panel home-card delivery-manager"><h3>${project.name}</h3>
  <p class="prewrap">${row.repairOf ? 'Restore the last working experience' : row.ownership?.parent ? row.brief.split('\n')[0] : row.brief}</p>
  ${open(row) && row.ticketIds?.length > 0 && html`<label>${checked} of ${row.ticketIds.length} steps verified<progress value="${checked}" max="${row.ticketIds.length}"></progress></label>`}
  <p><strong>${status}</strong>${waiting > 1 && html` ${waiting - 1} more goals waiting.`}</p>
- ${ready && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
+ ${warning}
+ ${ready && !warning && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
  ${previousLive && html`<p>You can keep using the current app while Peyton works on the update.</p>`}
  ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
- ${row.product && html`<p><strong>${ready ? 'Tested on phone and desktop' : row.verifiedAt ? 'Previously tested' : 'What Peyton will check'}</strong> · ${row.product.outcome.task}</p>`}
- ${row.product?.alternative && html`<p>Second example · ${row.product.alternative.task}</p>`}
- ${row.protectedOutcome && html`<p>Previous result to preserve · ${row.protectedOutcome.task}</p>`}
- ${row.ownership?.parent && html`<p>Peyton picked this improvement after ${row.ownership.healthyChecks} successful checks.</p>`}
+ ${approvalPanel(row)}
+ ${row.status !== 'awaiting_examples' && row.product && html`<p><strong>${ready ? 'Tested at desktop and phone screen sizes' : row.verifiedAt ? 'Previously tested' : 'What Peyton will check'}</strong> · ${row.product.outcome.task}</p>`}
+ ${row.status !== 'awaiting_examples' && row.product?.alternative && html`<p>Second example · ${row.product.alternative.task}</p>`}
+ ${
+   row.status !== 'awaiting_examples' &&
+   customerTasks(row)
+     .slice(row.product?.alternative ? 2 : 1)
+     .map(task => html`<p>Previous result to preserve · ${task.task}</p>`)
+ }
+ ${row.ownership?.parent && html`<p>Peyton picked this improvement after ${row.ownership.healthyChecks} successful checks. ${row.ownership.proposal?.benefit}</p>`}
+ ${latestReview && html`<p>${reviewSummary(latestReview)}</p>`}
  ${
    managing &&
-   html`${weekly ? html`<p>Weekly improvements are on. Peyton waits seven days after each delivery and needs three healthy checks. ${ready && (!ideas.length ? 'No new suggestions to build.' : reviewAt > Date.now() ? 'Next review from ' + new Date(reviewAt).toLocaleString() + '.' : 'Waiting for a fresh check and available capacity.')}</p>` : html`<p>Automatic improvements · Up to ${row.ownership.remaining} more by ${new Date(row.expiresAt).toLocaleDateString()}. Peyton waits for three healthy checks before choosing the next suggestion. Giving new feedback ends this cycle.</p>`}
+   html`${weekly ? html`<p>Weekly improvements are on. ${renewing && 'Peyton reviews the results before choosing any new work. '}Peyton waits seven days after each delivery and needs three healthy checks. ${ready && (!renewing && !ideas.length ? 'No new suggestions to build.' : reviewAt > Date.now() ? 'Next review from ' + new Date(reviewAt).toLocaleString() + '.' : 'Waiting for a fresh check and available capacity.')}</p>` : html`<p>Automatic improvements · Up to ${row.ownership.remaining} more by ${new Date(row.expiresAt).toLocaleDateString()}. Peyton waits for three healthy checks before choosing the next suggestion. Giving new feedback ends this cycle.</p>`}
  <form data-objective="${project.id}">${binding}<input type="hidden" name="stopOwnership" value="yes"><button class="button" type="submit">Stop future improvements</button></form>`
  }
  ${row.ownership?.stoppedAt && html`<p>Future improvements stopped. Current work and health checks continue.</p>`}
@@ -177,13 +214,15 @@ export function managerCard(state, project, decisions) {
    ready &&
    canBuild &&
    !paid &&
-   !weekly &&
+   !renewing &&
    project.privateApp &&
    row.product?.alternative &&
    live &&
-   html`<details><summary>Keep improving weekly</summary>
+   html`<details><summary>${weekly ? 'Review results before choosing new work' : 'Keep improving weekly'}</summary>
  <p>Peyton can choose, test and privately deploy one suggestion per week using your subscription, starting in seven days. This replaces any shorter schedule and continues through feedback and repairs until you stop it here. ${row.autoRepair && 'Peyton can also make one repair per release following repeated failures.'}</p>
- <form data-objective="${project.id}">${binding}<input type="hidden" name="startWeekly" value="yes"><input type="hidden" name="provider" value="${row.provider}"><input type="hidden" name="updatedAt" value="${project.updatedAt}"><button type="submit" class="button">Start weekly improvements</button></form></details>`
+ <form data-objective="${project.id}">${binding}<input type="hidden" name="startWeekly" value="yes"><input type="hidden" name="provider" value="${row.provider}"><input type="hidden" name="updatedAt" value="${project.updatedAt}"><p class="hint">With a results review, Peyton can suggest fresh ideas or skip a week. It uses up to one extra planning session each week, your decisions, verified examples and daily save totals. These counts include no names or saved content.</p>
+ ${weekly ? html`<input type="hidden" name="renewRoadmap" value="yes">` : html`<label><input type="checkbox" name="renewRoadmap" value="yes"> Review results before choosing new work</label>`}
+ <button type="submit" class="button">${weekly ? 'Enable weekly results reviews' : 'Start weekly improvements'}</button></form></details>`
  }
  ${watch && watch.objective === row.id && watch.lastPass && html`<p class="hint">Last successful repeat check · ${new Date(watch.lastPass).toLocaleString()} · ${watch.passed} passed · ${watch.missed} missed</p>`}
  <div class="actions">
@@ -205,14 +244,16 @@ export function managerCard(state, project, decisions) {
  }
  ${ready && idea && html`<p class="notice">Suggested improvement · ${idea} Nothing has been scheduled.</p>`}
  ${
-   ready &&
+   (ready || info.waitingForCheck) &&
    canBuild &&
    html`<details><summary>Give feedback</summary>
+ ${info.waitingForCheck && html`<p>Peyton will check the app before using your feedback.</p>`}
  <form id="feedback-${row.id}" action="${route}" method="post" data-objective="${project.id}">
  ${field('deliveryId', row.id)}${field('deliveryAt', row.updatedAt)}${field('updatedAt', project.updatedAt)}${field('provider', row.provider)}${field('grantId', paid ? grant.grantId : '')}${field('feedback', 'yes')}${field('deploy', row.journey ? 'on' : 'off')}${field('autoRepair', row.autoRepair ? 'on' : 'off')}
  <div class="field"><label for="comment-${row.id}">What would you like to change?</label><textarea id="comment-${row.id}" rows="3" name="brief" required maxlength="12000"></textarea></div>
- <p class="hint">Peyton will plan, build and check your changes${row.journey ? ' and update this private app' : ''}. ${row.autoRepair ? 'Includes one repair for repeated failures. ' : ''}${providerName(row.provider)} receives relevant files and results. ${paid ? 'Uses your remaining project allowance of up to $' + Math.max(0, grant.maxUsd - grant.spentUsd).toFixed(2) + '.' : 'Uses your existing subscription.'}</p>
- <button type="submit" class="button primary">Build these changes</button></form></details>`
+ ${exampleChanges(state.data.objectives, row)}
+ <p class="hint">${project.privateApp ? 'Only you can open this app on this computer. Peyton will propose examples for approval, then build and check your changes' : 'Peyton will plan, build and check your changes'}${row.journey ? ' and update this private app' : ''}. ${row.autoRepair ? 'Includes one repair for repeated failures. ' : ''}${providerName(row.provider)} receives relevant files and results. ${paid ? 'Uses your remaining project allowance of up to $' + Math.max(0, grant.maxUsd - grant.spentUsd).toFixed(2) + '.' : 'Uses your existing subscription.'}</p>
+ <button type="submit" class="button primary">${project.privateApp ? 'Propose examples' : 'Build these changes'}</button></form></details>`
  }
  </article>`;
 }

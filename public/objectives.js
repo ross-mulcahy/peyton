@@ -1,3 +1,5 @@
+import { saveWarning } from './save-warning.js';
+import { approvalPanel } from './approve-examples.js';
 import { html } from './html.js';
 import { providerDisplay, providerName } from './provider-display.js';
 import { reviewerFor } from './space-spending.js';
@@ -5,6 +7,7 @@ import { reviewerFor } from './space-spending.js';
 const labels = {
   queued: 'Waiting',
   planning: 'Planning',
+  awaiting_examples: 'Review examples',
   building: 'Building',
   delivered: 'Verified',
   withdrawn: 'Withdrawn',
@@ -12,11 +15,15 @@ const labels = {
 };
 function sitePanel(project, site) {
   if (!site) return '';
+  const warning = saveWarning(site);
   const action = (value, label) =>
     html`<form data-site="${project.id}"><input type="hidden" name="action" value="${value}"><input type="hidden" name="updatedAt" value="${site.updatedAt}"><button type="submit" class="button">${label}</button></form>`;
   return html`<section class="notice">
-    <strong>Private app · ${site.status ?? 'starting'}</strong>
+    <strong>Private app · ${warning && site.status === 'healthy' ? 'Check saving' : (site.status ?? 'starting')}</strong>
+    ${warning}
     ${site.rolledBack && html`<p>Restored the previous release. Your data stays in the same project database.</p>`}
+    ${site.databaseProtection && html`<p>${site.databaseProtection.status === 'verified' ? 'Last verified recovery copy' : 'Recovery copy unavailable'} · ${new Date(site.databaseProtection.checkedAt).toLocaleString()}</p>`}
+    ${site.databaseRecoveries?.length > 0 && html`<p>Peyton restored the app database on ${new Date(site.databaseRecoveries.at(-1).at).toLocaleString()}. See project history for details.</p>`}
     ${site.checkedAt && html`<p>Last check ${new Date(site.checkedAt).toLocaleString()} · ${site.active?.slice(0, 8) ?? 'No active release'}</p>`}
     ${!site.stopped && site.nextCheckAt && html`<p>${site.journeyMonitored ? 'Startup plus desktop and mobile checks' : 'Startup only'} · Next check due ${new Date(site.nextCheckAt).toLocaleTimeString()}</p>`}
     ${
@@ -78,6 +85,7 @@ export function objectiveBoard(state, project) {
      html`<ol class="row-list">${goals.map(
        row => html`<li class="list-row"><div><strong>${labels[row.status] ?? row.status} · ${providerName(row.provider)}</strong><p class="prewrap">${row.brief}</p>
    ${row.reason && html`<details><summary>${row.retryAt ? 'Peyton has scheduled another check' : 'Delivery details'}</summary><p class="notice">${row.reason}</p></details>`}
+   ${approvalPanel(row)}
    ${row.release && html`<p>Deployed · ${row.release.slice(0, 8)}</p>`}
    ${row.status === 'held' && !!row.journey && !!row.ticketIds?.length && html`<form data-objective="${project.id}"><input type="hidden" name="retry" value="${row.id}"><input type="hidden" name="updatedAt" value="${row.updatedAt}"><button class="button" type="submit">Retry deployment</button></form>`}
    ${row.runId && html`<button class="text-button" type="button" data-action="run" data-id="${row.runId}">View plan</button>`}</div>
@@ -90,11 +98,13 @@ export function objectiveBoard(state, project) {
        : html`<form data-objective="${project.id}" id="project-goal-form">
      <input type="hidden" name="updatedAt" value="${project.updatedAt}"><input type="hidden" name="provider" value="${provider}"><input type="hidden" name="grantId" value="${worker.metered ? grant.grantId : ''}">
      <div class="field"><label for="project-goal">What should Peyton deliver next?</label><textarea id="project-goal" name="brief" rows="3" maxlength="12000" required></textarea></div>
-     <div class="checkbox"><input type="checkbox" name="deploy" id="goal-deploy" ${project.privateApp && 'checked'}><label for="goal-deploy">Deploy the verified web app privately on this computer</label></div>
-     <p class="hint">The private app can save its own data. Peyton checks desktop and phone layouts, monitors it while running and can restore the previous healthy version.</p>
+     <div class="checkbox"><input type="checkbox" name="deploy" id="goal-deploy" ${project.privateApp && 'checked disabled'}><label for="goal-deploy">Deploy the verified web app privately on this computer</label></div>
+     ${project.privateApp && html`<input type="hidden" name="deploy" value="on">`}
+     <p class="hint">Only you can open this app on this computer. The private app can save its own data. Peyton checks desktop and phone layouts, monitors it while running and can restore the previous healthy version.</p>
      <div class="checkbox"><input type="checkbox" name="autoRepair" id="goal-repair" checked><label for="goal-repair">If deployed, allow one automatic repair ticket after repeated startup or interaction failures within the original time and spending limits.</label></div>
-     <p class="hint">${providerName(provider)} · ${worker.metered ? grant.model + ' · $' + grant.spentUsd + ' of $' + grant.maxUsd + ' used or reserved for project work including planning and review.' : 'Uses your existing subscription.'} Submitted goals start automatically when ready for up to seven days. The provider receives relevant project files and test results.</p>
-     <button class="button primary" type="submit">Queue goal and start automatically</button>
+     ${!project.privateApp && project.adoption?.languages?.some(l => l.name === 'JavaScript') && html`<label class="checkbox"><input type="checkbox" name="checkExamples">Propose examples to check a calculation or function before building</label>`}
+     <p class="hint">${providerName(provider)} · ${worker.metered ? grant.model + ' · $' + grant.spentUsd + ' of $' + grant.maxUsd + ' used or reserved for project work including planning and review.' : 'Uses your existing subscription.'} Private apps and calculations wait for your approval of the examples. Other goals start when ready within seven days. The provider receives relevant project files and test results.</p>
+     <button class="button primary" type="submit">Submit goal</button>
    </form>`
    }
  </details>`;
@@ -111,6 +121,33 @@ export async function submitObjective(form, values, state, api) {
   }
   const projectId = form.dataset?.objective;
   if (!projectId) return false;
+  if (values.approveExamples) {
+    await api('/api/projects/' + projectId + '/objectives', {
+      workspace: state.workspace,
+      approveExamples: values.approveExamples,
+      proposal: values.proposal,
+      approve: true
+    });
+    return true;
+  }
+  let exampleChange;
+  if (
+    values.feedback === 'yes' &&
+    (values.exampleOriginal || values.exampleAction || values.exampleExpected || values.approveExampleChange)
+  ) {
+    const action = values.exampleAction;
+    const expected = values.exampleExpected?.trim();
+    if (!values.exampleOriginal || !['retire', 'replace'].includes(action) || values.approveExampleChange !== 'yes')
+      throw Error('Select an example and approve the change, or leave these options blank to keep all examples.');
+    if ((action === 'replace') !== !!expected)
+      throw Error('Enter a new result only when changing the expected result.');
+    exampleChange = {
+      original: JSON.parse(values.exampleOriginal),
+      action,
+      approved: true,
+      ...(expected ? { expected } : {})
+    };
+  }
   const binding = {
     deliveryId: values.deliveryId,
     deliveryAt: values.deliveryAt,
@@ -118,7 +155,14 @@ export async function submitObjective(form, values, state, api) {
   };
   const data =
     values.startWeekly === 'yes'
-      ? { ...binding, startWeekly: true, approve: true, provider: values.provider, updatedAt: values.updatedAt }
+      ? {
+          ...binding,
+          startWeekly: true,
+          ...(values.renewRoadmap === 'yes' ? { renewRoadmap: true } : {}),
+          approve: true,
+          provider: values.provider,
+          updatedAt: values.updatedAt
+        }
       : values.stopOwnership === 'yes'
         ? { ...binding, stopOwnership: true }
         : values.dismissIdea === 'yes'
@@ -131,6 +175,8 @@ export async function submitObjective(form, values, state, api) {
                 ? { cancel: values.cancel }
                 : {
                     ...(values.feedback === 'yes' ? { ...binding, feedback: true } : {}),
+                    ...(exampleChange ? { exampleChange } : {}),
+                    ...(values.checkExamples === 'on' ? { checkExamples: true } : {}),
                     brief: values.brief,
                     deploy: values.deploy === 'on',
                     autoRepair: values.autoRepair === 'on',
