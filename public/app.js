@@ -258,6 +258,7 @@ modal.addEventListener('close', () => {
   if (!modal.open) {
     // Cancelled setup must not leave an unsaved secret inside the hidden dialog.
     modal.querySelector('#api-setup-form')?.reset();
+    if (state.dialog?.kind === 'display') modal.replaceChildren();
     state.dialog = null;
   }
 });

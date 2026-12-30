@@ -41,3 +41,13 @@ export function examplesForUpdate(history, delivery) {
 // Minutes after local midnight, shared by approval and the private browser.
 export const calendarMinutes = (remaining, screen) =>
   remaining > 1 ? 23 * 60 + 30 : remaining === 1 ? 30 : (screen === 'mobile' ? 16 : 9) * 60;
+
+// Keep the summer check on desktop. On mobile end the day after Dublin's
+// clocks go back. 00:30 on October 25 is still UTC+1, the 26th is UTC.
+export function calendarTime(days, day, screen) {
+  const remaining = days - day;
+  const minutes = calendarMinutes(remaining, screen);
+  return screen === 'mobile'
+    ? Date.UTC(2026, 9, 26 - remaining, remaining ? -1 : 0, minutes)
+    : Date.UTC(2026, 6, 12 + day, -1, minutes);
+}

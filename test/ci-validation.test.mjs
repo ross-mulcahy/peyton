@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { testGroups } from '../.github/ci/test-groups.mjs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { runFiles, testGroups } from '../.github/ci/test-groups.mjs';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/validate.yml', import.meta.url), 'utf8');
 const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -19,6 +21,15 @@ test('RL-08 · the macOS matrix runs every npm test file exactly once, including
     assert.ok(groups.get('native').includes('test/app-checks.test.mjs'));
   }
   assert.throws(() => testGroups(names.filter(name => name !== 'app-connector.test.mjs')), /Missing/);
+  const updated = testGroups(['000-new.test.mjs', ...names]);
+  for (const [group, files] of testGroups(names))
+    assert.deepEqual(
+      updated.get(group).filter(file => file !== 'test/000-new.test.mjs'),
+      files
+    );
+  assert.ok(testGroups(names).get('quality').includes('test/goal-delivery.test.mjs'));
+  assert.ok(testGroups(names).get('review').includes('test/verified-candidate.test.mjs'));
+  assert.ok(testGroups(names).get('delivery').includes('test/upgrade-writes.test.mjs'));
 });
 
 test('RL-08 · hosted validation retains every local validation stage and requires the complete matrix', () => {
@@ -31,4 +42,40 @@ test('RL-08 · hosted validation retains every local validation stage and requir
   assert.match(workflow, /RESULT: \$\{\{ needs\.checks\.result \}\}/);
   assert.match(workflow, /run: test "\$RESULT" = success/);
   assert.doesNotMatch(workflow, /continue-on-error:/);
+  assert.match(workflow, /PEYTON_REQUIRE_CHROME: '1'\s+run: node \.github\/ci\/test-groups\.mjs/);
+  assert.ok(
+    workflow.includes("group: validate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}")
+  );
+  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
+});
+
+test('RL-08 · a skipped browser check fails the actual group runner, even alongside expected platform skips', async t => {
+  const { dir } = await temporaryWorkspace(t, 'peyton-ci-');
+  mkdirSync(join(dir, 'test'));
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const run = (file, cases) => {
+    writeFileSync(join(dir, file), "import test from 'node:test';\n" + cases);
+    return runFiles([file], 1, { cwd: dir, env, encoding: 'utf8' });
+  };
+  const guest = 'test/proxmox.test.mjs';
+  const linux = "test.skip('Linux rejects a current writer but recovers a reused PID from a previous boot', () => {});";
+  const pg =
+    "test('a live PostgreSQL site exports a verified portable copy and an outage preserves it', t => t.skip('Add PostgreSQL binaries to PATH to run the disposable cluster.'));";
+  assert.equal(run(guest, linux).status, 0);
+  assert.equal(run('test/proxmox-site-backup.test.mjs', pg).status, 0);
+  for (const result of [
+    run(guest, linux + "test('browser', {skip: 'Chrome is unavailable.'}, () => {});"),
+    run(guest, linux + linux),
+    run('test/other.test.mjs', linux),
+    run(
+      'test/proxmox-site-backup.test.mjs',
+      pg.replace('Add PostgreSQL binaries to PATH to run the disposable cluster.', 'Chrome is unavailable.')
+    )
+  ]) {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Unexpected skipped test/);
+  }
+  assert.equal(run(guest, "test('failed', () => { throw Error('failed'); });").status, 1);
+  assert.equal(run(guest, "test('passed', () => console.log('# SKIP'));").status, 0);
 });

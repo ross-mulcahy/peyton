@@ -10,6 +10,7 @@ import { browserSetup } from '../lib/verification.mjs';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { inheritExamples, ticketExamples } from '../lib/server/example-contract.mjs';
 import { managerCard } from '../public/delivery-manager.js';
+import { displayComparison } from '../public/approve-examples.js';
 import { submitObjective } from '../public/objectives.js';
 import { projectHistory } from '../public/project-history.js';
 import { reviewedChain } from '../lib/server/delivery-evidence.mjs';
@@ -459,14 +460,29 @@ test('display review asks once, sends the proposal with the current version and 
   const data = { projects: [project], objectives: [goal], tickets: [], runs: [] };
   const state = { data, workspace: 'personal' };
   const html = String(managerCard(state, project, 0));
-  assert.equal(html.match(/Approve this display change/g)?.length, 1);
+  assert.equal(html.match(/Compare saved items/g)?.length, 1);
+  assert.doesNotMatch(html, /Approve this display change/);
   assert.match(html, /Keep the current version/);
   assert.match(html, /6 saved values.*2 in the update/);
   assert.doesNotMatch(
     JSON.stringify(projectHistory(data, 'personal', project.id)),
     /Customer approved the display change/
   );
-  const fields = { approveDisplay: goal.id, proposal: review.proposal, updatedAt: goal.updatedAt };
+  const removed = { words: ['<private reminder>'], checks: [true] };
+  const retained = { words: ['Pending reminder'], checks: [false] };
+  const preview = String(
+    displayComparison(goal, {
+      removed: [removed],
+      before: [removed, retained],
+      after: [retained],
+      receipt: 'local'
+    })
+  );
+  assert.match(preview, /Hidden in the update.*&lt;private reminder&gt;.*Ticked/);
+  assert.match(preview, /Proposed update.*Pending reminder.*Unticked/);
+  assert.doesNotMatch(preview, /<private reminder>/);
+  assert.equal(preview.match(/Approve this display change/g)?.length, 1);
+  const fields = { approveDisplay: goal.id, proposal: review.proposal, updatedAt: goal.updatedAt, receipt: 'local' };
   let sent;
   await submitObjective({ dataset: { objective: project.id } }, fields, state, async (path, body) => {
     sent = { path, body };

@@ -10,6 +10,12 @@ const origin = 'https://check.invalid';
 const url = origin + '/api/state';
 
 test('private conflict evidence requires a real rejected revision, a changed warning, fresh read and retained draft', async () => {
+  const unrelatedStatuses = {
+    changed: 'Changed.',
+    success: 'Saved with no conflicts.',
+    editor: 'Share this note with another editor.',
+    location: 'Saved in another folder.'
+  };
   for (const mode of [
     'handled',
     'fresh',
@@ -21,7 +27,8 @@ test('private conflict evidence requires a real rejected revision, a changed war
     'retry',
     'unrelated',
     'silent',
-    'no-action'
+    'no-action',
+    ...Object.keys(unrelatedStatuses)
   ]) {
     const proof = privateConflicts(origin);
     const request = (method, key = 'owner', revision = 0) => ({
@@ -31,7 +38,7 @@ test('private conflict evidence requires a real rejected revision, a changed war
       postDataJSON: () => ({ revision, data: { note: 'draft' } })
     });
     const response = (req, status) => ({ request: () => req, url: () => url, status: () => status });
-    const warning = 'The saved note changed';
+    const warning = unrelatedStatuses[mode] ?? 'The saved note changed';
     let visible = mode === 'static';
     const page = {
       locator: selector => ({
@@ -63,7 +70,10 @@ test('private conflict evidence requires a real rejected revision, a changed war
       }
     ];
     if (mode === 'unrelated') messages.push({ type: 'error', url, text: 'Another error', expected: false });
-    if (['lost', 'static', 'silent', 'other-read', 'read-before'].includes(mode))
+    if (
+      Object.hasOwn(unrelatedStatuses, mode) ||
+      ['lost', 'static', 'silent', 'other-read', 'read-before'].includes(mode)
+    )
       await assert.rejects(
         proof.after(page, async check => {
           if (!(await check())) throw Error('Missing evidence');

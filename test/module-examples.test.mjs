@@ -206,6 +206,39 @@ test('incomplete proposed examples cannot prove a rounding request', () => {
   assert.throws(() => checkedModuleExamples(examples.slice(-2)));
 });
 
+test('billing examples distinguish explicit directions from prohibitions and stop for an unresolved rule', () => {
+  const bills = (rule, readme = '') =>
+    completeModuleExamples(examples.slice(0, 2), 'Check electricity estimates. ' + rule, readme)
+      .slice(2)
+      .map(item => JSON.parse(item.expected).euros);
+  const nearest = [0.65, 0, 0.15, 0.1, 2.88];
+  const down = [0.64, 0, 0.14, 0.1, 2.87];
+  const up = [0.65, 0.01, 0.15, 0.1, 2.88];
+  assert.deepEqual(bills('Do not round the bill down; round to the nearest cent.', 'Round the bill down.'), nearest);
+  assert.deepEqual(bills('Round to the nearest cent, not down.'), nearest);
+  assert.deepEqual(bills('Don’t round the bill up, round it down.'), down);
+  assert.deepEqual(bills('', 'Never round the bill down. Round the bill up.'), up);
+  assert.deepEqual(bills('Round the bill to the nearest cent, with ties rounded down.'), [0.65, 0, 0.14, 0.1, 2.87]);
+  assert.deepEqual(bills('Round the bill half to even.'), [0.65, 0, 0.14, 0.1, 2.88]);
+  for (const rule of [
+    'Never round the bill up.',
+    "Don't round the bill down.",
+    'The final charge must not be rounded up.',
+    'You cannot round the bill up.',
+    'Avoid rounding down the cost.',
+    'Do not truncate the bill.',
+    'Never round the final bill.',
+    'Do not use half-up billing. Round to the nearest cent.',
+    'Never round a half cent up.',
+    'Do not round to the nearest cent.',
+    'Never round the bill up. Round the bill up.',
+    'Round the bill up, but round the bill down.'
+  ]) {
+    assert.throws(() => bills(rule, 'Round the bill up.'), { status: 409, message: /rounding/i });
+    assert.throws(() => bills('', rule), { status: 409, message: /rounding/i });
+  }
+});
+
 test('renamed electricity inputs retain independent time, cost and energy checks with the customer billing rule', async t => {
   const renamed = examples.slice(0, 2).map(item => {
     const [{ watts, hoursPerDay, days, centsPerKwh }] = JSON.parse(item.args);

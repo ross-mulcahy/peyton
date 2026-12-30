@@ -46,7 +46,7 @@ const page = `<!doctype html><meta name="viewport" content="width=device-width,i
 const script = (records, broken) => `
 const changes=JSON.parse(localStorage.events||'[]');
 add.onclick=()=>{changes.push(Date.now());localStorage.events=JSON.stringify(changes)};
-report.onclick=()=>{result.textContent='Yesterday '+changes.filter(ts=>${broken ? 'Date.now()-ts<=86400000' : 'ts>=new Date(Date.now()).setHours(0,0,0,0)-86400000'}).length};
+report.onclick=()=>{const now=new Date();result.textContent='Yesterday '+changes.filter(ts=>${broken ? 'Date.now()-ts<=86400000' : 'ts>=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1)'}).length};
 const headers={'Content-Type':'application/json','X-Workspace':localStorage.id??=crypto.randomUUID().replaceAll('-','').repeat(2)};
 let revision;
 async function read(){

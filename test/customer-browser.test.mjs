@@ -6,6 +6,8 @@ import { browserCheck, browserSetup } from '../lib/verification.mjs';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
 import { parseJourney } from '../lib/goal-browser.mjs';
 import { customerProfile, outcomeCheck } from '../lib/customer-outcome.mjs';
+import { approvalPanel } from '../public/approve-examples.js';
+import { calendarTime } from '../public/customer-examples.js';
 
 const chrome = process.env.PEYTON_REQUIRE_CHROME === '1' || (await browserSetup()).available;
 const options = { timeout: 180000, skip: !chrome && 'Chrome is unavailable.' };
@@ -32,11 +34,12 @@ async function exercise(t, example, source, pass, missedStep = example.steps.len
     requireOutcome: true
   });
   assert.equal(replay.viewports.length, 2, replay.error);
-  assert.equal(outcomeCheck(example, replay).passed, pass, replay.error);
+  const expected = name => (typeof pass === 'boolean' ? pass : pass[name]);
+  assert.equal(outcomeCheck(example, replay).passed, expected('desktop') && expected('mobile'), replay.error);
   for (const v of replay.viewports) {
-    assert.equal(v.passed, pass, replay.error);
+    assert.equal(v.passed, expected(v.name), replay.error);
     assert.equal(v.pageErrors, 0, replay.error);
-    if (!pass) {
+    if (!expected(v.name)) {
       assert.equal(replay.checks.find(c => c.viewport === v.name && !c.passed)?.missedStep, missedStep, replay.error);
       assert.match(v.error, /assertion did not become true|protected save conflict/);
     }
@@ -98,26 +101,40 @@ test('only independent examples can control the calendar or change editor sessio
   }
 });
 
+test('calendar checks use local midnight in summer and across the 25-hour day in Dublin', () => {
+  const dublin = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Dublin',
+    dateStyle: 'short',
+    timeStyle: 'short'
+  });
+  const times = screen => [0, 1, 2].map(day => dublin.format(calendarTime(2, day, screen)));
+  assert.deepEqual(times('desktop'), ['12/07/2026, 23:30', '13/07/2026, 00:30', '14/07/2026, 09:00']);
+  assert.deepEqual(times('mobile'), ['24/10/2026, 23:30', '25/10/2026, 00:30', '26/10/2026, 16:00']);
+  const panel = approvalPanel({ status: 'awaiting_examples', product: { outcome: calendar } });
+  assert.match(String(panel), /July.*October clock change.*23:30.*00:30.*09:00.*16:00/);
+});
+
 test(
-  'Control Deck distinguishes yesterday from all history and a rolling day on the delivery path',
+  'Control Deck distinguishes yesterday from all history, UTC, rolling periods and midnight minus 24 hours',
   options,
   async t => {
     const start = Date.now();
-    for (const rule of [
-      'ts>=new Date(Date.now()).setHours(0,0,0,0)-86400000',
-      'ts>=new Date(Date.now()).setUTCHours(0,0,0,0)-86400000',
-      'Date.now()-ts<=86400000',
-      'Date.now()-ts<=36*36e5',
-      'Date.now()-ts<=48*36e5',
-      'true'
+    for (const [rule, expected] of [
+      ['ts>=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1)', true],
+      ['ts>=now.setHours(0,0,0,0)-86400000', { desktop: true, mobile: false }],
+      ['ts>=now.setUTCHours(0,0,0,0)-86400000', false],
+      ['Date.now()-ts<=86400000', false],
+      ['Date.now()-ts<=36*36e5', false],
+      ['Date.now()-ts<=48*36e5', false],
+      ['true', false]
     ]) {
       const app = `<button id="add" data-testid="record">Add</button><button id="report" data-testid="report">Report</button><output id="out" data-testid="result"></output>
       <script>
       const historyRows = JSON.parse(localStorage.rows || '[]');
       add.onclick=()=>{historyRows.push(Date.now());localStorage.rows=JSON.stringify(historyRows)};
-      report.onclick=()=>{out.textContent='Since yesterday '+historyRows.filter(ts=>${rule}).length+' changes'};
+      report.onclick=()=>{const now=new Date();out.textContent='Since yesterday '+historyRows.filter(ts=>${rule}).length+' changes'};
       </script>`;
-      await exercise(t, calendar, app, rule.includes('setHours'));
+      await exercise(t, calendar, app, expected);
     }
     assert.ok(Math.abs(Date.now() - start) < 86400000);
   }
@@ -199,12 +216,15 @@ test('plain-language warnings preserve each edited field through a delayed refre
       result('Saved Order fan')
     ]
   };
-  for (const [warning, fault] of [
-    ['This note was updated in your other window. Your draft is still here.', ''],
-    ['Not saved. This reminder was edited in another window.', ''],
-    ['Conflict', 'priority.value="Low"'],
-    ['Conflict', 'setTimeout(()=>draft.value="",1000)'],
-    ['Saved successfully', '']
+  for (const [warning, good, fault = ''] of [
+    ['This note was updated in your other window. Your draft is still here.', true],
+    ['Not saved. This reminder was edited in another window.', true],
+    ['This note has moved on since you opened it.', true],
+    ['Conflict', false, 'priority.value="Low"'],
+    ['Conflict', false, 'setTimeout(()=>draft.value="",1000)'],
+    ['Conflict', false, 'setTimeout(()=>draft.value="",3000)'],
+    ['Saved successfully', false],
+    ['Saved. Nothing changed.', false]
   ]) {
     const source = `<input data-testid="note" id="draft" disabled>
       <select id="priority" data-testid="priority"><option>Low</option><option>High</option></select>
@@ -223,7 +243,6 @@ test('plain-language warnings preserve each edited field through a delayed refre
         if(r.status===409){warning.textContent=${JSON.stringify(warning)};await load();${fault}}
       };
       load();</script>`;
-    const good = !fault && warning !== 'Saved successfully';
     const report = await exercise(t, task, source, good, 8);
     if (!good) assert.match(outcomeCheck(task, report).error, fault ? /draft field/ : /visible warning/);
   }
