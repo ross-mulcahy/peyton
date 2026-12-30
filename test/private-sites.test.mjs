@@ -576,3 +576,47 @@ test('weekly ownership permits one fresh repair after the original window only w
   f.app.objectives.incident(site, latest, 'javascript');
   assert.equal(f.store.all('local_settings').filter(s => s.repairOf).length, 1);
 });
+
+test('feedback joins an in-flight health check and never continues on a different or stopped release', async t => {
+  const f = await fixture(t);
+  const target = f.track(await f.publish('available'));
+  await f.command();
+  await f.hosts.close();
+  const started = Promise.withResolvers(),
+    resume = Promise.withResolvers();
+  let inspections = 0;
+  const hosts = f.start({
+    inspect: async () => {
+      inspections++;
+      started.resolve();
+      await resume.promise;
+      return null;
+    }
+  });
+  const current = f.get();
+  const expired = { ...current, nextCheckAt: new Date(0).toISOString() };
+  f.store.put('local_settings', expired);
+  const checking = hosts.monitor();
+  await started.promise;
+  try {
+    let settled = false;
+    const pending = hosts.refreshFeedback(expired).then(() => {
+      settled = true;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    resume.resolve();
+    await Promise.all([pending, checking]);
+    assert.ok(Date.parse(f.get().nextCheckAt) > Date.now());
+    assert.equal(f.get().active, target.release);
+    assert.equal(inspections, 1);
+    for (const patch of [{ active: 'older' }, { objectiveId: 'previous' }, { workspace: 'work' }, { path: 'other' }])
+      await assert.rejects(hosts.refreshFeedback({ ...expired, ...patch }), { status: 409 });
+    await hosts.control(f.project.id, { action: 'stop', updatedAt: f.get().updatedAt, workspace: f.project.workspace });
+    await assert.rejects(hosts.refreshFeedback(expired), { status: 409 });
+    assert.equal(inspections, 1);
+  } finally {
+    resume.resolve();
+    await checking;
+  }
+});
