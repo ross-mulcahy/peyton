@@ -441,3 +441,43 @@ test(
     });
   }
 );
+
+test('display review asks once, sends the proposal with the current version and keeps a dated decision', async () => {
+  const project = { id: 'display', workspace: 'personal', privateApp: true, name: 'Reminders' };
+  const review = { kind: 'filter', before: 6, after: 2, proposal: 'bound', askedAt: '2026-03-01T10:00:00Z' };
+  const goal = {
+    projectId: project.id,
+    id: 'goal',
+    workspace: 'personal',
+    provider: 'codex',
+    status: 'awaiting_display',
+    updatedAt: 'v2',
+    createdAt: '2026-03-01T09:00:00Z',
+    brief: 'Hide completed items.',
+    displayReview: review
+  };
+  const data = { projects: [project], objectives: [goal], tickets: [], runs: [] };
+  const state = { data, workspace: 'personal' };
+  const html = String(managerCard(state, project, 0));
+  assert.equal(html.match(/Approve this display change/g)?.length, 1);
+  assert.match(html, /Keep the current version/);
+  assert.match(html, /6 saved values.*2 in the update/);
+  assert.doesNotMatch(
+    JSON.stringify(projectHistory(data, 'personal', project.id)),
+    /Customer approved the display change/
+  );
+  const fields = { approveDisplay: goal.id, proposal: review.proposal, updatedAt: goal.updatedAt };
+  let sent;
+  await submitObjective({ dataset: { objective: project.id } }, fields, state, async (path, body) => {
+    sent = { path, body };
+  });
+  assert.deepEqual(sent, {
+    path: '/api/projects/display/objectives',
+    body: { ...fields, workspace: 'personal', approve: true }
+  });
+  goal.status = 'building';
+  goal.displayReview = null;
+  goal.displayDecisions = [{ ...review, approvedAt: '2026-03-01T11:00:00Z' }];
+  assert.match(JSON.stringify(projectHistory(data, 'personal', project.id)), /Customer approved the display change/);
+  assert.doesNotMatch(String(managerCard(state, project, 0)), /Approve this display change/);
+});

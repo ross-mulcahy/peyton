@@ -103,14 +103,21 @@ test(
   options,
   async t => {
     const start = Date.now();
-    for (const rule of ['ts>=new Date(Date.now()).setUTCHours(0,0,0,0)-86400000', 'Date.now()-ts<=86400000', 'true']) {
+    for (const rule of [
+      'ts>=new Date(Date.now()).setHours(0,0,0,0)-86400000',
+      'ts>=new Date(Date.now()).setUTCHours(0,0,0,0)-86400000',
+      'Date.now()-ts<=86400000',
+      'Date.now()-ts<=36*36e5',
+      'Date.now()-ts<=48*36e5',
+      'true'
+    ]) {
       const app = `<button id="add" data-testid="record">Add</button><button id="report" data-testid="report">Report</button><output id="out" data-testid="result"></output>
       <script>
       const historyRows = JSON.parse(localStorage.rows || '[]');
       add.onclick=()=>{historyRows.push(Date.now());localStorage.rows=JSON.stringify(historyRows)};
       report.onclick=()=>{out.textContent='Since yesterday '+historyRows.filter(ts=>${rule}).length+' changes'};
       </script>`;
-      await exercise(t, calendar, app, rule.startsWith('ts>='));
+      await exercise(t, calendar, app, rule.includes('setHours'));
     }
     assert.ok(Math.abs(Date.now() - start) < 86400000);
   }
@@ -176,3 +183,48 @@ test(
     }
   }
 );
+
+test('plain-language warnings preserve each edited field through a delayed refresh', options, async t => {
+  const task = {
+    task: 'Keep the draft and priority in the second window.',
+    steps: [
+      fill('note', 'Order fan'),
+      step('secondSession'),
+      fill('note', 'Repair pump'),
+      step('select', 'priority', 'High'),
+      step('firstSession'),
+      click('save'),
+      step('secondSession'),
+      click('save'),
+      result('Saved Order fan')
+    ]
+  };
+  for (const [warning, fault] of [
+    ['This note was updated in your other window. Your draft is still here.', ''],
+    ['Not saved. This reminder was edited in another window.', ''],
+    ['Conflict', 'priority.value="Low"'],
+    ['Conflict', 'setTimeout(()=>draft.value="",1000)'],
+    ['Saved successfully', '']
+  ]) {
+    const source = `<input data-testid="note" id="draft" disabled>
+      <select id="priority" data-testid="priority"><option>Low</option><option>High</option></select>
+      <button id="save" data-testid="save">Save</button><output data-testid="result" id="out"></output><p role="alert" id="warning"></p>
+      <script>
+      const headers={'Content-Type':'application/json','X-Workspace':localStorage.id??=crypto.randomUUID().replaceAll('-','').repeat(2)};
+      let revision;
+      async function load(){
+        const row=await(await fetch('/api/state',{headers})).json();
+        revision=row.revision;
+        if(row.data) out.textContent='Saved '+row.data.note;
+        draft.disabled=false;
+      }
+      save.onclick=async()=>{
+        const r=await fetch('/api/state',{method:'PUT',headers,body:JSON.stringify({revision,data:{note:draft.value,priority:priority.value}})});
+        if(r.status===409){warning.textContent=${JSON.stringify(warning)};await load();${fault}}
+      };
+      load();</script>`;
+    const good = !fault && warning !== 'Saved successfully';
+    const report = await exercise(t, task, source, good, 8);
+    if (!good) assert.match(outcomeCheck(task, report).error, fault ? /draft field/ : /visible warning/);
+  }
+});

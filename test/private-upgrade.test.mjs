@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { preservesUpgrade } from '../lib/server/upgrade-data.mjs';
 import { verifyPrivateUpgrade } from '../lib/server/private-upgrade.mjs';
 import { initializeSite, openSite } from '../lib/hosted-app.mjs';
 import { browserSetup } from '../lib/verification.mjs';
@@ -53,9 +54,9 @@ async function fixture(t, original = reader) {
     );
     assert.equal(response.status, 200);
   };
-  const publish = (script, inspect = undefined, check = async () => {}) =>
+  const publish = (script, inspect = undefined, check = async () => {}, options = undefined) =>
     site.publish(assets(script), site.pointer(), latest, check, input =>
-      verifyPrivateUpgrade(input, new AbortController().signal, inspect)
+      verifyPrivateUpgrade(input, new AbortController().signal, inspect, options)
     );
   return { site, active, write, publish };
 }
@@ -315,3 +316,93 @@ test('the private upgrade copy retains all 5,000 entries and uses the original c
   assert.deepEqual(counts, { schema: 1, used: 5000, capacity: 10000 });
   assert.equal(last.data.index, 4999);
 });
+
+test('conversion and save proofs preserve each field, its record, duplicate counts and list order', () => {
+  const first = { title: 'Call Sam', done: true, due: 'Monday', notes: 'private' };
+  const second = { title: 'Call Samantha', done: false, due: 'Friday', notes: 'hidden' };
+  const data = { tasks: [first, second, second], theme: 'dark' };
+  const more = { title: 'Tea' };
+  assert.ok(preservesUpgrade(data, { items: data.tasks, theme: data.theme }, 'convert'));
+  assert.ok(preservesUpgrade(data, { ...data, tasks: [more, ...data.tasks] }, 'save'));
+  assert.ok(
+    preservesUpgrade(data, { ...data, tasks: [{ ...first, title: 'Tea' }, second, second] }, 'save', {
+      before: first.title,
+      after: more.title
+    })
+  );
+  for (const tasks of [
+    [more],
+    [first, second, more],
+    [second, first, second],
+    [{ ...first, done: false }, { ...second, done: true }, second],
+    [{ ...first, due: second.due }, { ...second, due: first.due }, second],
+    [{ ...first, notes: undefined }, second, second]
+  ]) {
+    assert.equal(preservesUpgrade(data, { ...data, tasks }, 'save'), false);
+    assert.equal(preservesUpgrade(data, { theme: data.theme, items: tasks }, 'convert'), false);
+  }
+  assert.equal(preservesUpgrade({ ...data, opens: 2 }, { ...data, opens: 3 }, 'reopen'), true);
+  assert.equal(preservesUpgrade({ ...data, opens: 2 }, { ...data, opens: 3 }, 'save'), false);
+});
+
+test(
+  'open, add and reopen on the private copy, retaining saved controls and hidden fields',
+  { timeout: 110000 },
+  async t => {
+    if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
+      return t.skip('Chrome is unavailable.');
+    const source = (render = 'data.items', write = 'data.items.push({title:note.value})') => `
+    document.body.innerHTML='<ul id="rows"></ul><input id="note" data-testid="note"><button id="add" data-testid="add">Add</button>';
+    const {revision,data}=await(await fetch('/api/state')).json();
+    for(const entry of ${render}){
+      const row=document.createElement('li'),done=document.createElement('input'),priority=document.createElement('select');
+      done.type='checkbox';done.checked=entry.done;
+      priority.innerHTML='<option>Low</option><option>High</option>';priority.value=entry.priority||'Low';
+      row.append(entry.title,done,priority);rows.append(row);
+    }
+    add.onclick=async()=>{${write};await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})})};
+  `;
+    const { site, active, write, publish } = await fixture(t, source());
+    const data = {
+      items: [
+        { title: 'Call Sam', done: true, priority: 'High', notes: 'kept private' },
+        { title: 'Call Samantha', done: false, priority: 'Low', notes: 'also private' }
+      ]
+    };
+    await write('state', 0, data);
+    const scope = ['local', 'project', 'goal', 'tree'];
+    const check = (code, brief = 'Make the text larger.', approved = undefined) =>
+      publish(code, undefined, undefined, { scope, brief, approved });
+    for (const script of [
+      source().replace('entry.done', 'entry.completed'),
+      source().replace('entry.priority', 'entry.level'),
+      source('data.items.slice(1)'),
+      source('data.items.toReversed()'),
+      source(undefined, 'data.items=[{title:note.value}]'),
+      source(undefined, 'delete data.items[0].notes;data.items.push({title:note.value})')
+    ]) {
+      await assert.rejects(check(script), e => e.status === 409 && !e.displayReview && !e.message.includes('Call Sam'));
+      assert.equal(site.current().hash, active);
+      assert.deepEqual(await site.admin('state'), { revision: 1, data });
+    }
+    const filtered = source('data.items.filter(item=>!item.done)');
+    const ask = (approved = undefined) => check(filtered, 'Hide completed items.', approved);
+    let proposal;
+    await assert.rejects(ask(), error => {
+      assert.equal(error.displayReview.kind, 'filter');
+      assert.doesNotMatch(JSON.stringify(error.displayReview), /Sam|private|High/);
+      proposal = error.displayReview.proposal;
+      return true;
+    });
+    assert.equal(site.current().hash, active);
+    await write('state', 1, data);
+    await assert.rejects(ask(proposal), error => {
+      assert.notEqual(error.displayReview.proposal, proposal);
+      proposal = error.displayReview.proposal;
+      return true;
+    });
+    const updated = await ask(proposal);
+    assert.equal(site.current().hash, updated);
+    assert.deepEqual(await site.admin('state'), { revision: 2, data });
+  }
+);
