@@ -1,3 +1,4 @@
+import { saveWarning } from './save-warning.js';
 import { approvalPanel } from './approve-examples.js';
 import { roadmap, weeklyReviewAt, reviewSummary } from './roadmap.js';
 export { roadmap };
@@ -127,7 +128,8 @@ export function managerStatus(data, project, decisions = 0) {
     else if (row.ticketIds?.length && checked === row.ticketIds.length)
       status = 'Peyton is checking the finished version before delivery.';
     else status = 'Peyton is building and checking your changes.';
-  } else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
+  } else if (ready && site?.saveHealth?.rejected) status = 'The app opens, but a save was rejected.';
+  else if (!ready) status = 'A previous check passed. The current result has not been confirmed.';
   else status = row.acceptedAt ? 'You accepted this result.' : 'Ready for you to try.';
   return {
     row,
@@ -163,6 +165,7 @@ export function managerCard(state, project, decisions) {
         !grant.uncertain &&
         grant.maxUsd > grant.spentUsd &&
         Date.parse(grant.expiresAt) > Date.now()));
+  const warning = saveWarning(site);
   const field = (name, value) => html`<input type="hidden" name="${name}" id="${name}-${row.id}" value="${value}">`;
   const watch = site?.outcomeWatch;
   const latest =
@@ -182,7 +185,8 @@ export function managerCard(state, project, decisions) {
  <p class="prewrap">${row.repairOf ? 'Restore the last working experience' : row.ownership?.parent ? row.brief.split('\n')[0] : row.brief}</p>
  ${open(row) && row.ticketIds?.length > 0 && html`<label>${checked} of ${row.ticketIds.length} steps verified<progress value="${checked}" max="${row.ticketIds.length}"></progress></label>`}
  <p><strong>${status}</strong>${waiting > 1 && html` ${waiting - 1} more goals waiting.`}</p>
- ${ready && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
+ ${warning}
+ ${ready && !warning && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
  ${previousLive && html`<p>You can keep using the current app while Peyton works on the update.</p>`}
  ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
  ${approvalPanel(row)}

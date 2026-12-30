@@ -1,0 +1,240 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { verifyPrivateUpgrade } from '../lib/server/private-upgrade.mjs';
+import { initializeSite, openSite } from '../lib/hosted-app.mjs';
+import { browserSetup } from '../lib/verification.mjs';
+import { temporaryWorkspace } from './temporary-workspace.mjs';
+
+const label = 'synthetic stored text';
+const origin = 'https://private-test.invalid';
+const reader = "const result=await (await fetch('/api/state')).json();document.body.textContent=result.data.label;";
+const assets = script =>
+  new Map([
+    [
+      '/index.html',
+      {
+        body: Buffer.from('<!doctype html><body>Opening…<script src="/app.js" type="module"></script></body>'),
+        contentType: 'text/html'
+      }
+    ],
+    ['/app.js', { body: Buffer.from(script), contentType: 'text/javascript' }]
+  ]);
+const request = (path, method = 'GET') => new Request('https://upgrade.invalid/api/' + path, { method });
+async function fixture(t) {
+  const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-private-upgrade-');
+  const folder = join(dir, 'site');
+  initializeSite(folder, origin);
+  const site = openSite(folder);
+  cleanup.defer(() => site.close());
+  const latest = { id: 'new', journey: 'abc', tree: 'next' };
+  const active = await site.publish(
+    assets(reader),
+    site.pointer(),
+    { ...latest, id: 'original', tree: 'initial' },
+    async () => {}
+  );
+  assert.equal(typeof active, 'string');
+  site.recordHealth(site.pointer(), site.protection(), { active, proved: active, status: 'healthy', confirmations: 2 });
+  const { code } = await site.admin('session', {});
+  const headers = { origin, 'content-type': 'application/json' };
+  const login = await site
+    .current()
+    .handle(new Request(origin + '/api/unlock', { method: 'POST', headers, body: JSON.stringify({ code }) }));
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const write = async (path = 'state', revision = 0, data = { label }) => {
+    const response = await site.current().handle(
+      new Request(origin + '/api/' + path, {
+        method: 'PUT',
+        headers: { ...headers, cookie },
+        body: JSON.stringify({ revision, data })
+      })
+    );
+    assert.equal(response.status, 200);
+  };
+  const publish = (script, inspect = undefined, check = async () => {}) =>
+    site.publish(assets(script), site.pointer(), latest, check, input =>
+      verifyPrivateUpgrade(input, new AbortController().signal, inspect)
+    );
+  return { site, active, write, publish };
+}
+
+test(
+  'the previous private app still serves its data after an incompatible upgrade and a readable update can replace it',
+  { timeout: 90000 },
+  async t => {
+    if (process.env.PEYTON_REQUIRE_CHROME !== '1' && !(await browserSetup()).available)
+      return t.skip('Chrome is unavailable.');
+    const { site, active, publish, write } = await fixture(t);
+    await write();
+    const before = site.pointer();
+    await assert.rejects(
+      publish("const result=await (await fetch('/api/state')).json();if(result.data) throw Error(result.data.label);"),
+      error => {
+        assert.doesNotMatch(error.stack, /synthetic stored text/);
+        assert.equal(error.status, 409);
+        assert.match(error.message, /saved data/i);
+        return true;
+      }
+    );
+    assert.deepEqual(site.pointer(), before);
+    assert.equal(site.current().hash, active);
+    assert.equal(site.protection().proved, active);
+    assert.deepEqual(await site.admin('state'), { revision: 1, data: { label } });
+    const good = await publish(reader + "document.body.prepend('Saved: ');");
+    assert.notEqual(good, active);
+    assert.equal(site.current().hash, good);
+    assert.equal(site.pointer().previous, active);
+    assert.doesNotMatch(JSON.stringify([site.pointer(), site.protection()]), /synthetic stored text/);
+    assert.deepEqual(await site.admin('state'), { revision: 1, data: { label } });
+  }
+);
+
+test('the disposable view exposes only saved state and records and closes after inspection', async t => {
+  const { site, publish, write } = await fixture(t);
+  await write();
+  await write('state', 1, { label: 'second' });
+  await write('records/notes/one');
+  let sample;
+  await publish(reader + '// snapshot', async (release, snapshot) => {
+    const read = async path => (await snapshot.handle(request(path))).json();
+    sample = {
+      state: snapshot.state,
+      collections: snapshot.collections,
+      current: await read('state'),
+      entries: await read('records/notes'),
+      record: await read('records/notes/one'),
+      denied: await Promise.all(
+        [
+          request('session'),
+          request('probe'),
+          request('members'),
+          request('state?revision=1'),
+          request('state', 'PUT'),
+          request('records/notes/one', 'DELETE')
+        ].map(async r => (await snapshot.handle(r)).ok)
+      ),
+      handle: snapshot.handle
+    };
+    return true;
+  });
+  assert.ok(sample);
+  assert.equal(sample.state, true);
+  assert.deepEqual(sample.collections, ['notes']);
+  assert.deepEqual(sample.current, { revision: 2, data: { label: 'second' } });
+  assert.equal(sample.record.data.label, label);
+  assert.deepEqual(sample.entries.items, [sample.record]);
+  assert.ok(sample.denied.every(value => !value));
+  assert.equal((await sample.handle(request('state'))).ok, false);
+  assert.equal((await site.admin('state')).revision, 2);
+});
+
+test('a concurrent save invalidates the upgrade proof under the final release lock', async t => {
+  const { site, active, publish, write } = await fixture(t);
+  await write('records/notes/one');
+  let inspected = false;
+  await assert.rejects(
+    publish(
+      reader + '// race',
+      async () => {
+        inspected = true;
+        return true;
+      },
+      async () => {
+        if (inspected) await write('records/notes/one', 1, { label: 'more recent' });
+      }
+    ),
+    { retryDeployment: true }
+  );
+  assert.equal(site.current().hash, active);
+  assert.equal((await site.admin('records/notes/one')).data.label, 'more recent');
+});
+
+test('the first save during an empty upgrade check is never skipped', async t => {
+  const { site, active, publish, write } = await fixture(t);
+  let checks = 0;
+  await assert.rejects(
+    publish(
+      reader + '// first save',
+      async () => true,
+      async () => {
+        if (++checks === 2) await write();
+      }
+    ),
+    { retryDeployment: true }
+  );
+  assert.equal(site.current().hash, active);
+  assert.equal((await site.admin('state')).revision, 1);
+});
+
+test('a failed private probe is retryable without exposing its exception or replacing the previous app', async t => {
+  const { site, active, publish, write } = await fixture(t);
+  await write();
+  await assert.rejects(
+    publish(reader + '// transient', async () => {
+      throw Error(label);
+    }),
+    error => {
+      assert.equal(error.retryDeployment, true);
+      assert.doesNotMatch(error.stack + JSON.stringify(error), /synthetic stored text/);
+      return true;
+    }
+  );
+  assert.equal(site.current().hash, active);
+});
+
+test('a staged repair that passed synthetic health checks still needs to read the saved data', async t => {
+  const { site, active, publish, write } = await fixture(t);
+  await write();
+  const prior = site.protection();
+  site.recordHealth(site.pointer(), prior, { ...prior, failed: 'retired' });
+  const replacement = reader + '// staged';
+  assert.deepEqual(await publish(replacement), { staged: true });
+  const health = site.protection();
+  site.recordHealth(site.pointer(), health, {
+    ...health,
+    candidate: { ...health.candidate, state: 'passed', checkedAt: new Date().toISOString() }
+  });
+  const before = site.pointer();
+  let called = false;
+  await assert.rejects(
+    publish(replacement, async (release, copy) => {
+      called = copy.state && release.hash === health.candidate.release;
+      return false;
+    }),
+    /saved data/
+  );
+  assert.equal(called, true);
+  assert.deepEqual(site.pointer(), before);
+  assert.equal(site.current().hash, active);
+  assert.equal((await site.admin('state')).revision, 1);
+});
+
+test('the private upgrade copy retains all 5,000 entries and uses the original capacity', async t => {
+  const { site, publish } = await fixture(t);
+  // Seed the existing database directly. This checks that the trial does
+  // not truncate at the smaller in-memory preview API's slot limit.
+  const source = new DatabaseSync(join(site.dir, 'site.sqlite'));
+  const hex = value => Buffer.from(value).toString('hex');
+  try {
+    source.exec('BEGIN');
+    const insert = source.prepare(
+      "INSERT INTO wp_peyton_records(workspace,slot,bucket,item_id,revision,archived,payload,write_tag) SELECT owner,?,?,?,1,0,?,'' FROM site WHERE id=1"
+    );
+    for (let i = 0; i < 5000; i++) {
+      insert.run(i, hex('notes'), hex('item-' + i), Buffer.from(JSON.stringify({ index: i })).toString('base64'));
+    }
+    source.exec('COMMIT');
+  } finally {
+    source.close();
+  }
+  let counts, last;
+  await publish(reader + '// capacity', async (_release, copy) => {
+    counts = await (await copy.handle(request('records'))).json();
+    last = await (await copy.handle(request('records/notes/item-4999'))).json();
+    return true;
+  });
+  assert.deepEqual(counts, { schema: 1, used: 5000, capacity: 10000 });
+  assert.equal(last.data.index, 4999);
+});
