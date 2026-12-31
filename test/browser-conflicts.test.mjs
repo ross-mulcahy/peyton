@@ -13,11 +13,49 @@ test('private conflict evidence requires a real rejected revision, a changed war
   const unrelatedStatuses = {
     changed: 'Changed.',
     success: 'Saved with no conflicts.',
+    negated: 'Saved. There are no outdated entries.',
+    nothing: 'Saved. Nothing is out of date.',
+    failure: 'Nothing was saved in another tab.',
+    failureOnly: 'Not saved in another tab.',
+    missing: 'Nothing was saved because another editor is offline.',
+    label: 'Another tab: nothing was saved there.',
+    instruction: 'Another tab: save this note there.',
+    aside: "Someone else – your partner, perhaps – didn't change this note.",
+    noEditor: 'No other user — even your partner — changed this note.',
+    untouched: 'Another tab: this note has never been updated.',
+    notSaved: 'Another tab: nothing has been saved yet.',
+    separate: 'Saved — another editor is offline.',
+    openTab: 'Saved successfully: another tab is open.',
+    denied: 'Nothing was saved: no other user has updated the note.',
+    unchanged: "Nothing was saved because someone else didn't edit this note.",
+    nobody: 'Saved. No other person has changed this note.',
+    elsewhere: 'No other browser tab edited this entry.',
+    neverSaved: 'Someone else did not save this entry.',
+    current: "Your copy isn't stale.",
+    calendar: 'Saved. Your list was updated since yesterday.',
+    news: 'The saved list changed since last week.',
+    absent: 'No one else got there first.',
     editor: 'Share this note with another editor.',
     location: 'Saved in another folder.'
   };
+  const warnings = {
+    handled: 'The saved note changed',
+    savedFirst: 'Someone got there first, so we kept your draft.',
+    failedSave: "It didn't save because someone else edited the note.",
+    failedChange: 'Nothing was saved because someone else changed this note.',
+    failedTab: 'Nothing was saved: the note was updated in another tab.',
+    failedCopy: 'This copy is out of date, so nothing was saved.',
+    failedNewer: 'Nothing was saved — a newer version is available.',
+    failedConflict: 'Not saved due to a conflict.',
+    tabFirst: 'Another tab: this note was saved there first.',
+    parenthesis: 'Someone else – your partner, perhaps – changed this note.',
+    otherDevice: 'A different device — your phone — updated this reminder.',
+    intervening: 'The note was updated since you last opened it.',
+    stale: 'This copy is out of date. Review the newer version.',
+    blocked: 'Not saved because a newer version is available.'
+  };
   for (const mode of [
-    'handled',
+    ...Object.keys(warnings),
     'fresh',
     'other-owner',
     'read-before',
@@ -38,7 +76,7 @@ test('private conflict evidence requires a real rejected revision, a changed war
       postDataJSON: () => ({ revision, data: { note: 'draft' } })
     });
     const response = (req, status) => ({ request: () => req, url: () => url, status: () => status });
-    const warning = unrelatedStatuses[mode] ?? 'The saved note changed';
+    const warning = unrelatedStatuses[mode] ?? warnings[mode] ?? warnings.handled;
     let visible = mode === 'static';
     const page = {
       locator: selector => ({
@@ -87,10 +125,10 @@ test('private conflict evidence requires a real rejected revision, a changed war
       continue;
     }
     proof.finish(messages);
-    assert.equal(diagnostic.expected, ['handled', 'unrelated'].includes(mode), mode);
+    assert.equal(diagnostic.expected, Object.hasOwn(warnings, mode) || mode === 'unrelated', mode);
     assert.equal(
       messages.every(m => m.expected),
-      mode === 'handled',
+      Object.hasOwn(warnings, mode),
       mode
     );
   }

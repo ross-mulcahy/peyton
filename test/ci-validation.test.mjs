@@ -49,15 +49,19 @@ test('RL-08 · hosted validation retains every local validation stage and requir
   assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
 });
 
-test('RL-08 · a skipped browser check fails the actual group runner, even alongside expected platform skips', async t => {
+async function groupRunner(t) {
   const { dir } = await temporaryWorkspace(t, 'peyton-ci-');
   mkdirSync(join(dir, 'test'));
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const run = (file, cases) => {
+  return (file, cases) => {
     writeFileSync(join(dir, file), "import test from 'node:test';\n" + cases);
     return runFiles([file], 1, { cwd: dir, env, encoding: 'utf8' });
   };
+}
+
+test('RL-08 · a skipped browser check fails the actual group runner, even alongside expected platform skips', async t => {
+  const run = await groupRunner(t);
   const guest = 'test/proxmox.test.mjs';
   const linux = "test.skip('Linux rejects a current writer but recovers a reused PID from a previous boot', () => {});";
   const pg =
@@ -78,4 +82,111 @@ test('RL-08 · a skipped browser check fails the actual group runner, even along
   }
   assert.equal(run(guest, "test('failed', () => { throw Error('failed'); });").status, 1);
   assert.equal(run(guest, "test('passed', () => console.log('# SKIP'));").status, 0);
+});
+
+test('RL-08 · reject passing and failing TODOs and silent guards at the reported test location', async t => {
+  const run = await groupRunner(t);
+  const file = 'test/guards.test.mjs';
+  for (const body of [
+    "test('later', {todo: true}, () => {throw Error('broken')});",
+    "test.todo('passes', () => {});",
+    "test('later', t => t.todo('future'));"
+  ]) {
+    const result = run(file, body);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Unexpected TODO test/);
+  }
+  const guarded = run(
+    file,
+    `
+    const available = false;
+    import {describe} from 'node:test';
+    test('first', () => {}); test('missing', () => { if (!available) return; throw Error('never'); });
+    test('parent', async t => {
+      await t.test('nested', async function () {
+        if (!available) { return; }
+        throw Error('never');
+      });
+    });
+    test('empty', () => { return; });
+    test('setup', () => { const ready = false; if (!ready) return; throw Error('never'); });
+    test('log', () => { if (!available) { console.log('unavailable'); return; } throw Error('never'); });
+    async function runCase() { if (!available) return; }
+    test('named', runCase);
+    const later = async () => { const ready = false; if (!ready) { console.warn('skip'); return; } };
+    test('assigned', { timeout: 1000 }, later);
+    test('sequential', () => { if (available) console.log('ready'); if (!available) return; });
+    test('awaited', async () => { await Promise.resolve(); if (!available) return; });
+    async function prepareBrowser() {}
+    test('fixture', async () => { await prepareBrowser(); if (!available) return; });
+    test('diagnostic', ctx => { ctx.diagnostic('missing'); return; });
+    test('caught', async () => { try { await import('./missing.mjs'); } catch { return; } });
+    test('branch', () => { switch (available) { case true: break; default: return; } });
+    async function init() {}
+    test('initialize', async () => { await init(); if (!available) return; });
+    test('arbitrary', async () => {
+      const arrange = async () => { await Promise.resolve(); };
+      await arrange();
+      if (!available) return;
+    });
+    describe('group', () => {
+      test('inherited', runCase);
+      describe('inner', () => test('closure', later));
+    });
+  `
+  );
+  assert.equal(guarded.status, 1);
+  assert.match(guarded.stderr, /Silent early return .*missing/);
+  assert.match(guarded.stderr, /Silent early return .*nested/);
+  assert.match(guarded.stderr, /Silent early return .*empty/);
+  for (const name of [
+    'setup',
+    'log',
+    'named',
+    'assigned',
+    'sequential',
+    'awaited',
+    'fixture',
+    'diagnostic',
+    'caught',
+    'branch',
+    'initialize',
+    'arbitrary',
+    'inherited',
+    'closure'
+  ])
+    assert.match(guarded.stderr, new RegExp('Silent early return .*' + name));
+  assert.doesNotMatch(guarded.stderr, /first|parent/);
+  const normal = run(
+    file,
+    `
+    import assert from 'node:assert/strict';
+    import {describe} from 'node:test';
+    test('returns an assertion', () => { if (true) return assert.ok(true); });
+    test('returns after checking', () => { assert.ok(true); if (true) return; });
+    function checked() { const ready = true; if (ready) { assert.ok(ready); return; } }
+    test('named check', checked);
+    test('awaited assertion', async () => { await assert.doesNotReject(Promise.resolve()); return; });
+    test('concurrent checks', async () => { await Promise.all([checked()]); return; });
+    test('both checked', () => { if (true) assert.ok(true); else assert.fail(); return; });
+    test('subtest', async t => { await t.test('child', checked); return; });
+    test('checked error', () => { try { throw Error('expected'); } catch (e) { assert.equal(e.message, 'expected'); return; } });
+    test('checked switch', () => { switch (true) { case true: assert.ok(true); return; default: assert.fail(); } });
+    test('checked helper', async () => { const init = async () => { assert.ok(true); }; await init(); return; });
+    function shadowed() { if (true) return; }
+    describe('scope', () => {
+      const shadowed = checked;
+      test('local', shadowed);
+    });
+    function register(shadowed) { test('parameter', shadowed); }
+    register(checked);
+    for (const [shadowed] of [[checked]]) test('destructured', shadowed);
+    test('helper', () => {
+      function helper() { if (true) return; }
+      helper();
+      assert.ok('if (!available) return;');
+    });
+  `
+  );
+  assert.equal(normal.status, 0, normal.stdout + normal.stderr);
 });

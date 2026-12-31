@@ -9,15 +9,23 @@ import { initializeSite, openSite } from '../lib/hosted-app.mjs';
 import { servePrivateSite } from '../lib/hosted-server.mjs';
 import { suiteId } from '../lib/customer-outcome.mjs';
 import { temporaryWorkspace } from './temporary-workspace.mjs';
+import { restorePanel } from '../public/private-restore.js';
 
-async function fixture(t) {
+async function fixture(t, managed = false) {
   const { dir, cleanup } = await temporaryWorkspace(t, 'peyton-private-site-');
   const store = createStore(dir);
   cleanup.defer(() => store.close());
   const workspace = 'personal',
     projectId = id(),
     path = join(dir, 'source');
-  const project = store.put('projects', { id: projectId, workspace, path, adoption: true, isolation: 'ticket' });
+  const project = store.put('projects', {
+    id: projectId,
+    workspace,
+    path,
+    adoption: true,
+    isolation: 'ticket',
+    privateApp: managed
+  });
   const app = { store, dataDir: dir, notifyUpdate: () => {}, hasActive: () => true };
   app.objectives = createObjectives(app);
   cleanup.defer(() => app.objectives.close());
@@ -38,17 +46,22 @@ async function fixture(t) {
   const folder = join(dir, 'project-sites', projectId);
   await mkdir(join(dir, 'project-sites'), { mode: 0o700 });
   initializeSite(folder, 'https://' + projectId + '.invalid');
-  const site = openSite(folder);
-  cleanup.defer(() => site.close());
+  // Managed private apps hold an exclusive SQLite lock. Use the actual
+  // host's site for test writes instead of opening a competing connection.
+  let site;
+  if (!managed) {
+    site = openSite(folder);
+    cleanup.defer(() => site.close());
+  }
   const key = 'project-site:' + projectId;
   const get = () => store.get('local_settings', key);
   store.put('local_settings', { id: key, projectId, workspace, path, stopped: false, updatedAt: now() });
-  const publish = async (label, extra = {}) => {
+  const publish = async (label, extra = {}, verifyUpgrade = undefined) => {
     const latest = { id: 'project-objective:' + id(), runId: id(), journey: 'abc', tree: id(), ...extra };
     const files = new Map([
       ['/index.html', { body: Buffer.from('<main>' + label + '</main>'), contentType: 'text/html' }]
     ]);
-    const release = await site.publish(files, site.pointer(), latest, async () => {});
+    const release = await site.publish(files, site.pointer(), latest, async () => {}, verifyUpgrade);
     assert.equal(typeof release, 'string');
     return { ...latest, release };
   };
@@ -76,16 +89,26 @@ async function fixture(t) {
     });
     return row;
   };
-  const hosts = start();
+  const hosts = managed
+    ? start({
+        listen: current => {
+          site = current;
+          return servePrivateSite(current);
+        }
+      })
+    : start();
   const command = (action = 'check', patch = {}) =>
     hosts.control(projectId, { action, workspace, updatedAt: get().updatedAt, ...patch });
+  if (managed) await command();
   return {
     app,
     project,
     folder,
     start,
     hosts,
-    site,
+    get site() {
+      return site;
+    },
     store,
     get,
     publish,
@@ -100,6 +123,61 @@ async function fixture(t) {
     }
   };
 }
+
+test('private verification retries three times, then leaves a hold with no promised retry', async t => {
+  const { app, store, track } = await fixture(t);
+  const goal = track({ id: 'project-objective:' + id(), runId: id(), tree: id(), journey: 'abc' });
+  store.put('local_settings', { ...goal, status: 'building' });
+  store.put('runs', {
+    id: goal.runId,
+    projectId: goal.projectId,
+    workspace: goal.workspace,
+    status: 'succeeded',
+    imported: true,
+    automaticPlan: { objectiveId: goal.id },
+    importedTicketIds: goal.ticketIds
+  });
+  app.hasActive = () => false;
+  app.queue = { preferences: () => ({ paused: false }) };
+  let attempts = 0;
+  // Inject the same failure as an unavailable compatibility check when
+  // the dispatcher enters verification for the reviewed tickets.
+  Object.defineProperty(app, 'settings', {
+    get() {
+      attempts++;
+      throw Object.assign(Error('Peyton will recheck the update against the latest saved data.'), {
+        status: 409,
+        retryDeployment: true
+      });
+    }
+  });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const dispatch = async () => {
+    app.objectives.kick();
+    t.mock.timers.tick(750);
+    await new Promise(resolve => setImmediate(resolve));
+    return store.get('local_settings', goal.id);
+  };
+  for (let retry = 1; retry <= 3; retry++) {
+    const waiting = await dispatch();
+    assert.equal(waiting.status, 'building');
+    assert.equal(waiting.deliveryAttempts, retry);
+    assert.equal(Date.parse(waiting.retryAt), Date.now() + retry * 30000);
+    assert.match(waiting.reason, /will check again without rebuilding/);
+    await dispatch();
+    assert.equal(attempts, retry);
+    t.mock.timers.tick(Date.parse(waiting.retryAt) - Date.now());
+  }
+  const held = await dispatch();
+  assert.equal(held.status, 'held');
+  assert.equal(held.deliveryAttempts, 3);
+  assert.equal(held.retryAt, null);
+  assert.match(held.reason, /after three retries.*on hold.*no further check is scheduled/i);
+  assert.doesNotMatch(held.reason, /will recheck/i);
+  t.mock.timers.tick(600000);
+  assert.deepEqual(await dispatch(), held);
+  assert.equal(attempts, 4);
+});
 
 test('private deployment restores the healthy predecessor, retains data and queues just one bounded repair', async t => {
   const f = await fixture(t);
@@ -160,6 +238,138 @@ test('private deployment restores the healthy predecessor, retains data and queu
   assert.equal(get().active, first.release);
   assert.equal((await site.admin(record)).data.status, 'retained');
   assert.equal(store.all('local_settings').length, 3);
+});
+
+async function rolledBackPrivateApp(t) {
+  const f = await fixture(t, true);
+  const { get, command, site } = f;
+  const first = await f.publish('working');
+  await command();
+  const { code } = await site.admin('session', {});
+  const headers = { origin: site.origin, 'Content-Type': 'application/json' };
+  const unlock = await site.current().handle(
+    new Request(site.origin + '/api/unlock', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ code })
+    })
+  );
+  const cookie = unlock.headers.get('set-cookie').split(';')[0];
+  const save = async (revision, items) => {
+    const response = await site.current().handle(
+      new Request(site.origin + '/api/state', {
+        method: 'PUT',
+        headers: { ...headers, cookie },
+        body: JSON.stringify({ revision, data: { items } })
+      })
+    );
+    assert.equal(response.status, 200);
+  };
+  await save(0, ['Saved before update']);
+  const second = await f.publish('broken', {}, async () => () => {});
+  f.track(second);
+  const original = site.recoveryPoint().id;
+  await save(1, []);
+  f.breakRelease(second.release);
+  assert.equal((await command()).status, 'suspect');
+  assert.equal((await command()).status, 'rolled_back');
+  assert.equal(site.current().hash, first.release);
+  assert.deepEqual((await site.admin('state')).data.items, []);
+  const point = get().restorePoint;
+  assert.ok(point?.dataOnly);
+  return { f, first, second, original, point };
+}
+
+test('after automatic rollback the owner can recover and undo saves without reactivating the failed release', async t => {
+  const { f, first, second, original, point } = await rolledBackPrivateApp(t);
+  const { get, command, site } = f;
+  assert.notEqual(point.id, original);
+  assert.match(String(restorePanel(get())), /Restore saved data/);
+  assert.equal(restorePanel({ ...get(), previous: 'unrelated' }), '');
+  const restore = restoreId => command('restore', { restoreId });
+  await assert.rejects(restore(original), { status: 409 });
+  assert.throws(() => site.restorePrivate(original), /changed/);
+  await assert.rejects(command('restore', { restoreId: point.id, workspace: 'work' }), { status: 409 });
+  assert.equal((await restore(point.id)).restored, first.release);
+  assert.deepEqual(await site.admin('state'), { revision: 3, data: { items: ['Saved before update'] } });
+  assert.equal(site.current().hash, first.release);
+  assert.equal(get().previous, second.release);
+  assert.equal(get().restorePoint.undo, true);
+  assert.match(String(restorePanel(get())), /Undo data restore/);
+  await assert.rejects(restore(point.id), { status: 409 });
+  await command('stop');
+  await command('start');
+  assert.equal((await restore(get().restorePoint.id)).restored, first.release);
+  assert.deepEqual(await f.site.admin('state'), { revision: 4, data: { items: [] } });
+  assert.equal(f.site.current().hash, first.release);
+  assert.equal(f.site.protection().failed, second.release);
+  assert.equal(get().rolledBack, true);
+  assert.deepEqual(
+    get().restoreHistory.map(e => [e.from, e.release, e.dataOnly, e.undo]),
+    [
+      [first.release, first.release, true, false],
+      [first.release, first.release, true, true]
+    ]
+  );
+  assert.doesNotMatch(JSON.stringify(get()), /Saved before update/);
+  await assert.rejects(f.publish('broken'), /Recovery held/);
+});
+
+test('a staged repair cannot hide rollback saves, activate on restore or reuse an earlier check', async t => {
+  const { f, first, second, point } = await rolledBackPrivateApp(t);
+  const { get, command, site } = f;
+  const latest = { id: id(), tree: id(), journey: 'abc' };
+  const stage = (label, verify = async () => {}) =>
+    site.publish(
+      new Map([['/index.html', { body: Buffer.from(label), contentType: 'text/html' }]]),
+      site.pointer(),
+      latest,
+      verify,
+      async () => () => {}
+    );
+  assert.deepEqual(await stage('repair one'), { staged: true });
+  assert.equal(site.protection().candidate.state, 'pending');
+  assert.deepEqual(site.recoveryPoint(), point);
+  f.breakRelease(site.protection().candidate.release);
+  await command();
+  const held = site.protection().candidate;
+  assert.equal(held.state, 'held');
+  assert.deepEqual(get().restorePoint, point);
+  assert.match(String(restorePanel(get())), /Restore saved data/);
+  assert.equal((await command('restore', { restoreId: point.id })).restored, first.release);
+  assert.deepEqual(site.protection().candidate, held);
+  assert.deepEqual(await stage('repair one'), { held: true });
+  assert.deepEqual(await site.admin('state'), { revision: 3, data: { items: ['Saved before update'] } });
+  assert.equal(site.protection().failed, second.release);
+  assert.equal(site.current().hash, first.release);
+
+  assert.deepEqual(await stage('repair two'), { staged: true });
+  await command();
+  const prior = site.protection();
+  const expected = site.pointer();
+  assert.equal(prior.candidate.state, 'passed');
+  assert.match(String(restorePanel(get())), /Undo data restore/);
+  const undo = get().restorePoint.id;
+  await assert.rejects(command('restore', { restoreId: point.id }), { status: 409 });
+  await assert.rejects(
+    stage('repair two', async () => {
+      if (site.pointer().generation !== expected.generation) return;
+      site.restorePrivate(undo);
+    }),
+    /Deployment changed/
+  );
+  assert.equal(site.recordHealth(expected, prior, prior), false);
+  const pending = site.protection().candidate;
+  assert.equal(pending.release, prior.candidate.release);
+  assert.equal(pending.state, 'pending');
+  assert.equal(pending.checkedAt, undefined);
+  assert.deepEqual(await stage('repair two'), { staged: true });
+  assert.equal(site.current().hash, first.release);
+  assert.equal(site.protection().failed, second.release);
+  assert.deepEqual(await site.admin('state'), { revision: 4, data: { items: [] } });
+  await command();
+  assert.equal(site.protection().candidate.state, 'passed');
+  assert.doesNotMatch(JSON.stringify(get()), /Saved before update/);
 });
 
 test('private sites never replace missing storage and a failed reconnect is throttled', async t => {
@@ -619,4 +829,102 @@ test('feedback joins an in-flight health check and never continues on a differen
     resume.resolve();
     await checking;
   }
+});
+
+async function repairedPrivateApp(t) {
+  const { f, first, second, point } = await rolledBackPrivateApp(t);
+  const { site, command, get } = f;
+  const latest = { id: 'project-objective:' + id(), runId: id(), tree: id(), journey: 'abc' };
+  const publish = () =>
+    site.publish(
+      new Map([['/index.html', { body: Buffer.from('working repair'), contentType: 'text/html' }]]),
+      site.pointer(),
+      latest,
+      async () => {},
+      async () => () => {}
+    );
+  assert.deepEqual(await publish(), { staged: true });
+  await command();
+  assert.equal(site.protection().candidate.state, 'passed');
+  const repair = await publish();
+  assert.equal(typeof repair, 'string');
+  f.track({ ...latest, release: repair });
+  await command();
+  await command();
+  assert.equal(get().status, 'healthy');
+  const extra = get().restorePoint;
+  assert.ok(extra.retained && extra.dataOnly);
+  assert.equal(extra.failed, second.release);
+  assert.equal(extra.at, point.at);
+  assert.equal(extra.release, repair);
+  assert.equal(extra.alternate.release, first.release);
+  assert.equal(extra.alternate.replacement, repair);
+  assert.equal(get().restoreHistory.filter(event => event.retained).length, 1);
+  return { f, first, second, repair, extra, prior: point };
+}
+
+test('a successful automatic repair preserves a separate reversible copy of the pre-failure saves', async t => {
+  const { f, first, second, repair, extra, prior } = await repairedPrivateApp(t);
+  const { get, command } = f;
+  const restore = restoreId => command('restore', { restoreId });
+  const panel = String(restorePanel(get()));
+  assert.match(panel, /Recover saves from before the failed update/);
+  assert.match(panel, /Restore app and saved data/);
+  assert.match(panel, /name="confirmDismiss" value="yes" required/);
+  assert.doesNotMatch(panel, /Saved before update/);
+  await assert.rejects(restore(prior.id), { status: 409 });
+  await command('stop');
+  await command('start');
+  assert.deepEqual(get().restorePoint, extra);
+  assert.equal((await restore(extra.id)).restored, repair);
+  assert.deepEqual(await f.site.admin('state'), { revision: 3, data: { items: ['Saved before update'] } });
+  assert.equal(f.site.current().hash, repair);
+  assert.equal(get().previous, first.release);
+  assert.ok(f.site.protection().quarantine.includes(second.release));
+  assert.match(String(restorePanel(get())), /Undo restore from the extra copy/);
+  await assert.rejects(restore(extra.id), { status: 409 });
+  await assert.rejects(restore(extra.alternate.id), { status: 409 });
+  assert.equal((await restore(get().restorePoint.id)).restored, repair);
+  assert.deepEqual(await f.site.admin('state'), { revision: 4, data: { items: [] } });
+  assert.equal((await restore(get().restorePoint.alternate.id)).restored, first.release);
+  assert.equal(get().objectiveId, first.id);
+  assert.equal(get().restorePoint.undo, true);
+  assert.equal(get().restorePoint.alternate.retained, true);
+  assert.equal((await restore(get().restorePoint.id)).restored, repair);
+  assert.equal(get().restorePoint.retained, true);
+  assert.doesNotMatch(JSON.stringify(get()), /Saved before update/);
+});
+
+test('the owner can explicitly dismiss just the extra point, with the current project, Space and receipt', async t => {
+  const { f, repair, extra } = await repairedPrivateApp(t);
+  const { command, get } = f;
+  const dismiss = (options = {}) =>
+    command('dismissRecovery', { restoreId: extra.id, confirmDismiss: 'yes', ...options });
+  for (const change of [
+    { workspace: 'work' },
+    { updatedAt: 'stale' },
+    { restoreId: extra.alternate.id },
+    { confirmDismiss: '' }
+  ])
+    await assert.rejects(dismiss(change), { status: 409 });
+  assert.deepEqual(get().restorePoint, extra);
+  const next = await f.publish('newer', {}, async () => () => {});
+  f.track(next);
+  await command();
+  const current = get().restorePoint;
+  assert.equal(current.release, repair);
+  assert.equal(current.alternate.retained, true);
+  await assert.rejects(dismiss(), { status: 409 });
+  const before = await f.site.admin('state');
+  assert.deepEqual(await dismiss({ restoreId: current.alternate.id }), { dismissed: true });
+  assert.equal(get().restorePoint.alternate, undefined);
+  assert.equal(get().restorePoint.id, current.id);
+  assert.equal(get().restoreHistory.at(-1).dismissed, true);
+  assert.equal(f.site.current().hash, next.release);
+  assert.deepEqual(await f.site.admin('state'), before);
+  await command('stop');
+  await command('start');
+  assert.equal(get().restorePoint.alternate, undefined);
+  await assert.rejects(command('restore', { restoreId: current.alternate.id }), { status: 409 });
+  assert.equal((await command('restore', { restoreId: current.id })).restored, repair);
 });

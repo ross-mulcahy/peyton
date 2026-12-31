@@ -120,7 +120,8 @@ export async function submitObjective(form, values, state, api) {
     await api('/api/projects/' + form.dataset.site + '/private-site', {
       workspace: state.workspace,
       action: values.action,
-      ...(values.action === 'restore' ? { restoreId: values.restoreId } : {}),
+      ...(['restore', 'dismissRecovery'].includes(values.action) ? { restoreId: values.restoreId } : {}),
+      ...(values.action === 'dismissRecovery' ? { confirmDismiss: values.confirmDismiss } : {}),
       updatedAt: values.updatedAt
     });
     return true;

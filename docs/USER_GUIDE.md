@@ -46,6 +46,16 @@ For a delivered static web app, choose **Preview app** to try the checked build 
 
 When **Delivered** appears, choose **Show in Finder** and open README.md for launch instructions. The files are in the Build folder under ~/Peyton Builds. **Give feedback** starts a separate build using the delivered files. Keep those files unchanged to preserve their verification record. Back up this folder separately from Peyton's workspace.
 
+### Recover a private app or its saves
+
+On the project board or in **Your deliveries**, expand **Restore a previous version** to see the date of the previous app and its saves. Save any edits first. Restoring closes the app and keeps the newer version and saves for undo until the next update.
+
+If Peyton switches back automatically after a failed update, the saved data stays as it was. Use **Restore saved data** to bring back the earlier saves on the working app. This option stays available while a repair is pending.
+
+After a successful repair, **Recover saves from before the failed update** lets you restore the older saves while keeping the repaired app. The separate **Restore a previous version** option brings back both the previous app and its saves. Each choice shows a date. Restoring the extra copy exchanges it with your current saves so you can undo the change.
+
+Peyton keeps one extra copy on this Mac. Later updates and repairs leave that copy in place. To free the slot, open **Delete extra copy**, check its date and confirm. This removes that recovery option permanently. Your current app, current saves and ordinary restore option stay available. You can see when each action happened in **Project history**. Portable site exports leave these recovery copies out.
+
 ## Start
 
 Requirements for running from source: Node.js 24.11 or newer (Node 26 LTS is what CI runs and the Mac app bundles). Run `npm ci --ignore-scripts` once to install the lightweight Playwright driver. Browser tests reuse installed Google Chrome; no browser binary download is needed. The packaged Mac app already includes its runtime and driver.

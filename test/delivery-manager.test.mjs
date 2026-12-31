@@ -146,6 +146,25 @@ test('the manager distinguishes paused, unconfirmed, verified and accepted work 
     data.projectSites = [{ ...overdue, ...patch }];
     assert.doesNotMatch(view(), /Give feedback/);
   }
+  data.projectSites = [
+    {
+      ...overdue,
+      active: 'stable',
+      previous: 'broken',
+      rolledBack: true,
+      restorePoint: {
+        release: 'stable',
+        replacement: 'broken',
+        dataOnly: true,
+        undo: true,
+        at: new Date().toISOString(),
+        id: 'data-test'
+      }
+    }
+  ];
+  assert.match(view(), /Undo data restore/);
+  assert.match(view(), /Your saved data is back/);
+  assert.doesNotMatch(view(), /return to the newer version|This meets my goal/i);
   data.projectSites = [];
   data.objectives.push({ ...row, id: 'second', status: 'queued' });
   data.queueSettings = { paused: true };
@@ -302,4 +321,13 @@ test('both screens need a recorded passing outcome step before a private deliver
   viewports[1].outcomeStep = 2;
   checks[1].passed = false;
   assert.equal(checkedInteraction(report), false);
+});
+
+test('deleting an extra recovery copy submits the confirmation only for the chosen site and Space', async () => {
+  const calls = [];
+  const values = { action: 'dismissRecovery', restoreId: 'repair-3-id', updatedAt: 'current', confirmDismiss: 'yes' };
+  await submitObjective({ dataset: { site: 'id' } }, values, { workspace: 'work' }, async (...args) =>
+    calls.push(args)
+  );
+  assert.deepEqual(calls, [['/api/projects/id/private-site', { ...values, workspace: 'work' }]]);
 });

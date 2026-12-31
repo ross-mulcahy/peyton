@@ -300,14 +300,14 @@ test(
       return t.skip('Chrome is unavailable.');
     const source = (render = 'data.items', write = 'data.items.push({title:note.value})') => `
     document.body.innerHTML='<ul id="rows"></ul><input id="note" data-testid="note"><button id="add" data-testid="add">Add</button>';
-    const {revision,data}=await(await fetch('/api/state')).json();
+    let {revision,data}=await(await fetch('/api/state')).json();
     for(const entry of ${render}){
       const row=document.createElement('li'),done=document.createElement('input'),priority=document.createElement('select');
       done.type='checkbox';done.checked=entry.done;
       priority.innerHTML='<option>Low</option><option>High</option>';priority.value=entry.priority||'Low';
       row.append(entry.title,done,priority);rows.append(row);
     }
-    add.onclick=async()=>{${write};await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})})};
+    add.onclick=async()=>{${write};revision=(await(await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})})).json()).revision};
   `;
     const { site, active, write, publish } = await fixture(t, source());
     const data = {
