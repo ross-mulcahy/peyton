@@ -72,20 +72,40 @@ export function projectHistory(data, workspace, id) {
       'Peyton preserved the damaged file and restored the verified copy from ' + when(entry.snapshotAt) + '.'
     );
   const goals = (data.objectives ?? []).filter(belongs);
-  for (const event of site?.restoreHistory ?? [])
+  for (const event of site?.restoreHistory ?? []) {
+    if (event.retained || event.dismissed) {
+      add(
+        'delivery',
+        event.at,
+        event.retained ? 'Extra recovery copy kept' : 'Extra recovery copy deleted',
+        (event.retained ? 'After the repair Peyton kept the saves from ' : 'You removed the extra copy from ') +
+          when(event.snapshotAt) +
+          ' · Failed version ' +
+          event.failed.slice(0, 8),
+        null,
+        goals.find(goal => goal.release === (event.repair ?? event.release))?.runId
+      );
+      continue;
+    }
     add(
       'delivery',
       event.at,
-      event.undo ? 'App restore undone' : 'Previous app and data restored',
-      'Restored the saved copy from ' +
+      event.dataOnly
+        ? event.undo
+          ? 'Data restore undone'
+          : 'Saved data restored'
+        : event.undo
+          ? 'App restore undone'
+          : 'Previous app and data restored',
+      (event.repair ? 'Restored the extra copy from ' : 'Restored the saved copy from ') +
         when(event.snapshotAt) +
         ' · ' +
-        event.from.slice(0, 8) +
-        ' → ' +
+        (event.dataOnly ? 'Kept version ' : event.from.slice(0, 8) + ' → ') +
         event.release.slice(0, 8),
       null,
       goals.find(goal => goal.release === event.release)?.runId
     );
+  }
   const mission = data.autopilot?.find(belongs);
   const jobs = (data.queue ?? []).filter(j => belongs(j) && byId.has(j.ticketId));
   if (project.brief) add('plan', project.updatedAt ?? project.createdAt, 'Current project brief', project.brief);

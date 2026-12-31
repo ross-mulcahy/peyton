@@ -144,7 +144,20 @@ test('history follows plans, corrections, evidence and reviews only inside the a
       delivery: { at, receipts: [{ ticketId: 'ticket', checksRunId: 'r', tests: 7 }] }
     }
   ];
-  data.projectSites = [{ ...member, healthHistory: [{ at, status: 'healthy', recovery: 'reconnected' }] }];
+  data.projectSites = [
+    {
+      ...member,
+      healthHistory: [{ at, status: 'healthy', recovery: 'reconnected' }],
+      restoreHistory: [false, true].map(undo => ({
+        at,
+        snapshotAt: at,
+        dataOnly: true,
+        undo,
+        from: 'stable',
+        release: 'stable'
+      }))
+    }
+  ];
   data.objectives = [
     ...(data.objectives ?? []),
     {
@@ -159,6 +172,8 @@ test('history follows plans, corrections, evidence and reviews only inside the a
     }
   ];
   const model = projectHistory(data, 'work', 'p');
+  for (const title of ['Saved data restored', 'Data restore undone'])
+    assert.match(model.entries.find(e => e.title === title).detail, /Kept version stable/);
   assert.equal(model.entries.filter(e => e.title === 'Weekly improvements enabled').length, 1);
   assert.equal(model.entries.filter(e => e.title === 'Future improvements stopped').length, 1);
   assert.ok(model.entries.some(e => e.title === 'Private connection restored and checked'));
@@ -195,4 +210,28 @@ test('a different healthy release is visible even when the status is unchanged',
     c.healthHistory.map(e => e.release),
     ['first', 'second']
   );
+});
+
+test('retaining and dismissing the extra repair copy leaves dated events scoped to the right project', () => {
+  const event = { at, snapshotAt: at, release: 'repaired', failed: 'failed-version', dataOnly: true };
+  const data = {
+    projects: [project],
+    tickets: [],
+    runs: [],
+    objectives: [],
+    projectSites: [
+      {
+        ...member,
+        restoreHistory: [
+          { ...event, retained: true },
+          { ...event, dismissed: true }
+        ]
+      }
+    ]
+  };
+  const entries = projectHistory(data, 'work', 'p').entries;
+  for (const title of ['Extra recovery copy kept', 'Extra recovery copy deleted'])
+    assert.match(entries.find(e => e.title === title).detail, /Failed version failed-v/);
+  data.projectSites[0].workspace = 'personal';
+  assert.ok(!projectHistory(data, 'work', 'p').entries.some(e => e.title.startsWith('Extra recovery')));
 });

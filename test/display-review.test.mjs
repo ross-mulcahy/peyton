@@ -52,6 +52,49 @@ test('an intended filter must hide exactly the requested items, even with repeat
   assert.equal(hidesAfterTick(hide, false), false);
 });
 
+test('protection of saved data and personal reasons do not negate display instructions', () => {
+  for (const brief of [
+    'Hide finished reminders. Do not delete them.',
+    'Hide finished reminders without removing anything.',
+    'Hide finished reminders. Never delete anything please.',
+    "Hide finished reminders, but don't delete the finished ones.",
+    'Hide finished reminders without deleting them from my list.',
+    "Hide finished reminders. Don't delete any tasks.",
+    'Hide finished reminders without deleting the completed tasks.',
+    "Hide finished reminders, but don't remove them from storage.",
+    'Hide finished reminders without removing the checked tasks from our database.',
+    'Only show pending reminders. Never erase my completed items from the list please.',
+    "Hide finished reminders so I don't get distracted.",
+    'Only show pending reminders without deleting any saved items.',
+    'Please don’t erase my notes, only show unfinished reminders.'
+  ]) {
+    assert.equal(compare(brief, [rent, book]).kind, 'filter', brief);
+    assert.equal(compare(brief, [finished, book]), false, brief);
+    assert.equal(hidesAfterTick(brief, true), true, brief);
+  }
+  for (const brief of [
+    'Do not hide finished reminders without removing anything.',
+    'Never hide completed reminders. Never delete anything please.',
+    "Hide finished reminders, but don't delete the finished ones or change what I see.",
+    'Hide finished reminders without removing them from my view.',
+    'Hide finished reminders without removing the tasks from the list.',
+    'Hide finished reminders without removing them from storage or from my screen.',
+    "Hide finished reminders. Don't delete any tasks. Don't hide completed tasks.",
+    'Hide reminders without deleting the completed tasks.',
+    'Hide reminders. Never delete the finished ones.',
+    'Hide finished reminders. Do not remove them from view.',
+    'Never delete or hide finished reminders.',
+    "I won't hide finished reminders.",
+    "Hide finished reminders so I don't see any. Actually, don't hide anything.",
+    'Hide finished reminders, except the ones with dates.'
+  ]) {
+    assert.equal(compare(brief, [rent, book]), false, brief);
+    assert.equal(hidesAfterTick(brief, true), false, brief);
+  }
+  assert.equal(compare('Sort by title A to Z without losing data.', [book, rent, finished]).kind, 'order');
+  assert.equal(compare('Do not sort by title A to Z. Do not lose data.', [book, rent, finished]), false);
+});
+
 test('a last-saved status is verified without duplicating a hidden item in the comparison', () => {
   const status = { item: false, words: book.words, checks: [] };
   const done = { ...book, checks: [true], done: true };

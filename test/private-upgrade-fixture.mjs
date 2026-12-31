@@ -40,15 +40,15 @@ export async function fixture(t, original = reader) {
     .current()
     .handle(new Request(origin + '/api/unlock', { method: 'POST', headers, body: JSON.stringify({ code }) }));
   const cookie = login.headers.get('set-cookie').split(';')[0];
-  const write = async (path = 'state', revision = 0, data = { label }) => {
+  const write = async (path = 'state', revision = 0, data = { label }, { method = 'PUT', status = 200 } = {}) => {
     const response = await site.current().handle(
       new Request(origin + '/api/' + path, {
-        method: 'PUT',
+        method,
         headers: { ...headers, cookie },
-        body: JSON.stringify({ revision, data })
+        body: JSON.stringify(method === 'DELETE' ? { revision } : { revision, data })
       })
     );
-    assert.equal(response.status, 200);
+    assert.equal(response.status, status);
   };
   const publish = (script, inspect = undefined, check = async () => {}, options = undefined) =>
     site.publish(assets(script), site.pointer(), latest, check, input =>

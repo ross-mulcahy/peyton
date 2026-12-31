@@ -214,6 +214,21 @@ test('billing examples distinguish explicit directions from prohibitions and sto
   const nearest = [0.65, 0, 0.15, 0.1, 2.88];
   const down = [0.64, 0, 0.14, 0.1, 2.87];
   const up = [0.65, 0.01, 0.15, 0.1, 2.88];
+  assert.deepEqual(bills('Work out my electricity bill. Always round up.', 'Round the bill down.'), up);
+  assert.deepEqual(bills('Estimate my electricity bill. Round down, please.', 'Round the bill up.'), down);
+  assert.deepEqual(
+    bills('Work out my electricity bill. Show two decimals. Always round up.', 'Round the bill down.'),
+    up
+  );
+  assert.deepEqual(bills('Estimate my bill. Use 2 decimal places. Please round it down.', 'Round the bill up.'), down);
+  assert.deepEqual(bills('Show my electricity bill. No rounded corners please.', 'Round the bill down.'), down);
+  assert.deepEqual(bills("Show my bill. Don't round the buttons.", 'Round the bill up.'), up);
+  assert.deepEqual(bills('Show my bill. Display energy to two decimals. Round down.', 'Round the bill up.'), up);
+  assert.deepEqual(bills('Estimate the final bill. Never round up. Round down instead.'), down);
+  assert.deepEqual(bills('', 'Cost in euros. Round it up.'), up);
+  assert.deepEqual(bills('Estimate the bill. For kWh, always round up.', 'Round the bill down.'), down);
+  assert.deepEqual(bills('Estimate the bill. Show hours. Round up.', 'Round the bill down.'), down);
+  assert.deepEqual(bills('Estimate the bill. Show a breakdown for each floor.', 'Round the bill up.'), up);
   assert.deepEqual(bills('Do not round the bill down; round to the nearest cent.', 'Round the bill down.'), nearest);
   assert.deepEqual(bills('Round to the nearest cent, not down.'), nearest);
   assert.deepEqual(bills('Don’t round the bill up, round it down.'), down);
@@ -221,6 +236,9 @@ test('billing examples distinguish explicit directions from prohibitions and sto
   assert.deepEqual(bills('Round the bill to the nearest cent, with ties rounded down.'), [0.65, 0, 0.14, 0.1, 2.87]);
   assert.deepEqual(bills('Round the bill half to even.'), [0.65, 0, 0.14, 0.1, 2.88]);
   for (const rule of [
+    'Calculate the final cost. Show two decimal places. Do not round it down.',
+    'Calculate the final cost. Never round up.',
+    'Estimate my electricity bill. Round down. Always round up.',
     'Never round the bill up.',
     "Don't round the bill down.",
     'The final charge must not be rounded up.',

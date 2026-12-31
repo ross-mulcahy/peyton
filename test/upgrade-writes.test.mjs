@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { browserSetup } from '../lib/verification.mjs';
+import { preservesUpgrade } from '../lib/server/upgrade-data.mjs';
+import { compareAddFormat } from '../lib/server/upgrade-format.mjs';
 import { fixture } from './private-upgrade-fixture.mjs';
 
 const available = process.env.PEYTON_REQUIRE_CHROME === '1' || (await browserSetup()).available;
@@ -20,6 +22,168 @@ const tasks = [
     ]
   }
 ];
+
+test('only changed titles replay, with each original input and the actual value used for reopening', async () => {
+  const inputs = ['tea', 'Trial 01234567', 'abcd1234 reminder for next week'];
+  const formatted = ['Tea', inputs[1], inputs[2].slice(0, 24)];
+  const action = { kind: 'add', repeat: true };
+  const run =
+    (titles, prior = false) =>
+    async ({ format }) => {
+      let data = reminders;
+      for (const [i, title] of titles.entries()) {
+        const step = format.supply({ ...action, supplied: prior ? 'different random input' : inputs[i] });
+        assert.equal(step.supplied, inputs[i]);
+        const edit = { kind: 'add', after: step.supplied };
+        format.watch(edit);
+        const next = { items: [...data.items, { title }] };
+        if (!preservesUpgrade(data, next, 'save', edit)) return false;
+        data = next;
+      }
+      assert.deepEqual(
+        format.saved(inputs.slice(0, titles.length)),
+        titles.map(title => title.trim())
+      );
+      return true;
+    };
+  const compare = (candidate, existing) => compareAddFormat({ action, sequence: [] }, run(candidate), existing);
+  assert.equal(await compare(inputs, assert.fail), true);
+  assert.equal(await compare(formatted, run(formatted, true)), true);
+  const atSpace = formatted.with(2, 'Abcd1234 reminder ');
+  assert.equal(await compare(atSpace, run(atSpace, true)), true);
+  assert.equal(await compare(atSpace, run(atSpace.with(2, atSpace[2].trim()), true)), false);
+  assert.equal(await compare(formatted, run(inputs, true)), false);
+  assert.equal(await compare(formatted, run(formatted.slice(0, 2), true)), false);
+  assert.equal(await compare(formatted, async () => false), false);
+  assert.equal(await compare(['Other'], assert.fail), false);
+  assert.equal(await compare(['t'], assert.fail), false);
+});
+
+test('a note cannot replace a title, or a different nested list explain a formatted add', async () => {
+  const action = { kind: 'add', supplied: 'tea' };
+  const before = { groups: [[], []] };
+  const run =
+    (index, record, title = 'Tea') =>
+    async ({ format }) => {
+      const edit = { kind: 'add', after: format.supply(action).supplied };
+      format.watch(edit);
+      const groups = before.groups.with(index, [{ title, notes: edit.after }]);
+      return preservesUpgrade(before, { groups }, 'save', edit, record);
+    };
+  const trial = { action };
+  const path = '/api/records/lists/a';
+  assert.equal(preservesUpgrade([], [{ title: 'Wrong', notes: 'tea' }], 'save', { kind: 'add', after: 'tea' }), false);
+  assert.equal(await compareAddFormat(trial, run(0, path, 'Wrong'), assert.fail), false);
+  assert.equal(await compareAddFormat(trial, run(0, path), run(0, path)), true);
+  assert.equal(await compareAddFormat(trial, run(0, path), run(1, path)), false);
+  assert.equal(await compareAddFormat(trial, run(0, path), run(0, '/api/records/lists/b')), false);
+});
+
+test('a cancel followed by a formatted add still reopens only the committed value', async () => {
+  const trial = { action: { kind: 'remove' }, cancel: true, sequence: [] };
+  const run =
+    supplied =>
+    async ({ format }) => {
+      format.watch(trial.action);
+      const add = format.supply({ kind: 'add', supplied });
+      const edit = { kind: 'add', after: add.supplied };
+      format.watch(edit);
+      assert.equal(edit.after, 'tea');
+      assert.equal(preservesUpgrade([], ['Tea'], 'save', edit), true);
+      assert.deepEqual(format.saved([edit.after]), ['Tea']);
+      return true;
+    };
+  assert.equal(await compareAddFormat(trial, run('tea'), run('different')), true);
+  assert.equal(await compareAddFormat(trial, run('tea'), async () => false), false);
+});
+
+test('only the same saved title and collection can explain a refusal after a formatted record add', async t => {
+  const { write, publish, site } = await fixture(t);
+  const data = reminders.items[0];
+  await write('records/notes/original', 0, data);
+  const action = { kind: 'add', repeat: true, supplied: 'tea' };
+  const trial = { action, sequence: ['same-title'] };
+  const results = [];
+  await publish('// compare', async (_release, snapshot) => {
+    const run = (collection, title, id) => async plan =>
+      snapshot.rehearse(async copy => {
+        const step = plan.format.supply(action);
+        const edit = { kind: 'add', after: step.supplied };
+        plan.format.watch(edit);
+        const payload = JSON.stringify({ revision: 0, data: { title } });
+        await copy.write('/api/records/' + collection + '/' + id, Buffer.from(payload), 'save', edit);
+        plan.format.watch({ kind: 'add', after: plan.format.supply(action).supplied });
+        if (plan.notice) return true;
+        return plan.confirmRefusal(action, ['Already listed'], ['tea', 'tea'], trial.sequence);
+      });
+    for (const prior of [run('notes', 'Tea', 'a'), run('notes', 'tea', 'b'), run('other', 'Tea', 'c')]) {
+      results.push(await compareAddFormat(trial, run('notes', 'Tea', 'new'), prior));
+    }
+    return true;
+  });
+  assert.deepEqual(results, [true, false, false]);
+  assert.deepEqual(
+    (await site.admin('records/notes')).items.map(row => row.data),
+    [data]
+  );
+});
+
+const formattedList = (expression, before = '') => `
+  document.body.innerHTML='<ul id="rows"></ul><input id="draft" data-testid="title"><button id="submit" data-testid="add">Add</button>';
+  let {revision,data}=await(await fetch('/api/state')).json();
+  for(const entry of data.items) {
+    const row=document.createElement('li');row.textContent=entry.title;rows.append(row);
+  }
+  submit.onclick=async()=>{
+    ${before}
+    data.items.push({title:${expression}});
+    const saved=await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})});
+    revision=(await saved.json()).revision;
+    draft.value='';
+  };
+`;
+
+test(
+  'a restyle may keep capitalization and a title limit only when the previous app saved them too',
+  options,
+  async t => {
+    const title = 'draft.value.length>24 ? draft.value.slice(0,24) : draft.value[0].toUpperCase()+draft.value.slice(1)';
+    const live = formattedList(title);
+    const { active, write, site, publish } = await fixture(t, live);
+    await write('state', 0, reminders);
+    const steps = [{ ...tasks[0].steps[0], value: 'tea' }, tasks[0].steps[1]];
+    const check = app => publish(app, undefined, undefined, { tasks: [{ steps }] });
+    await assert.rejects(check(formattedList(title.replace('0,24', '0,20'))), /saved data/);
+    await assert.rejects(
+      check(formattedList(title, 'if(draft.value.length>24)delete data.items[0].notes;')),
+      /saved data/
+    );
+    assert.equal(site.current().hash, active);
+    assert.notEqual(await check(live + '// restyle'), active);
+    assert.deepEqual(await site.admin('state'), { revision: 1, data: reminders });
+  }
+);
+
+test(
+  'a new title cutoff or a destructive save on the prior app cannot supply formatting evidence',
+  options,
+  async t => {
+    const trimmed = 'draft.value.slice(0,20)';
+    for (const live of [
+      formattedList('draft.value'),
+      formattedList(trimmed, 'if(draft.value.length>20)data.items=[];')
+    ]) {
+      const { active, write, site, publish } = await fixture(t, live);
+      await write('state', 0, reminders);
+      await assert.rejects(
+        publish(formattedList(trimmed) + '// restyle', undefined, undefined, { tasks }),
+        /saved data/
+      );
+      assert.equal(site.current().hash, active);
+      assert.deepEqual(await site.admin('state'), { revision: 1, data: reminders });
+    }
+  }
+);
 const reminderApp = ({
   extra = '',
   extraWrite = '',
@@ -29,8 +193,13 @@ const reminderApp = ({
   remove = 'data.items.splice(i,1)'
 } = {}) => `
   document.body.innerHTML='<ul id="rows"></ul><input id="draft" data-testid="title">${extra}<button id="submit" data-testid="add">${label}</button>';
-  const {revision,data}=await(await fetch('/api/state')).json();
-  const persist=()=>{if(revision!==1)throw Error();return fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})})};
+  let {revision,data}=await(await fetch('/api/state')).json();
+  let saves=0;
+  const persist=async()=>{
+    if(revision!==1+saves++)throw Error();
+    const saved=await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})});
+    revision=(await saved.json()).revision;
+  };
   data.items.forEach((item,i)=>{
     const row=document.createElement('li'),check=document.createElement('input'),erase=document.createElement('button');
     check.type='checkbox';check.checked=item.done;
@@ -100,11 +269,11 @@ test(
 test('private upgrades exercise approved multi-field forms and a separate Enter handler', options, async t => {
   const app = enter => `
     document.body.innerHTML='<ul id="rows"></ul><form id="form"><input required id="draft" data-testid="title"><input required type="date" id="due" data-testid="due"><button data-testid="add">Add</button></form>';
-    const {revision,data}=await(await fetch('/api/state')).json();
+    let {revision,data}=await(await fetch('/api/state')).json();
     for(const entry of data.items) {
       const row=document.createElement('li');row.textContent=entry.title;rows.append(row);
     }
-    const persist=()=>fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})});
+    const persist=async()=>{revision=(await(await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})})).json()).revision};
     form.onsubmit=e=>{e.preventDefault();data.items.push({title:draft.value,due:due.value});persist()};
     ${enter}
   `;
@@ -214,7 +383,7 @@ test(
   async t => {
     const app = extra => `
     document.body.innerHTML='<button id="show">Show reminders</button><ul id="rows"></ul><input id="draft"><button id="add">Add</button>';
-    const {revision,data}=await(await fetch('/api/state')).json();
+    let {revision,data}=await(await fetch('/api/state')).json();
     let views=0;
     show.onclick=()=>{
       for(const entry of data.items) {
@@ -222,9 +391,9 @@ test(
       }
       if (++views>1){${extra}}
     };
-    add.onclick=()=>{
+    add.onclick=async()=>{
       data.items.push({title:draft.value});
-      fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})});
+      revision=(await(await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({revision,data})})).json()).revision;
     };
   `;
     const { site, active, write, publish } = await fixture(t, app(''));

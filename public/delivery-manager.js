@@ -174,6 +174,9 @@ export function managerCard(state, project, decisions) {
         grant.maxUsd > grant.spentUsd &&
         Date.parse(grant.expiresAt) > Date.now()));
   const warning = saveWarning(site);
+  const restored = site?.restorePoint?.dataOnly
+    ? 'Your saved data is back. Undo the restore to return to the later saves in this version.'
+    : 'Your previous app and saved data are back. Undo the restore to return to the newer version.';
   const field = (name, value) => html`<input type="hidden" name="${name}" id="${name}-${row.id}" value="${value}">`;
   const watch = site?.outcomeWatch;
   const latest =
@@ -197,7 +200,7 @@ export function managerCard(state, project, decisions) {
  ${restorePanel(site)}
  ${ready && !warning && html`<p>Automated checks and independent review passed. ${live ? 'The private app is healthy. Peyton continues checking it while the service is running.' : 'Your result is in a separate project copy.'}</p>`}
  ${previousLive && html`<p>You can keep using the current app while Peyton works on the update.</p>`}
- ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.restorePoint?.undo && site.status === 'healthy' ? 'Your previous app and saved data are back. Undo the restore to return to the newer version.' : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
+ ${site && !live && !previousLive && html`<p>${site.stopped ? 'Private app stopped.' : site.restorePoint?.undo && site.status === 'healthy' ? restored : site.rolledBack ? 'Peyton restored an earlier version.' : 'The latest release has no current health confirmation.'}</p>`}
  ${approvalPanel(row)}
  ${row.status !== 'awaiting_examples' && row.product && html`<p><strong>${ready ? 'Tested at desktop and phone screen sizes' : row.verifiedAt ? 'Previously tested' : 'What Peyton will check'}</strong> · ${row.product.outcome.task}</p>`}
  ${row.status !== 'awaiting_examples' && row.product?.alternative && html`<p>Second example · ${row.product.alternative.task}</p>`}
